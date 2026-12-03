@@ -130,7 +130,9 @@ theorem encode_record_store_lanes {records : Array Record} {bytes : ByteArray}
   cases kind : (recordAt records i).kind with
   | bytes =>
     rw [encode_byte_record_writes, wire_piece_size_bytes wf inside fits kind]
-    simp only [leafLength]
+    by_cases unit : (recordAt records i).length = 1
+    · by_cases low : bytes[(recordAt records i).offset]! < 0x80 <;> simp [leafLength, unit, low]
+    · simp [leafLength, unit]
   | list =>
     rw [encode_list_record_writes, wire_piece_size_list inside fits kind]
 

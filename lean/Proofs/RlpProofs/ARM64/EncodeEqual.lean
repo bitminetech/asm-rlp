@@ -56,7 +56,7 @@ private theorem publicStatus {items data scratch out : Region} {records : Array 
   · rw [Call.resultAt, eqX] at resultX
     rw [Call.resultAt, eqY] at resultY
     subst_vars
-    exact resultX.trans resultY.symm
+    rfl
   · rw [Call.resultAt, eqX] at resultX
     rw [Call.resultAt, eqY] at resultY
     exact resultX.1.trans resultY.1.symm

@@ -23,12 +23,13 @@ theorem decode_read_byte (m : Mem) (a : Val) : m.readSize .b a = (m.read a).zero
   simp [Mem.readSize,Mem.readN,Size.bytes]
 
 theorem decode_byte_trunc8 (b : BitVec 8) : Value.trunc .b (b.zeroExtend 64) = b.zeroExtend 64 := by
-  simp only [Value.trunc,Size.mask]
-  bv_decide
+  change b.setWidth 64 &&& (BitVec.allOnes 8).setWidth 64 = b.setWidth 64
+  rw [← BitVec.setWidth_and, BitVec.and_allOnes]
 
 theorem decode_byte_trunc32 (b : BitVec 8) : Value.trunc .d (b.zeroExtend 64) = b.zeroExtend 64 := by
-  simp only [Value.trunc,Size.mask]
-  bv_decide
+  have widened : (b.setWidth 32).setWidth 64 = b.setWidth 64 := BitVec.setWidth_setWidth (by decide)
+  change b.setWidth 64 &&& (BitVec.allOnes 32).setWidth 64 = b.setWidth 64
+  rw [← widened, ← BitVec.setWidth_and, BitVec.and_allOnes]
 
 theorem decode_uval_le (sz : Size) (a b : Val) :
     Value.uval sz a ≤ Value.uval sz b ↔ Value.trunc sz a ≤ Value.trunc sz b := Iff.rfl

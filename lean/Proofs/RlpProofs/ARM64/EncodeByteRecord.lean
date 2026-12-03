@@ -77,10 +77,13 @@ theorem encode_byte_record {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
     refine ⟨layout.1.1.1, validOut, disjoint, sourceRoom, rawRoom, word.1, payloadAddr, destination.trans outPtr,
       payloadLen, ?_, writeOut, grantData, grantOut⟩
     intro lane h
+    have dataExtent : dataOffset+bytes.size ≤ data.bytes := by
+      simpa only [Nat.one_mul] using layout.1.2.2.2.1
     have dataRegion : (Region.mk (data.base+BitVec.ofNat 64 dataOffset) bytes.size).Valid :=
-      (subregion layout.1.1.1 layout.1.2.2.2.1 (by omega)).1
-    simpa only [BitVec.ofNat_add, BitVec.add_assoc] using
-      readSource _ (caller_region_contains_offset _ dataRegion (row.offset+lane) (by omega))
+      (subregion layout.1.1.1 dataExtent (by omega)).1
+    have inside := caller_region_contains_offset _ dataRegion (row.offset+lane)
+      (by change row.offset+lane < bytes.size; omega)
+    simpa only [BitVec.ofNat_add, BitVec.add_assoc] using readSource _ inside
   obtain ⟨after, body, emit, count, record, writes, reads, bodyEvents⟩ :=
     encode_byte_record_body (ret := ret) loan layout fits outFits pieceRoom atBytes loaded running code
   have kept0 : CopyKeepsLoop s checked :=

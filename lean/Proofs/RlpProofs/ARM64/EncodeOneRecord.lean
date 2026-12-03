@@ -130,7 +130,7 @@ theorem encode_one_record {P : Addr → Prop} {base ret : Addr} {items data scra
   cases shape : row.kind with
   | list =>
     have isList : (recordAt records i).kind = .list := shape
-    have atKind : picked.readReg64 .x2 = 2#64 := by rw [tag,rowEq,shape]; rfl
+    have atKind : picked.readReg64 .x2 = 2#64 := by rw [tag,rowEq,shape] <;> rfl
     have number : picked.readReg64 .x16 = BitVec.ofNat 64 i :=
       (kept 16 (by decide) (by decide)).trans cursor.index
     have slot : picked.readReg64 .x15 = scratch.base+8#64 :=
@@ -160,7 +160,7 @@ theorem encode_one_record {P : Addr → Prop} {base ret : Addr} {items data scra
     have width : row.length < wordLimit := by
       have w := entryRow.2.2.1.1
       simpa only [rowEq] using w
-    have atKind : picked.readReg64 .x2 = 1#64 := by rw [tag,rowEq,shape]; rfl
+    have atKind : picked.readReg64 .x2 = 1#64 := by rw [tag,rowEq,shape] <;> rfl
     have offs : picked.readReg64 .x3 = BitVec.ofNat 64 row.offset := by rw [off,rowEq]
     have readySource : picked.readReg64 .x14 = data.base + BitVec.ofNat 64 dataOffset :=
       (kept 14 (by decide) (by decide)).trans cursor.payload
