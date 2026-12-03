@@ -34,6 +34,33 @@ jobs:
             ${{ runner.temp }}/vectors/*.bin
             ${{ runner.temp }}/vectors/manifest.txt
 
+  reference:
+    needs: build
+    runs-on: ubuntu-24.04
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: vectors, path: vectors }
+      - name: Install pinned Lean and Lake
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/lean.tar.zst" https://github.com/leanprover/lean4/releases/download/v4.29.1/lean-4.29.1-linux.tar.zst
+          echo "bf062d29556d655685fb287563c249ad6a8fde34352c18b5e32568a595c1aec1  $RUNNER_TEMP/lean.tar.zst" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/lean"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP/lean" --strip-components=1
+          echo "$RUNNER_TEMP/lean/bin" >> "$GITHUB_PATH"
+      - name: Check reference, source pins, axioms and fresh kernel replay
+        run: |
+          lake env true
+          python3 -I tests/runner/check_lean_dependencies.py
+          lake build RlpReferenceAudit rlp-reference-vectors
+          python3 -I tests/runner/replay_lean.py RlpProofs.Baseline
+      - name: Run RLP vectors against the Lean reference
+        run: |
+          ulimit -s 65536
+          .lake/build/bin/rlp-reference-vectors vectors
+
   linux:
     needs: build
     strategy:
@@ -130,6 +157,10 @@ jobs:
         with:
           name: results-macos-${{ matrix.isa }}
           path: results-macos-${{ matrix.isa }}.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linked-macos-${{ matrix.isa }}
+          path: build/macos-${{ matrix.isa }}/runner
       - name: Bench
         run: |
           set -o pipefail
@@ -138,6 +169,26 @@ jobs:
         with:
           name: bench-macos-${{ matrix.isa }}
           path: bench-macos-${{ matrix.isa }}.txt
+
+  linked-images:
+    needs: [build, macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: build, path: build }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: linked-macos-arm64, path: build/macos-arm64 }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: linked-macos-x86_64, path: build/macos-x86_64 }
+      - name: Compare final linked bytes with the Lean images
+        run: |
+          docker build -q -t asm-rlp-build -f platform/linux/Dockerfile platform/linux
+          docker run --rm -v "$PWD:/src:ro" asm-rlp-build sh -ec '
+            python3 -I tests/runner/check_x86_64_linked_image.py
+            python3 -I tests/runner/check_arm64_linked_image.py
+            python3 -I tests/runner/check_riscv64_linked_image.py
+          '
 
   # Write the tick tables into docs/reference/ from the results of every target.
   # On a push to main, commit them when they changed. When main has moved on,

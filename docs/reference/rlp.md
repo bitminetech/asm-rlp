@@ -23,6 +23,12 @@ Encode and decode RLP.
 - Document: [ethereum-rlp v0.1.6, `rlp.py`](https://github.com/ethereum/ethereum-rlp/blob/9067c50e696a6dbd604a5db6fd1b1aa144792806/src/ethereum_rlp/rlp.py).
 - Section: `encode` and `decode` of `Simple` values: byte strings and lists of them.
 
+The ABI uses little-endian u64 fields. The caller grants the full accessible extent of each buffer independently of its contents. Each writable argument is disjoint from every other argument, the stack and the loaded code. Read-only arguments may overlap. For output and scratch buffers the size field must fit and equal the accessible byte count. The other bytes may initially contain anything.
+
+Calls borrow the arguments through return. Concurrent calls may share immutable inputs and must have independent writable regions and stacks. The caller protects the inputs across sizing and encoding, prepares the stack for the selected ISA, and controls invocation timing and access to outputs. A failed call leaves its outputs and scratch invalid; reinitialize their size headers before reuse. The functions have no portable state argument.
+
+For decoding, the wire bytes, addresses and capacities are public. For encoding, the record fields, addresses, capacities and whether a single-byte leaf is below 0x80 are public. Other leaf payload bytes may be private. Successful encoding discloses the byte string that the caller requested. The sizing functions disclose lengths. Control-flow and address-trace claims use the target's declared instruction timing model.
+
 ## Function `rlp_decode`
 
 Reads an RLP encoding into records.
@@ -58,7 +64,7 @@ rlp_decode(encoded, items) -> status
 
 - Accepts exactly the encodings that v0.1.6 `decode` accepts.
 - Checks each byte of the encoding before it uses it.
-- Reads the encoding once, from start to end.
+- Scans the encoding from start to end. A long-form length check may inspect its first length byte twice.
 - Writes one `Item` for each byte string and list, in pre-order.
 - Gives each record's `offset` as a position in the bytes of `encoded`.
 - Sets `offset` of `items` to 24 and `count` to the number of records.
@@ -73,10 +79,14 @@ rlp_decode(encoded, items) -> status
 - Keeps a pointer after it returns.
 - Makes an OS call.
 
+### Effects
+
+- Borrows both buffers until return. Any partially written records on failure must be discarded. There are no OS operations or pending accesses.
+
 ### Limits
 
 - `items`: 24 + 32 × the number of records.
-- `items` of 24 + 32 × the `count` of `encoded` is always enough. Every item takes at least one byte.
+- An extent of 24 + 32 × the byte count is sufficient whenever that extent is representable. Every record consumes at least one input byte.
 - Nesting depth: any. The stack use does not grow with depth.
 - Stack: 56 bytes on x86-64, return address included, and none on ARM64 and RISC-V.
 
@@ -86,6 +96,14 @@ rlp_decode(encoded, items) -> status
 - Symbol: `rlp_decode` (`_rlp_decode` on macOS).
 - Convention: the core ABI for each ISA (ARCHITECTURE.md section 6).
 - Argument order: `encoded`, `items`.
+
+### Reference
+
+- [`rlp_decode`](../../lean/Reference/RlpReference/Decode.lean)
+
+### Proofs
+
+- `equal` covers decode status and pre-order records for all wire inputs and output capacities and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). See the results below for each ISA.
 
 ## Function `rlp_encode_size`
 
@@ -110,6 +128,7 @@ rlp_encode_size(items, data, scratch, size) -> status
 
 - `RLP_OK`: `size` holds the buffer size.
 - `RLP_BUFFER_TOO_SMALL`: `scratch` is too small.
+- `RLP_LENGTH_OVERFLOW`: the required size, including the 24-byte output header, exceeds the largest u64.
 
 ### Caller must
 
@@ -129,6 +148,10 @@ rlp_encode_size(items, data, scratch, size) -> status
 - Keeps a pointer after it returns.
 - Makes an OS call.
 
+### Effects
+
+- Borrows all four buffers until return. It writes the fixed-size result only on success. There are no OS operations or pending accesses.
+
 ### Limits
 
 - `scratch`: 8 + 8 × the number of records.
@@ -140,6 +163,14 @@ rlp_encode_size(items, data, scratch, size) -> status
 - Symbol: `rlp_encode_size` (`_rlp_encode_size` on macOS).
 - Convention: the core ABI for each ISA (ARCHITECTURE.md section 6).
 - Argument order: `items`, `data`, `scratch`, `size`.
+
+### Reference
+
+- [`rlp_encode_size`](../../lean/Reference/RlpReference/Encode.lean)
+
+### Proofs
+
+- `equal` covers status and required ByteList size, including overflow and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). See the results below for each ISA.
 
 ## Function `rlp_encode`
 
@@ -163,7 +194,8 @@ rlp_encode(items, data, scratch, encoded) -> status
 ### Returns
 
 - `RLP_OK`: `encoded` holds the encoding.
-- `RLP_BUFFER_TOO_SMALL`: `scratch` or `encoded` is too small. `encoded` is then invalid.
+- `RLP_BUFFER_TOO_SMALL`: `scratch` or `encoded` is too small.
+- `RLP_LENGTH_OVERFLOW`: the complete encoding or its 24-byte output header and payload together exceed the largest u64.
 
 ### Caller must
 
@@ -174,7 +206,7 @@ rlp_encode(items, data, scratch, encoded) -> status
 
 ### Function does
 
-- Checks `scratch`, then `encoded`.
+- Checks scratch capacity, measures all lengths, then checks the output capacity.
 - Writes the encoding that v0.1.6 `encode` gives for the byte strings and lists of `items`.
 - Writes one byte below 0x80 as itself.
 - Sets `offset` of `encoded` to 24 and `count` to the encoding length.
@@ -186,6 +218,10 @@ rlp_encode(items, data, scratch, encoded) -> status
 - Writes outside `encoded`, `scratch` and its own stack.
 - Keeps a pointer after it returns.
 - Makes an OS call.
+
+### Effects
+
+- Borrows all four buffers until return. Scratch may contain intermediate lengths. There are no OS operations or pending accesses.
 
 ### Limits
 
@@ -199,6 +235,14 @@ rlp_encode(items, data, scratch, encoded) -> status
 - Symbol: `rlp_encode` (`_rlp_encode` on macOS).
 - Convention: the core ABI for each ISA (ARCHITECTURE.md section 6).
 - Argument order: `items`, `data`, `scratch`, `encoded`.
+
+### Reference
+
+- [`rlp_encode`](../../lean/Reference/RlpReference/Encode.lean)
+
+### Proofs
+
+- `equal` covers status and canonical wire bytes and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). See the results below for each ISA.
 
 ## Function `rlp_measure`
 
@@ -222,6 +266,7 @@ rlp_measure(items, data, scratch) -> status
 
 - `RLP_OK`: `scratch` holds the length of every record.
 - `RLP_BUFFER_TOO_SMALL`: `scratch` is too small.
+- `RLP_LENGTH_OVERFLOW`: an encoded subtree length exceeds the largest u64. Sibling records may refer to the same input bytes.
 
 ### Caller must
 
@@ -240,8 +285,13 @@ rlp_measure(items, data, scratch) -> status
 - Keeps a pointer after it returns.
 - Makes an OS call.
 
+### Effects
+
+- Borrows all three buffers until return. A failed call may leave partial lengths in scratch. There are no OS operations or pending accesses.
+
 ### Limits
 
+- `scratch`: 8 + 8 × the record count.
 - Stack of its own: 8 bytes on x86-64 (the return address), 0 bytes on ARM64 and RISC-V.
 
 ### ABI
@@ -250,6 +300,14 @@ rlp_measure(items, data, scratch) -> status
 - Symbol: `rlp_measure`, local to the library.
 - Convention: the core ABI for each ISA (ARCHITECTURE.md section 6).
 - Argument order: `items`, `data`, `scratch`.
+
+### Reference
+
+- [`rlp_measure`](../../lean/Reference/RlpReference/Encode.lean)
+
+### Proofs
+
+- `equal` covers status and every subtree length and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). See the results below for each ISA.
 
 ## Type `Items`
 
@@ -341,6 +399,7 @@ Workspace for one call.
   - Check: v0.1.6 `encode` of each valid `in` gives its `out`.
   - Expected records: v0.1.6 `decode` of `out`.
   - Expected refusals: the constant of the `DecodingError` that v0.1.6 `decode` raises.
+- The [Lean reference runner](../../tests/runner/lean/RlpVectors.lean) checks all four files, including the exact error status, records, subtree lengths, required buffer size and wire bytes. It also runs the pinned [EthLib encoder](https://github.com/ethereum/EthLib/blob/784bccaf1632af158cbe8fd7c056137cfd6c47b8/EthLib/Serialization/Rlp/Encode.lean) and [decoder](https://github.com/ethereum/EthLib/blob/784bccaf1632af158cbe8fd7c056137cfd6c47b8/EthLib/Serialization/Rlp/Decode.lean). Agreement with the Python specification is reviewed and checked on these vectors.
 - Generated vectors: [tests/generator/generate.py](../../tests/generator/generate.py).
   - Inputs: byte strings and lists at every header boundary, nesting up to 3000 levels, ENR and discv5 shaped values, 3000 random values, crafted refusals, and cut, extended and one byte changed copies of small encodings.
   - Expected results: v0.1.6 `decode`, and v0.1.6 `encode` of what it decodes.

@@ -1,0 +1,38 @@
+name = "asm-rlp"
+version = "0.1.0"
+defaultTargets = ["RlpReference", "RlpModels", "RlpProofs"]
+
+[[require]]
+name = "asm-crypto"
+git = "https://github.com/bitminetech/asm-crypto.git"
+rev = "c277755ea9445bffc28aa2494736050e716c651a"
+
+[[lean_lib]]
+name = "ImportedEthLibRlp"
+srcDir = "lean/Imports/ethlib"
+roots = ["EthLib"]
+globs = ["EthLib.Serialization.Rlp.Item", "EthLib.Serialization.Rlp.Encode", "EthLib.Serialization.Rlp.Decode"]
+
+[[lean_lib]]
+name = "RlpReference"
+srcDir = "lean/Reference"
+
+[[lean_lib]]
+name = "RlpModels"
+srcDir = "lean/Models"
+moreLeanArgs = ["--tstack=400000"]
+
+[[lean_lib]]
+name = "RlpProofs"
+srcDir = "lean/Proofs"
+moreLeanArgs = ["--tstack=400000"]
+
+[[lean_exe]]
+name = "rlp-reference-vectors"
+root = "RlpVectors"
+srcDir = "tests/runner/lean"
+
+[[lean_lib]]
+name = "RlpChecks"
+roots = ["RlpReferenceAudit"]
+srcDir = "tests/runner/lean"

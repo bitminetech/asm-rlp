@@ -39,6 +39,10 @@ Standard: [asm-standard@0db3e07](https://github.com/bitminetech/asm-standard/blo
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/docs-docs-dark.svg"><img src="docs/readme/docs-docs-light.svg" alt="Function docs"></picture><br>
 <a href="docs/reference/rlp.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/docs-doc-rlp-dark.svg"><img src="docs/readme/docs-doc-rlp-light.svg" alt="RLP: Encode and decode RLP"></picture></a>
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/docs-models-dark.svg"><img src="docs/readme/docs-models-light.svg" alt="Lean models"></picture><br>
+<a href="docs/models/arm64.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/docs-model-arm64-dark.svg"><img src="docs/readme/docs-model-arm64-light.svg" alt="ARM64: Fetch and execution of the AArch64 RLP instructions on Linux, macOS and Windows"></picture></a><a href="docs/models/riscv64.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/docs-model-riscv64-dark.svg"><img src="docs/readme/docs-model-riscv64-light.svg" alt="RISC-V: Fetch, decode and retirement of the RLP instructions on Linux RV64"></picture></a><br>
+<a href="docs/models/x86-64.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/docs-model-x86-64-dark.svg"><img src="docs/readme/docs-model-x86-64-light.svg" alt="x86-64: Fetch and execution of the AMD64 RLP instructions on Linux, macOS and Windows"></picture></a>
+
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/docs-footer-dark.svg"><img src="docs/readme/docs-footer-light.svg" alt="Select a card to open its doc."></picture>
 
 </td></tr></table>

@@ -1,0 +1,18 @@
+{
+  "standard": "https://github.com/bitminetech/asm-standard/blob/0db3e07f58a9ba89c5b6a46925b179de265ee7e8/ARCHITECTURE.md",
+  "reference": {
+    "repository": "https://github.com/ethereum/EthLib",
+    "commit": "784bccaf1632af158cbe8fd7c056137cfd6c47b8",
+    "path": "lean/Imports/ethlib",
+    "sha256": {
+      "EthLib/Serialization/Rlp/Item.lean": "cd1dfe9d0411b3595ad4e7d3e0b673e4c0f0525b9dd4848e56c4bcb2db0cc91e",
+      "EthLib/Serialization/Rlp/Encode.lean": "7695312bb6ac496c7c58b9850e25baa87d3b8843c0a08f5a66971bdd8736d007",
+      "EthLib/Serialization/Rlp/Decode.lean": "706e995f7b481cafbdb7b03a50c5e952f6de273b7ec8f2e0d9f8e5ccf8e439b7",
+      "LICENSE": "36ffd9dc085d529a7e60e1276d73ae5a030b020313e6c5408593a6ae2af39673"
+    }
+  },
+  "models": {
+    "package": "asm-crypto",
+    "commit": "c277755ea9445bffc28aa2494736050e716c651a"
+  }
+}
