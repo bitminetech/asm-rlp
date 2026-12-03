@@ -27,3 +27,6 @@ audit_rlp_axioms Rlp.Reference.decode_sufficient
   Rlp.Reference.decode_records_fit
   Rlp.Reference.readLengthWord_toNat
   Rlp.Layout.Call.resultAt_transport
+  Rlp.Reference.encode_stream
+  Rlp.Reference.encode_subtree_span
+  Rlp.Reference.wirePiece_list
