@@ -7,7 +7,7 @@ import RlpProofs.ARM64.EncodeRecordCommit
 namespace Rlp.ARM64
 open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
 open Crypto.Baseline (Region)
-open EthLib.Serialization.Rlp
+open EthLib.Serialization.Rlp EthLib.Base.ByteOrder
 
 def encodeBytesAtSelectionEvents (base sp source out : Addr) (n : Nat) (byte : UInt8) :
     List Rlp.Baseline.Event :=

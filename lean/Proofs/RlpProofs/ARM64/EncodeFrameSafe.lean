@@ -25,6 +25,25 @@ theorem encode_exit_reads (base frame : Addr) :
     List.flatMap_nil, List.nil_append, List.append_nil, List.append_assoc, BitVec.add_assoc]
   rfl
 
+theorem encode_entry_writes_stack (base sp : Addr) (stack : Region)
+    (valid : stack.Valid) (size : stack.bytes = 48) :
+    WritesTo (encodeEntryEvents base sp stack.base) stack.Contains := by
+  refine WritesTo.of_flatMap (encode_entry_writes base sp stack.base) ?_
+  intro a member
+  have region {i : Nat} (room : i+8 ≤ 48)
+      (inside : a ∈ measureByteRange (stack.base + BitVec.ofNat 64 i) 8) : stack.Contains a := by
+    obtain ⟨lane, fits, address⟩ := measure_range_member inside
+    rw [address]
+    exact caller_region_contains_offset _ valid _ (by omega)
+  simp only [List.mem_append, or_assoc] at member
+  rcases member with h | h | h | h | h | h
+  · exact region (i:=0) (by decide) (by simpa using h)
+  · exact region (i:=8) (by decide) h
+  · exact region (i:=16) (by decide) h
+  · exact region (i:=24) (by decide) h
+  · exact region (i:=32) (by decide) h
+  · exact region (i:=40) (by decide) h
+
 theorem encode_entry_access (call : Call) (base sp : Addr) (stack : Region)
     (valid : stack.Valid) (size : stack.bytes = 48) :
     AccessTrace (fun a => call.inputReadable a ∨ call.headerReadable a)
@@ -32,22 +51,8 @@ theorem encode_entry_access (call : Call) (base sp : Addr) (stack : Region)
   apply AccessTrace.of_bounds
   · exact ReadsFrom.of_flatMap (by rfl : (encodeEntryEvents base sp stack.base).flatMap (·.reads) = [])
       (by simp)
-  · refine WritesTo.of_flatMap (encode_entry_writes base sp stack.base) ?_
-    intro a member
-    have region {i : Nat} (room : i+8 ≤ 48)
-        (inside : a ∈ measureByteRange (stack.base + BitVec.ofNat 64 i) 8) : stack.Contains a := by
-      obtain ⟨lane, fits, address⟩ := measure_range_member inside
-      rw [address]
-      exact caller_region_contains_offset _ valid _ (by omega)
-    apply Or.inl
-    simp only [List.mem_append, or_assoc] at member
-    rcases member with h | h | h | h | h | h
-    · exact region (i:=0) (by decide) (by simpa using h)
-    · exact region (i:=8) (by decide) h
-    · exact region (i:=16) (by decide) h
-    · exact region (i:=24) (by decide) h
-    · exact region (i:=32) (by decide) h
-    · exact region (i:=40) (by decide) h
+  · intro e hm a wrote
+    exact .inl (encode_entry_writes_stack base sp stack valid size e hm a wrote)
 
 theorem encode_exit_access (call : Call) (base sp : Addr) (stack : Region) (prior : List Addr)
     (kept : ∀ a ∈ (encodeEntryEvents base sp stack.base).flatMap (·.writes), a ∈ prior) :

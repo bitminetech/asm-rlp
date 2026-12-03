@@ -3,13 +3,6 @@ import RlpProofs.ARM64.EncodeFramePush
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
 
-theorem EncodeFrameSave.event (site : EncodeFrameSave) (s : Arm64.State) :
-    observation site.instr s = encodeSizeSavePair s.pc s.sp (s.sp+site.shift) := by
-  cases site <;>
-    simp [observation, EncodeFrameSave.instr, EncodeFrameSave.shift, EncodeFrameSave.first,
-      EncodeFrameSave.second, dataAccesses, Arm64.evalAddrMode, Arm64.MemWidth.bytes,
-      encodeSizeSavePair, measureEvent, timingInputs] <;> repeat' first | apply And.intro | rfl
-
 /-- The two offset stack stores in the native encoder's prologue. -/
 inductive EncodeFrameSave where | args | scratchOutput
 
@@ -34,6 +27,13 @@ def EncodeFrameSave.instr (save : EncodeFrameSave) : Arm64.Instr :=
 
 def EncodeFrameSave.memory (save : EncodeFrameSave) (s : Arm64.State) : Arm64.Memory :=
   writePair s.mem (s.sp + save.shift) (s.readReg64 save.first) (s.readReg64 save.second)
+
+theorem EncodeFrameSave.event (site : EncodeFrameSave) (s : Arm64.State) :
+    observation site.instr s = encodeSizeSavePair s.pc s.sp (s.sp+site.shift) := by
+  cases site <;>
+    simp [observation, EncodeFrameSave.instr, EncodeFrameSave.shift, EncodeFrameSave.first,
+      EncodeFrameSave.second, dataAccesses, Arm64.evalAddrMode, Arm64.MemWidth.bytes,
+      encodeSizeSavePair, measureEvent, timingInputs] <;> repeat' first | apply And.intro | rfl
 
 set_option maxRecDepth 8192 in
 /-- Each save writes its real pair of callee-saved registers into its own
