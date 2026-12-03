@@ -3,6 +3,9 @@ import RlpProofs.ARM64.EncodeShortBytes
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported Rlp.Layout
 
+def encodeShortListEvents (base sp out : Addr) : List Rlp.Baseline.Event :=
+  [measureEvent (base+0x4ac#64) sp, encodeByteEvent (base+0x4b0#64) sp out, measureEvent (base+0x4b4#64) sp]
+
 /-- After testing a short list's measured size, the native list branch
 emits exactly the one-byte canonical list header. -/
 theorem encode_short_list_write {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
@@ -16,7 +19,8 @@ theorem encode_short_list_write {P : Addr → Prop} {base ret : Addr} {s : Arm64
       after.readReg64 .x11 = s.readReg64 .x11 + 1#64 ∧
       ByteDelta s.mem after.mem (s.readReg64 .x11) ⟨#[headerByte]⟩ ∧
       CopyKeepsLoop s after ∧ (∀ a n, after.mem.canWrite a n = s.mem.canWrite a n) ∧
-      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) := by
+      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) ∧
+      trace = encodeShortListEvents base s.sp (s.readReg64 .x11) := by
   let value := s.readReg64 .x4 + 0xbf#64
   let byte := value.truncate 8
   let formed := (s.writeReg64 .x5 value).advancePC
@@ -56,12 +60,14 @@ theorem encode_short_list_write {P : Addr → Prop} {base ret : Addr} {s : Arm64
       (copy_loop_advance_kept _)
   have keeps3 : CopyKeepsLoop stored after := copy_loop_pc_kept _ _
   refine ⟨after, _, step.append branch, rfl, rfl, mappedAfter, status.trans running, cursor,
-    byteEffect, (keeps1.trans keeps2).trans keeps3, ?_, ?_⟩
+    byteEffect, (keeps1.trans keeps2).trans keeps3, ?_, ?_, ?_⟩
   · intro a n
     rw [show after.mem = _ from memory]
     exact canWrite_writeSized s.mem .B8 addr value a n
   · intro a n read
     rw [show after.mem = _ from memory]
     exact canRead_write8 _ _ _ _ _ read
+  · have stack : stored.sp = s.sp := keeps2.stack.trans keeps1.stack
+    simp only [encodeShortListEvents, pc, here, stack, BitVec.add_assoc, List.cons_append, List.nil_append] <;> rfl
 
 end Rlp.ARM64

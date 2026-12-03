@@ -51,6 +51,7 @@ private theorem widthArith (n : Addr) (long : 56 ≤ n.toNat) :
   omega
 
 set_option maxRecDepth 16384 in
+set_option maxHeartbeats 2000000 in
 /-- The long byte-string path computes precisely the number of base-256
 digits of the payload length using its own CLZ, NEG, ADD and LSR words. -/
 theorem encode_byte_width {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
@@ -98,7 +99,7 @@ theorem encode_byte_width {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     rw [observations]
     simp [encodeByteWidthEvents, fragmentObservations, encodeByteWidthInstructions, observation,
       dataAccesses, timingInputs, measureEvent, Arm64.Program.evalInst, Arm64.execInstWithSvc,
-      Arm64.State.writeReg, Arm64.State.writeReg64, Arm64.State.advancePC, pc, BitVec.add_assoc] <;> rfl
+      Arm64.State.writeReg, Arm64.State.writeReg64, Arm64.State.advancePC, pc, BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl
   all_goals
     simp (config := {decide := true}) [executeFragment, encodeByteWidthInstructions, Arm64.Program.evalInst,
       Arm64.execInstWithSvc, Arm64.evalAddSub, Arm64.shiftVal, Arm64.shift64, Arm64.State.readReg,

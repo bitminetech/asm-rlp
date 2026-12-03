@@ -9,6 +9,14 @@ open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
 open Crypto.Baseline (Region)
 open EthLib.Serialization.Rlp
 
+def encodeBytesAtSelectionEvents (base sp source out : Addr) (n : Nat) (byte : UInt8) :
+    List Rlp.Baseline.Event :=
+  encodeByteSelectionEvents base sp source n byte ++
+    match encodeByteRoute n byte with
+    | .literal => [encodeByteEvent (base+0x42c#64) sp out, measureEvent (base+0x430#64) sp]
+    | .short => encodeShortBytesEvents base sp source out n
+    | .long => encodeLongBytesEvents base sp source out n
+
 private theorem singleton_slice {bytes : ByteArray} {start : Nat} (valid : start < bytes.size) :
     bytes.extract start (start+1) = ⟨#[bytes[start]]⟩ := by
   apply ByteArray.ext
@@ -39,7 +47,8 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
     ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length ≤ 5*n+49 ∧
       EncodeCommitted base s after piece ∧
       (∀ a n, after.mem.canWrite a n = s.mem.canWrite a n) ∧
-      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) := by
+      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) ∧
+      trace = encodeBytesAtSelectionEvents base s.sp (s.readReg64 .x3) (s.readReg64 .x11) n bytes[itemOffset]! := by
   let payload := bytes.extract itemOffset (itemOffset+n)
   let byte := bytes[itemOffset]!
   let piece := (encodeBytes payload).toOption.getD ByteArray.empty
@@ -56,7 +65,7 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
   have permitted (unit : n = 1) : source.Contains (s.readReg64 .x3) := by
     rw [loan.sourceArg]
     exact caller_region_contains_offset source loan.validSource _ (by have := loan.sourceRoom; omega)
-  obtain ⟨ready, select, selected, selectLen, readyPC, active, memory, sourceArg, lengthArg, outputArg, literal, kept, _⟩ :=
+  obtain ⟨ready, select, selected, selectLen, readyPC, active, memory, sourceArg, lengthArg, outputArg, literal, kept, selectedEvents⟩ :=
     encode_bytes_select (ret := ret) byte pc mapped running code loan.counter loan.countFits firstByte
       (fun unit => by rw [loan.sourceArg]; simpa only [Nat.add_zero] using loan.readable 0 (by omega)) (fun unit => loan.sourceLoan _ (permitted unit))
   have readyLoan : CopyLoan P source out (dataOffset+itemOffset) outputOffset n ready := by
@@ -97,7 +106,7 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
       encode_literal_write (ret := ret) atLiteral selectedCode active code
         (readyLoan.writable _ outputOwn) (readyLoan.destLoan _ outputOwn)
     refine ⟨_, _, selected.append stored, by simp only [List.length_append, List.length_cons, List.length_nil]; omega,
-      ⟨rfl, mappedAfter, live, ?_, ?_, ?_, ?_, ?_, ?_, ?_, kept.trans keep⟩, ?_, ?_⟩
+      ⟨rfl, mappedAfter, live, ?_, ?_, ?_, ?_, ?_, ?_, ?_, kept.trans keep⟩, ?_, ?_, ?_⟩
     · change _ = s.readReg64 .x11 + BitVec.ofNat 64 piece.size
       exact cursor.trans (by rw [pieceSize, outputArg])
     · exact (kept.trans keep) 12 (by decide) (by decide)
@@ -114,6 +123,9 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
     · intro a extent readable
       rw [changed, memory]
       exact canRead_write8 _ _ _ _ _ readable
+    · change _ = encodeBytesAtSelectionEvents base s.sp (s.readReg64 .x3) (s.readReg64 .x11) n byte
+      rw [selectedEvents, encodeBytesAtSelectionEvents, route, atLiteral, kept.stack, outputArg]
+      simp only [BitVec.add_assoc] <;> rfl
   · have notLiteral : isSingleLowByte payload = false := by
       by_cases unit : n = 1
       · rw [byteArray unit]
@@ -148,10 +160,10 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
       have room : outputOffset+1+n ≤ out.bytes := by
         rw [pieceSize, prefixSize, if_pos short] at outputRoom
         omega
-      obtain ⟨after, body, copy, steps, done, live, mappedAfter, advanced, delta, keeps, permits, reads, _⟩ :=
+      obtain ⟨after, body, copy, steps, done, live, mappedAfter, advanced, delta, keeps, permits, reads, bodyEvents⟩ :=
         encode_short_payload (ret := ret) readyLoan view fits room short notLiteral readyPC selectedCode active code
       refine ⟨after, _, selected.append copy, ?_,
-        ⟨done,mappedAfter,live,?_,?_,?_,?_,?_,?_,?_,kept.trans keeps⟩, ?_, ?_⟩
+        ⟨done,mappedAfter,live,?_,?_,?_,?_,?_,?_,?_,kept.trans keeps⟩, ?_, ?_, ?_⟩
       · simp only [List.length_append]; omega
       · change _ = s.readReg64 .x11 + BitVec.ofNat 64 piece.size
         exact advanced.trans (by rw [pieceSize, prefixSize, if_pos short, outputArg])
@@ -165,14 +177,16 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
         rw [permits, memory]
       · intro a length read
         exact reads a length (by rwa [memory])
+      · change _ = encodeBytesAtSelectionEvents base s.sp (s.readReg64 .x3) (s.readReg64 .x11) n byte
+        rw [selectedEvents, bodyEvents, encodeBytesAtSelectionEvents, route, kept.stack, sourceArg, outputArg]
     · have route : encodeByteRoute n byte = .long := by simp [encodeByteRoute, low, short]
       rw [route] at readyPC
       have room : outputOffset+prefixSize n+n ≤ out.bytes := by rw [pieceSize] at outputRoom; omega
-      obtain ⟨after, body, copy, steps, done, live, mappedAfter, advanced, delta, keeps, permits, reads, _⟩ :=
+      obtain ⟨after, body, copy, steps, done, live, mappedAfter, advanced, delta, keeps, permits, reads, bodyEvents⟩ :=
         encode_long_payload (ret := ret) readyLoan view fits room outputFits (by omega)
           readyPC selectedCode active code
       refine ⟨after, _, selected.append copy, ?_,
-        ⟨done,mappedAfter,live,?_,?_,?_,?_,?_,?_,?_,kept.trans keeps⟩, ?_, ?_⟩
+        ⟨done,mappedAfter,live,?_,?_,?_,?_,?_,?_,?_,kept.trans keeps⟩, ?_, ?_, ?_⟩
       · simp only [List.length_append]; omega
       · change _ = s.readReg64 .x11 + BitVec.ofNat 64 piece.size
         exact advanced.trans (by rw [pieceSize, outputArg])
@@ -186,5 +200,7 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
         rw [permits, memory]
       · intro a length read
         exact reads a length (by rwa [memory])
+      · change _ = encodeBytesAtSelectionEvents base s.sp (s.readReg64 .x3) (s.readReg64 .x11) n byte
+        rw [selectedEvents, bodyEvents, encodeBytesAtSelectionEvents, route, kept.stack, sourceArg, outputArg]
 
 end Rlp.ARM64

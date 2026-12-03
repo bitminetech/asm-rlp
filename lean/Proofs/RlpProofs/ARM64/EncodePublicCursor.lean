@@ -41,7 +41,7 @@ theorem encode_cursor_public {rs : Array Record} {left right : ByteArray}
   induction n with
   | zero => rfl
   | succ n ih =>
-    rw [wireSpan_next, wireSpan_next, ByteArray.size_append, ByteArray.size_append, Nat.zero_add, Nat.zero_add,
+    rw [wireSpan_next, wireSpan_next, ByteArray.size_append, ByteArray.size_append, Nat.zero_add,
       ih (by omega), encode_piece_size_public same leftValid rightValid root n (by omega)]
 
 end Rlp.ARM64

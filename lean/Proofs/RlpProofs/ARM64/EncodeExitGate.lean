@@ -67,7 +67,8 @@ theorem EncodeExitGate.retire (site : EncodeExitGate)
       (by rw [imageBytes_eq]; decide) (by decide +kernel) writtenPC (by exact mapped) (by exact live) code
     have atEnd : written.setPC (written.pc + 0x10#64) = final := by
       simp [written, final, Arm64.State.advancePC, Arm64.State.setPC, pc, EncodeExitGate.offset, BitVec.add_assoc] <;> rfl
-    exact ⟨_, head.append (atEnd ▸ later), rfl, status, rfl, live, rfl, ?_⟩
+    rw [atEnd] at later
+    refine ⟨_, head.append later, rfl, status, rfl, live, rfl, ?_⟩
     have sameSP : written.sp = s.sp := rfl
     rw [pc, writtenPC, sameSP, BitVec.ofNat_add, ← BitVec.add_assoc]
     rfl
@@ -76,7 +77,8 @@ theorem EncodeExitGate.retire (site : EncodeExitGate)
       (by rw [imageBytes_eq]; decide) (by decide +kernel) writtenPC (by exact mapped) (by exact live) code
     have atEnd : written.setPC (written.pc + 8#64) = final := by
       simp [written, final, Arm64.State.advancePC, Arm64.State.setPC, pc, EncodeExitGate.offset, BitVec.add_assoc] <;> rfl
-    exact ⟨_, head.append (atEnd ▸ later), rfl, status, rfl, live, rfl, ?_⟩
+    rw [atEnd] at later
+    refine ⟨_, head.append later, rfl, status, rfl, live, rfl, ?_⟩
     have sameSP : written.sp = s.sp := rfl
     rw [pc, writtenPC, sameSP, BitVec.ofNat_add, ← BitVec.add_assoc]
     rfl

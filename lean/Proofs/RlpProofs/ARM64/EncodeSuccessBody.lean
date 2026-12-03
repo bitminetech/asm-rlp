@@ -131,7 +131,7 @@ theorem encode_success_body {P : Addr → Prop} {base ret : Addr} {items data sc
         have := lane.isLt
         omega)
     exact ((unchanged scratch apartScratch) _ inScratch).symm.trans (prior.2 lane)
-  obtain ⟨start, prelude, setup, initCount, setupMem, cursor⟩ :=
+  obtain ⟨start, prelude, setup, initCount, setupMem, cursor, _⟩ :=
     encode_loop_setup (ret := ret)
       ((congrFun retained ⟨1, by decide⟩).trans itemPtr) ((congrFun retained ⟨2, by decide⟩).trans dataPtr)
       ((congrFun retained ⟨3, by decide⟩).trans scratchPtr) ((congrFun retained ⟨4, by decide⟩).trans outPtr)

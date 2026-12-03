@@ -7,6 +7,11 @@ open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
 open Crypto.Baseline (Region)
 open EthLib.Serialization.Rlp
 
+def encodeListRecordEvents (base sp slot out : Addr) (payload : Nat) : List Rlp.Baseline.Event :=
+  [measureEvent (base+0x408#64) sp, measureEvent (base+0x40c#64) sp,
+    measureEvent (base+0x4a0#64) sp (measureByteRange slot 8)] ++
+      encodeListEmitEvents base sp out payload
+
 set_option maxRecDepth 16384 in
 /-- From the type branch of an actual list row, load its measured slot and
 commit exactly that list's wire piece before the common record increment. -/
@@ -27,7 +32,9 @@ theorem encode_list_record {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
     ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length ≤ 113 ∧
       EncodeCommitted base s after (wirePiece records bytes i) ∧
       (∀ a n, after.mem.canWrite a n = s.mem.canWrite a n) ∧
-      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) := by
+      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) ∧
+      trace = encodeListRecordEvents base s.sp (scratch.base+BitVec.ofNat 64 (8+8*i))
+        (s.readReg64 .x11) ((childrenOf records i).map (subtreeLength records bytes)).sum := by
   let payload := ((childrenOf records i).map (subtreeLength records bytes)).sum
   let total := subtreeLength records bytes i
   let decoded := comparedState s 2 (.imm 1)
@@ -81,7 +88,7 @@ theorem encode_list_record {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
         bigEndian payload : ByteArray).size = _
       rw [ByteArray.size_append]
       simp [bigEndian, ByteArray.size]
-  obtain ⟨after, rest, emit, n, done, live, mappedAfter, delta, up, keep, permits, readPerms⟩ :=
+  obtain ⟨after, rest, emit, n, done, live, mappedAfter, delta, up, keep, permits, readPerms, observations⟩ :=
     encode_list_emit (s := ready) (ret := ret) fit input readPC mapped running code
       (fun k h => by rw [cursor]; exact writable k (by rwa [size]))
       (fun k h => by rw [cursor]; exact owns k (by rwa [size]))
@@ -95,11 +102,15 @@ theorem encode_list_record {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
   refine ⟨after, _, (first.append load).append emit, by simp only [List.length_append, List.length_cons, List.length_nil]; omega,
     ⟨done, mappedAfter, live, ?_, kept 12 (by decide) (by decide), kept 13 (by decide) (by decide),
       kept 14 (by decide) (by decide), kept 15 (by decide) (by decide), kept 16 (by decide) (by decide), ?_, kept⟩,
-    ?_, ?_⟩
+    ?_, ?_, ?_⟩
   · simpa only [cursor, size] using up
   · rw [piece]
     simpa only [cursor] using delta
   · exact permits
   · exact readPerms
+  · have branchSP : branch.sp = s.sp := rfl
+    have branchPC : branch.pc = base+0x4a0#64 := rfl
+    rw [observations, keptReady.stack, cursor, actualAddr, branchSP, branchPC, pc]
+    simp only [encodeListRecordEvents, payload, BitVec.add_assoc, List.cons_append, List.nil_append] <;> rfl
 
 end Rlp.ARM64

@@ -4,6 +4,17 @@ import RlpProofs.ARM64.EncodeCopyState
 namespace Rlp.ARM64
 open Rlp.Reference Crypto.ARM64.Imported EthLib.Base.ByteOrder
 
+def encodeListInferEvents (base sp : Addr) (payload guess : Nat) : List Rlp.Baseline.Event :=
+  encodeListCandidateEvents base sp ++
+    if guess = 8 then []
+    else encodeListFitEvents base sp (BitVec.ofNat 64 (prefixSize payload+payload-1-guess)) guess ++
+      if guess < byteLength payload then
+        [measureEvent (base+0x4d8#64) sp, measureEvent (base+0x4dc#64) sp] ++
+          encodeListInferEvents base sp payload (guess+1)
+      else []
+termination_by byteLength payload - guess
+decreasing_by omega
+
 set_option maxRecDepth 16384 in
 /-- The actual bounded search recovers both the byte width and payload
 length of the canonical long-list header from the measured total. -/
@@ -18,7 +29,7 @@ theorem encode_list_infer {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
       after.pc = base + 0x4e0#64 ∧ after.mem = s.mem ∧ after.status = .Running ∧
       after.readReg64 .x5 = BitVec.ofNat 64 (byteLength payload) ∧
       after.readReg64 .x6 = BitVec.ofNat 64 payload ∧ after.readReg64 .x11 = s.readReg64 .x11 ∧
-      CopyKeepsLoop s after := by
+      CopyKeepsLoop s after ∧ trace = encodeListInferEvents base s.sp payload guess := by
   let length := prefixSize payload + payload
   have payloadFit : payload < wordLimit := by omega
   have limit : byteLength payload ≤ 8 := byteLength_le_of_lt (show payload < 256^8 from payloadFit)
@@ -27,7 +38,7 @@ theorem encode_list_infer {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   let next := if s.readReg64 .x5 = 8#64 then base + 0x4e0#64 else base + 0x4cc#64
   let checked := (comparedState candidate 5 (.imm 8)).setPC next
   have check := encode_list_candidate (ret := ret) pc mapped live code
-  obtain ⟨checkTrace, checks, count, afterCheck, sameMem, active, gotCandidate⟩ := check
+  obtain ⟨checkTrace, checks, count, afterCheck, sameMem, active, gotCandidate, candidateEvents⟩ := check
   have atNext : checked.pc = next := afterCheck
   have loaded : (program base).CodeLoaded checked.mem := sameMem.symm ▸ mapped
   have running : checked.status = .Running := active
@@ -61,8 +72,9 @@ theorem encode_list_infer {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     have pcTerminal : checked.pc = base + 0x4e0#64 := by
       rw [atNext]
       exact if_pos (atLimit.mpr full)
-    exact ⟨checked, checkTrace, checks, by omega, pcTerminal, sameMem, running,
-      accepted.1 ▸ checkedGuess, accepted.2 ▸ candidateNat, cursor, keepsChecked⟩
+    refine ⟨checked, checkTrace, checks, by omega, pcTerminal, sameMem, running,
+      accepted.1 ▸ checkedGuess, accepted.2 ▸ candidateNat, cursor, keepsChecked, ?_⟩
+    rw [candidateEvents, encodeListInferEvents, if_pos full, List.append_nil]
   · have notFull : guess < 8 := by omega
     have atCheckFit : checked.pc = base + 0x4cc#64 := by
       rw [atNext]
@@ -103,9 +115,11 @@ theorem encode_list_infer {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
       have accepted := encode_list_candidate_exact long payloadFit within (.inr small)
       let finished := tested.setPC (base + 0x4e0#64)
       refine ⟨finished, _, checks.append fit, ?_, rfl, sameMem, running,
-        accepted.1 ▸ unchangedGuess _, accepted.2 ▸ unchangedCandidate _, unchangedCursor _, keepsTested _⟩
-      simp only [List.length_append, count, List.length_cons, List.length_nil]
-      omega
+        accepted.1 ▸ unchangedGuess _, accepted.2 ▸ unchangedCandidate _, unchangedCursor _, keepsTested _, ?_⟩
+      · simp only [List.length_append, count, encodeListFitEvents, List.length_cons, List.length_nil]
+        omega
+      · rw [candidateEvents, keepsChecked.stack, candidateNat, encodeListInferEvents, if_neg full,
+          if_neg (by omega : ¬guess < byteLength payload), List.append_nil]
     · rw [if_neg small] at fit
       let rejecting := tested.setPC (base + 0x4d8#64)
       have strict : guess < byteLength payload := by
@@ -129,13 +143,19 @@ theorem encode_list_infer {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
         exact unchangedCursor _
       have keepsAgain : CopyKeepsLoop s again :=
         ((keepsTested _).trans (copy_loop_write_kept rejecting 5 _ (by decide))).trans (copy_loop_pc_kept _ _)
-      obtain ⟨finished, tail, remainder, steps, done, same, finalLive, width, rawPayload, finalCursor, finalKept⟩ :=
+      obtain ⟨finished, tail, remainder, steps, done, same, finalLive, width, rawPayload, finalCursor, finalKept, tailEvents⟩ :=
         encode_list_infer (s := again) (guess := guess+1) long totalFit (by omega) (by omega)
           nextTotal nextGuess rfl loaded running code
       refine ⟨finished, _, ((checks.append fit).append advance).append remainder, ?_,
-        done, same.trans sameMem, finalLive, width, rawPayload, finalCursor.trans cursorAgain, keepsAgain.trans finalKept⟩
-      simp only [List.length_append, count, List.length_cons, List.length_nil]
-      omega
+        done, same.trans sameMem, finalLive, width, rawPayload, finalCursor.trans cursorAgain, keepsAgain.trans finalKept, ?_⟩
+      · simp only [List.length_append, count, encodeListFitEvents, List.length_cons, List.length_nil]
+        omega
+      · have rejectPC : rejecting.pc = base+0x4d8#64 := rfl
+        rw [candidateEvents, tailEvents, keepsAgain.stack, keepsChecked.stack, (keepsTested _).stack,
+          candidateNat, rejectPC]
+        conv_rhs => rw [encodeListInferEvents]
+        rw [if_neg full, if_pos strict]
+        simp only [List.append_assoc, BitVec.add_assoc] <;> rfl
 termination_by byteLength payload - guess
 decreasing_by omega
 

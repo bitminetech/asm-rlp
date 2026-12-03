@@ -124,7 +124,7 @@ theorem encode_epilogue {P : Addr → Prop} {base : Addr} {s : Arm64.State}
     have st : two.sp = s.sp+48#64 := rfl
     simp [encodeExitEvents, encodeSizeRestorePair, observation, timingInputs, measureEvent, restoreScratchOut,
       restoreArguments, restoreFrame, dataAccesses, Arm64.evalAddrMode, Arm64.MemWidth.bytes, pc, pc0, pc1, pc2,
-      sq, so, st] <;> rfl
+      sq, so, st] <;> repeat' first | apply And.intro | rfl
   all_goals
     first
     | change two.readReg64 .x0 = s.readReg64 .x0

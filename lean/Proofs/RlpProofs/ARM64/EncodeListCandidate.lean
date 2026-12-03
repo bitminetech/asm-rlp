@@ -9,6 +9,10 @@ open Rlp.Reference
 private def candidateSub : Arm64.Instr :=
   .addSubShift .W64 .SUB .x6 .x6 .x5 .LSL 0
 
+def encodeListCandidateEvents (base sp : Addr) : List Rlp.Baseline.Event :=
+  [measureEvent (base+0x4bc#64) sp, measureEvent (base+0x4c0#64) sp,
+    measureEvent (base+0x4c4#64) sp, measureEvent (base+0x4c8#64) sp]
+
 /-- The native long-list loop first subtracts the candidate header width
 from the measured list total, and bypasses the test shift at width eight. -/
 theorem encode_list_candidate {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
@@ -20,7 +24,8 @@ theorem encode_list_candidate {P : Addr → Prop} {base ret : Addr} {s : Arm64.S
     let final := (comparedState candidate 5 (.imm 8)).setPC next
     ∃ trace, ProtectedPrefix P base ret s trace final ∧ trace.length = 4 ∧
       final.pc = next ∧ final.mem = s.mem ∧ final.status = .Running ∧
-      final.readReg64 .x6 = s.readReg64 .x4 - 1#64 - s.readReg64 .x5 := by
+      final.readReg64 .x6 = s.readReg64 .x4 - 1#64 - s.readReg64 .x5 ∧
+      trace = encodeListCandidateEvents base s.sp := by
   let one := (s.writeReg64 .x6 (s.readReg64 .x4 - 1#64)).advancePC
   let candidate := (one.writeReg64 .x6 (s.readReg64 .x4 - 1#64 - s.readReg64 .x5)).advancePC
   have head : ProtectedPrefix P base ret s [measureEvent s.pc s.sp] one :=
@@ -49,8 +54,12 @@ theorem encode_list_candidate {P : Addr → Prop} {base ret : Addr} {s : Arm64.S
       [measureEvent candidate.pc candidate.sp, measureEvent (candidate.pc + 4#64) candidate.sp]
       ((comparedState candidate 5 (.imm 8)).setPC nextPC) := by
     simpa [nextPC, UnsignedTest.test, CompareOperand.value, guess, atCompare, BitVec.add_assoc] using tested
-  refine ⟨_, (head.append center).append tail, by simp, rfl, rfl, live, ?_⟩
-  change candidate.readReg64 .x6 = _
-  simp [candidate, Arm64.Reg.x6]
+  refine ⟨_, (head.append center).append tail, by simp, rfl, rfl, live, ?_, ?_⟩
+  · change candidate.readReg64 .x6 = _
+    simp [candidate, Arm64.Reg.x6]
+  · have sameOne : one.sp = s.sp := rfl
+    have sameCandidate : candidate.sp = s.sp := rfl
+    simp only [encodeListCandidateEvents, pc, next, atCompare, sameOne, sameCandidate,
+      BitVec.add_assoc, List.cons_append, List.nil_append] <;> rfl
 
 end Rlp.ARM64

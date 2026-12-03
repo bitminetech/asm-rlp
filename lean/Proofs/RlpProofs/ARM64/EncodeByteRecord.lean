@@ -7,6 +7,12 @@ open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
 open Crypto.Baseline (Region)
 open EthLib.Serialization.Rlp
 
+def encodeByteRecordEvents (base sp descriptor source out : Addr) (n : Nat) (byte : UInt8) :
+    List Rlp.Baseline.Event :=
+  [measureEvent (base+0x408#64) sp, measureEvent (base+0x40c#64) sp,
+    measureEvent (base+0x410#64) sp (measureByteRange (descriptor+16#64) 8),
+    measureEvent (base+0x414#64) sp] ++ encodeBytesAtSelectionEvents base sp source out n byte
+
 set_option maxRecDepth 16384 in
 /-- The byte-string record route reads the selected descriptor's actual
 length word and forms its payload pointer before retiring the entire emitter. -/
@@ -36,7 +42,9 @@ theorem encode_byte_record {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
     ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length ≤ 5*row.length+53 ∧
       EncodeCommitted base s after piece ∧
       (∀ a n, after.mem.canWrite a n = s.mem.canWrite a n) ∧
-      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) := by
+      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) ∧
+      trace = encodeByteRecordEvents base s.sp recordAddr
+        (data.base+BitVec.ofNat 64 (dataOffset+row.offset)) (s.readReg64 .x11) row.length bytes[row.offset]! := by
   let checked := (comparedState s 2 (.imm 1)).setPC (base + 0x410#64)
   have actual := EncodeDispatch.kind.retire (ret := ret) pc loaded running code
   have head : ProtectedPrefix P base ret s [measureEvent s.pc s.sp, measureEvent (s.pc+4#64) s.sp] checked := by
@@ -73,7 +81,7 @@ theorem encode_byte_record {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
     (subregion layout.1.1.1 layout.1.2.2.2.1 (by omega)).1
   simpa only [BitVec.ofNat_add, BitVec.add_assoc] using
     readSource _ (caller_region_contains_offset _ dataRegion (row.offset+lane) (by omega))
-  obtain ⟨after, body, emit, count, record, writes, reads⟩ :=
+  obtain ⟨after, body, emit, count, record, writes, reads, bodyEvents⟩ :=
     encode_byte_record_body (ret := ret) loan layout fits outFits pieceRoom atBytes loaded running code
   have kept0 : CopyKeepsLoop s checked :=
     (copy_loop_flags_kept s _).trans (copy_loop_pc_kept _ _)
@@ -83,7 +91,7 @@ theorem encode_byte_record {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
     (copy_loop_write_kept lengthRead 3 _ (by decide)).trans (copy_loop_advance_kept _)
   have kept := (kept0.trans kept1).trans kept2
   refine ⟨after, _, (head.append descriptor).append emit, ?_,
-    ⟨record.pc,record.image,record.active,?_,?_,?_,?_,?_,?_,?_,kept.trans record.frame⟩, writes, reads⟩
+    ⟨record.pc,record.image,record.active,?_,?_,?_,?_,?_,?_,?_,kept.trans record.frame⟩, writes, reads, ?_⟩
   · simp only [List.length_append,List.length_cons,List.length_nil]
     omega
   · simpa only [destination] using record.cursor
@@ -93,5 +101,8 @@ theorem encode_byte_record {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
   · exact record.scratch.trans (kept 15 (by decide) (by decide))
   · exact record.index.trans (kept 16 (by decide) (by decide))
   · simpa only [destination] using record.writes
+  · have startPC : checked.pc = base+0x410#64 := rfl
+    rw [bodyEvents, kept.stack, payloadAddr, destination, encodeByteRecordEvents]
+    simp only [pc, startPC, kept0.stack, readPtr, List.cons_append, List.nil_append, BitVec.add_assoc] <;> rfl
 
 end Rlp.ARM64

@@ -6,6 +6,11 @@ open Crypto.ARM64.Imported
 private def listShift : Arm64.Instr := .bitfield .W64 .UBFM .x7 .x5 61 60
 private def listTest : Arm64.Instr := .dataProc2 .W64 .LSRV .x7 .x6 .x7
 
+def encodeListFitEvents (base sp candidate : Addr) (width : Nat) : List Rlp.Baseline.Event :=
+  [measureEvent (base+0x4cc#64) sp,
+    { measureEvent (base+0x4d0#64) sp with timingInputs := [candidate, BitVec.ofNat 64 (8*width)] },
+    measureEvent (base+0x4d4#64) sp]
+
 /-- With a candidate width below eight, the actual shift and zero branch
 test whether the candidate payload fits that many bytes. -/
 theorem encode_list_fits {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
@@ -16,7 +21,7 @@ theorem encode_list_fits {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     let tested := (shifted.writeReg64 .x7 (s.readReg64 .x6 >>> (8*width))).advancePC
     let next := if (s.readReg64 .x6).toNat < 256^width then base + 0x4e0#64 else base + 0x4d8#64
     ProtectedPrefix P base ret s
-      [measureEvent s.pc s.sp, observation listTest shifted, measureEvent tested.pc s.sp] (tested.setPC next) := by
+      (encodeListFitEvents base s.sp (s.readReg64 .x6) width) (tested.setPC next) := by
   let shifted := (s.writeReg64 .x7 (BitVec.ofNat 64 (8*width))).advancePC
   let tested := (shifted.writeReg64 .x7 (s.readReg64 .x6 >>> (8*width))).advancePC
   have decoded1 : imageInstruction 0x4cc = some listShift := by decide +kernel
@@ -69,6 +74,13 @@ theorem encode_list_fits {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     change (if tested.readReg64 .x7 = 0 then _ else _) = _
     simp [testValue, zero, branchPC, BitVec.add_assoc]
   rw [sameNext] at tail
-  exact (head.append middle).append tail
+  have middleEvent : observation listTest shifted =
+      { measureEvent (base+0x4d0#64) s.sp with
+        timingInputs := [s.readReg64 .x6, BitVec.ofNat 64 (8*width)] } := by
+    simp [observation, listTest, timingInputs, measureEvent, dataAccesses, shiftPC,
+      shifted, Arm64.State.readReg, Arm64.Reg.x6, Arm64.Reg.x7, pc, BitVec.add_assoc] <;> rfl
+  have whole := (head.append middle).append tail
+  rw [middleEvent, pc, branchPC] at whole
+  exact whole
 
 end Rlp.ARM64

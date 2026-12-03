@@ -46,6 +46,22 @@ private theorem transport_commit {base : Addr} {before selected after : Arm64.St
   · rw [wrote.cursor, cursor]
   · simpa only [memory, cursor] using wrote.writes
 
+def encodeRecordBodyEvents (base sp : Addr) (items data scratch : Region) (itemsOffset dataOffset : Nat)
+    (records : Array Record) (bytes : ByteArray) (i : Nat) (out : Addr) : List Rlp.Baseline.Event :=
+  let row := recordAt records i
+  match row.kind with
+  | .bytes => encodeByteRecordEvents base sp (items.base+BitVec.ofNat 64 (itemsOffset+32*i))
+      (data.base+BitVec.ofNat 64 (dataOffset+row.offset)) out row.length bytes[row.offset]!
+  | .list => encodeListRecordEvents base sp (scratch.base+BitVec.ofNat 64 (8+8*i)) out
+      ((childrenOf records i).map (subtreeLength records bytes)).sum
+
+def encodeRecordEvents (base sp : Addr) (items data scratch output : Region) (itemsOffset dataOffset : Nat)
+    (records : Array Record) (bytes : ByteArray) (i : Nat) : List Rlp.Baseline.Event :=
+  let out := output.base+BitVec.ofNat 64 (24+(wireSpan (wirePiece records bytes) 0 i).size)
+  (encodeSelectEvents base sp (items.base+BitVec.ofNat 64 (itemsOffset+32*i)) ++
+    encodeRecordBodyEvents base sp items data scratch itemsOffset dataOffset records bytes i out) ++
+    [measureEvent (base+0x4fc#64) sp, measureEvent (base+0x500#64) sp]
+
 set_option maxRecDepth 16384 in
 set_option maxHeartbeats 1800000 in
 /-- A forward cursor at a real preorder entry retires all instructions of
@@ -65,7 +81,8 @@ theorem encode_one_record {P : Addr → Prop} {base ret : Addr} {items data scra
     (scratchGrant : ∀ a, scratch.Contains a → P a) (outGrant : ∀ a, out.Contains a → P a) :
     ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length ≤ encodeRecordCost records i ∧
       EncodeRecordCursor base items data scratch out itemsOffset dataOffset records bytes before after (i+1) ∧
-      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) := by
+      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) ∧
+      trace = encodeRecordEvents base s.sp items data scratch out itemsOffset dataOffset records bytes i := by
   let row := recordAt records i
   let offset := 24 + (wireSpan (wirePiece records bytes) 0 i).size
   let piece := wirePiece records bytes i
@@ -82,7 +99,7 @@ theorem encode_one_record {P : Addr → Prop} {base ret : Addr} {items data scra
   have rowEq : records[i] = row := by
     rw [recordAt, Array.getElem?_eq_getElem within]
     rfl
-  obtain ⟨picked, first, select, firstLen, selectPC, image, live, address, tag, off, same, ptr, kept⟩ :=
+  obtain ⟨picked, first, select, firstLen, selectPC, image, live, address, tag, off, same, ptr, kept, selectedEvents⟩ :=
     encode_select_record (ret := ret) within cursor code (fun a h => cursor.readable a (.inl h)) itemsGrant
   have allowWrite (a : Addr) (h : out.Contains a) : picked.mem.canWrite a 1 = true := by
     rw [same]
@@ -91,19 +108,25 @@ theorem encode_one_record {P : Addr → Prop} {base ret : Addr} {items data scra
       (raw : ProtectedPrefix P base ret picked middle t) (cost : middle.length+6 ≤ encodeRecordCost records i)
       (wrote : EncodeCommitted base picked t piece)
       (writes : ∀ a n, t.mem.canWrite a n = picked.mem.canWrite a n)
-      (reads : ∀ a n, picked.mem.canRead a n = true → t.mem.canRead a n = true) :
+      (reads : ∀ a n, picked.mem.canRead a n = true → t.mem.canRead a n = true)
+      (events : middle = encodeRecordBodyEvents base s.sp items data scratch itemsOffset dataOffset records bytes i
+        (out.base+BitVec.ofNat 64 offset)) :
       ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length ≤ encodeRecordCost records i ∧
         EncodeRecordCursor base items data scratch out itemsOffset dataOffset records bytes before after (i+1) ∧
-      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) := by
+      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) ∧
+      trace = encodeRecordEvents base s.sp items data scratch out itemsOffset dataOffset records bytes i := by
     have finalWrite (a : Addr) (n : Nat) : t.mem.canWrite a n = s.mem.canWrite a n := by rw [writes,same]
     have finalRead (a : Addr) (n : Nat) (h : s.mem.canRead a n = true) : t.mem.canRead a n = true :=
       reads a n (by rwa [same])
     obtain ⟨last, next⟩ := encode_record_commit (ret := ret) cursor within code outValid outFits
       scratchValid enoughScratch apartItems apartData apartScratch measureRoom
       (transport_commit same ptr kept wrote) finalWrite finalRead
-    refine ⟨_, _, (select.append raw).append last, ?_, next, finalRead⟩
-    simp only [List.length_append, firstLen, List.length_cons, List.length_nil]
-    omega
+    refine ⟨_, _, (select.append raw).append last, ?_, next, finalRead, ?_⟩
+    · simp only [List.length_append, firstLen, List.length_cons, List.length_nil]
+      omega
+    · have stack : t.sp = s.sp := wrote.frame.stack.trans kept.stack
+      rw [selectedEvents, events, wrote.pc, stack]
+      simp only [encodeRecordEvents, offset, BitVec.add_assoc] <;> rfl
   cases shape : row.kind with
   | list =>
     have isList : (recordAt records i).kind = .list := shape
@@ -122,10 +145,12 @@ theorem encode_one_record {P : Addr → Prop} {base ret : Addr} {items data scra
     have dest (k : Nat) (h : k < piece.size) : out.Contains (picked.readReg64 .x11+BitVec.ofNat 64 k) := by
       rw [ptr, cursor.cursor, BitVec.add_assoc, ← BitVec.ofNat_add]
       exact caller_region_contains_offset out outValid _ (by change k < piece.size at h; dsimp [offset] at pieceRoom; omega)
-    obtain ⟨after, middle, raw, cost, wrote, writes, reads⟩ := encode_list_record (ret := ret)
+    obtain ⟨after, middle, raw, cost, wrote, writes, reads, recordsEvents⟩ := encode_list_record (ret := ret)
       within isList atKind number slot suffix selectPC image live code slotRead slotOwned
       (fun k h => allowWrite _ (dest k h)) (fun k h => outGrant _ (dest k h))
-    exact finish raw (by unfold encodeRecordCost recordCopyBytes; rw [isList]; omega) wrote writes reads
+    refine finish raw (by unfold encodeRecordCost recordCopyBytes; rw [isList]; omega) wrote writes reads ?_
+    rw [recordsEvents, kept.stack, ptr, cursor.cursor]
+    simp only [encodeRecordBodyEvents, isList, offset]
   | bytes =>
     have isBytes : (recordAt records i).kind = .bytes := shape
     have inData := (wf.record i within).2.2
@@ -170,12 +195,14 @@ theorem encode_one_record {P : Addr → Prop} {base ret : Addr} {items data scra
     have borrowed : ByteListAt (machineMemory picked) data dataOffset bytes := by
       rw [show machineMemory picked = machineMemory s from congrArg Arm64.Memory.read8 same]
       exact cursor.sourcePayload
-    obtain ⟨after, body, raw, cost, wrote, writes, reads⟩ := encode_byte_record (ret := ret)
+    obtain ⟨after, body, raw, cost, wrote, writes, reads, recordsEvents⟩ := encode_byte_record (ret := ret)
       row atKind address offs readySource outputCursor word readRow headerOwn borrowed dataFits outValid outFits apartData
       rawRoom (by rwa [← pieceEq]) selectPC image live code
       (fun a h => by rw [same]; exact cursor.readable a (.inr (.inl h))) allowWrite dataGrant outGrant
     rw [← pieceEq] at wrote
     exact finish raw (by unfold encodeRecordCost recordCopyBytes; rw [isBytes]; simp only [if_true]; dsimp [row] at cost; omega)
-      wrote writes reads
+      wrote writes reads (by
+        rw [recordsEvents, kept.stack, outputCursor]
+        simp only [encodeRecordBodyEvents, isBytes, row])
 
 end Rlp.ARM64

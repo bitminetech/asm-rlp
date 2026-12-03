@@ -6,6 +6,11 @@ namespace Rlp.ARM64
 open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
 open Crypto.Baseline (Region)
 
+def encodeSelectEvents (base sp row : Addr) : List Rlp.Baseline.Event :=
+  [measureEvent (base+0x3f8#64) sp, measureEvent (base+0x3fc#64) sp,
+    measureEvent (base+0x400#64) sp, measureEvent (base+0x404#64) sp
+      (measureByteRange row 8 ++ measureByteRange (row+8#64) 8)]
+
 set_option maxRecDepth 16384 in
 /-- The next table row is read using the actual shifted record counter.
 Both read words are tied to the portable item table. -/
@@ -23,7 +28,8 @@ theorem encode_select_record {P : Addr → Prop} {base ret : Addr} {items data s
       after.readReg64 .x17 = items.base + BitVec.ofNat 64 (itemsOffset + 32*i) ∧
       after.readReg64 .x2 = BitVec.ofNat 64 (if row.kind = .bytes then 1 else 2) ∧
       after.readReg64 .x3 = BitVec.ofNat 64 row.offset ∧ after.mem = state.mem ∧
-      after.readReg64 .x11 = state.readReg64 .x11 ∧ CopyKeepsLoop state after := by
+      after.readReg64 .x11 = state.readReg64 .x11 ∧ CopyKeepsLoop state after ∧ trace = encodeSelectEvents base state.sp
+        (items.base+BitVec.ofNat 64 (itemsOffset+32*i)) := by
   let row := records[i]
   let checked := (comparedState state 16 (.reg 13)).setPC (base + 0x400#64)
   have extent := cursor.sourceTable.1.2.2.2.1
@@ -92,7 +98,7 @@ theorem encode_select_record {P : Addr → Prop} {base ret : Addr} {items data s
     ((copy_loop_write_kept addrState 2 _ (by decide)).trans (copy_loop_write_kept _ 3 _ (by decide))).trans
       (copy_loop_advance_kept _)
   refine ⟨_, _, (guard.append addressPath).append loads, rfl, ?_, cursor.codeLoaded,
-    cursor.live, ?_, ?_, ?_, rfl, ?_, (guardKeeps.trans addressKeeps).trans loadsKeep⟩
+    cursor.live, ?_, ?_, ?_, rfl, ?_, (guardKeeps.trans addressKeeps).trans loadsKeep, ?_⟩
   · simp [atLoad, BitVec.add_assoc]
   · simpa [Arm64.Reg.x17, Arm64.Reg.x2, Arm64.Reg.x3] using addr
   · simp [Arm64.Reg.x2, Arm64.Reg.x3]
@@ -102,5 +108,8 @@ theorem encode_select_record {P : Addr → Prop} {base ret : Addr} {items data s
   · have same : checked.readReg64 .x11 = state.readReg64 .x11 := rfl
     simp [addrState, Arm64.Reg.x11, Arm64.Reg.x2, Arm64.Reg.x3, Arm64.Reg.x17]
     exact same
+  · have checkedPC : checked.pc = base+0x400#64 := rfl
+    simp only [encodeSelectEvents, cursor.pc, checkedPC, atLoad, guardKeeps.stack, addressKeeps.stack, addr,
+      List.cons_append, List.nil_append, BitVec.add_assoc] <;> rfl
 
 end Rlp.ARM64

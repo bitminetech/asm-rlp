@@ -49,6 +49,15 @@ private theorem load_known {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
   rw [data] at actual
   exact actual
 
+def encodeSetupEvents (base sp items data : Addr) : List Rlp.Baseline.Event :=
+  [measureEvent (base+0x3d8#64) sp,
+    measureEvent (base+0x3dc#64) sp (measureByteRange (items+8#64) 8),
+    measureEvent (base+0x3e0#64) sp,
+    measureEvent (base+0x3e4#64) sp (measureByteRange (items+16#64) 8),
+    measureEvent (base+0x3e8#64) sp (measureByteRange (data+8#64) 8),
+    measureEvent (base+0x3ec#64) sp, measureEvent (base+0x3f0#64) sp,
+    measureEvent (base+0x3f4#64) sp]
+
 set_option maxRecDepth 16384 in
 set_option maxHeartbeats 1800000 in
 /-- The eight actual loop setup instructions read only the ABI's offset and
@@ -72,7 +81,7 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     (ownItems : ∀ a, items.Contains a → P a) (ownData : ∀ a, data.Contains a → P a) :
     ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length = 8 ∧
       after.mem = s.mem ∧ EncodeRecordCursor base items data scratch out itemsOffset dataOffset
-        records bytes s after 0 := by
+        records bytes s after 0 ∧ trace = encodeSetupEvents base s.sp items.base data.base := by
   let s1 := writeNext s 11 (out.base+24#64)
   have p1 : ProtectedPrefix P base ret s [measureEvent s.pc s.sp] s1 := by
     have actual := scalar_imm (ret := ret) false 11 22 24#12
@@ -209,7 +218,7 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   refine ⟨after, _, ((((((p1.append p2).append p3).append p4).append p5).append p6).append p7).append p8,
     rfl, mf, ⟨atEnd, writeNext_reg s7 16 _ (by decide), ?_, ?_, ?_, ?_, ?_,
       noWrite.symm ▸ table, noWrite.symm ▸ payload, mf.symm ▸ measured,
-      initial, mf.symm ▸ mapped, lf, ?_, ?_, ?_, ?_, ?_⟩⟩
+      initial, mf.symm ▸ mapped, lf, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
   · simp [after,s7,s6,s5,s4,writeNext,Arm64.Reg.x13]
   · simp [after,s7,s6,s5,s4,s3,writeNext,Arm64.Reg.x12]
   · simp [after,s7,s6,writeNext,Arm64.Reg.x14]
@@ -224,5 +233,14 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   · exact f8.1.trans (f7.1.trans (f6.1.trans (f5.1.trans (f4.1.trans (f3.1.trans (f2.1.trans f1.1))))))
   · exact f8.2.1.trans (f7.2.1.trans (f6.2.1.trans (f5.2.1.trans (f4.2.1.trans (f3.2.1.trans (f2.2.1.trans f1.2.1))))))
   · exact f8.2.2.trans (f7.2.2.trans (f6.2.2.trans (f5.2.2.trans (f4.2.2.trans (f3.2.2.trans (f2.2.2.trans f1.2.2))))))
+  · have sp1 : s1.sp = s.sp := rfl
+    have sp2 : s2.sp = s.sp := rfl
+    have sp3 : s3.sp = s.sp := rfl
+    have sp4 : s4.sp = s.sp := rfl
+    have sp5 : s5.sp = s.sp := rfl
+    have sp6 : s6.sp = s.sp := rfl
+    have sp7 : s7.sp = s.sp := rfl
+    simp only [encodeSetupEvents, pc, at1, at2, at3, at4, at5, at6, at7, sp1, sp2, sp3, sp4, sp5, sp6, sp7,
+      i1, i3, d4, List.cons_append, List.nil_append]
 
 end Rlp.ARM64
