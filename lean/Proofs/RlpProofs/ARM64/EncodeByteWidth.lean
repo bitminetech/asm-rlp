@@ -1,3 +1,4 @@
+import RlpProofs.ARM64.MeasureTraceModel
 import RlpProofs.ARM64.Header
 import RlpProofs.ARM64.MeasurePath
 import RlpProofs.ARM64.EncodeCopyState
@@ -10,15 +11,26 @@ def encodeByteWidthEvents (base sp extent : Addr) : List Rlp.Baseline.Event :=
   [{ measureEvent (base+0x448#64) sp with timingInputs := [extent] },
     measureEvent (base+0x44c#64) sp, measureEvent (base+0x450#64) sp, measureEvent (base+0x454#64) sp]
 
-def encodeByteWidthInstructions : List Arm64.Instr :=
-  [.dataProc1 .W64 .CLZ .x5 .x4,
-   .addSubShift .W64 .SUB .x5 .xzr .x5 .LSL 0,
+private def byteWidthTail : List Arm64.Instr :=
+  [.addSubShift .W64 .SUB .x5 .xzr .x5 .LSL 0,
    .addSubImm .W64 .ADD .x5 .x5 71 false,
    .bitfield .W64 .UBFM .x5 .x5 3 63]
 
+def encodeByteWidthInstructions : List Arm64.Instr :=
+  .dataProc1 .W64 .CLZ .x5 .x4 :: byteWidthTail
+
+set_option maxRecDepth 16384 in
+private theorem byteWidthTail_checked : CheckedFragment 0x44c byteWidthTail := by
+  simp only [byteWidthTail]
+  repeat' first
+    | apply CheckedFragment.next
+    | apply CheckedFragment.done
+    | (intro prog state; cases state; exact ⟨rfl, rfl, rfl⟩)
+    | decide +kernel
+
 set_option maxRecDepth 16384 in
 private theorem encodeByteWidthInstructions_checked : CheckedFragment 0x448 encodeByteWidthInstructions := by
-  simp only [encodeByteWidthInstructions]
+  simp only [encodeByteWidthInstructions, byteWidthTail]
   repeat' first
     | apply CheckedFragment.next
     | apply CheckedFragment.done
@@ -67,16 +79,16 @@ theorem encode_byte_width {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   have allowed : ∀ inst ∈ encodeByteWidthInstructions, instructionClass inst = true ∧
       (∀ s, dataAccesses inst s = []) ∧ (∀ s, returnsTo inst s ret = false) := by
     intro inst member
-    simp only [encodeByteWidthInstructions, List.mem_cons, List.not_mem_nil, or_false] at member
+    simp only [encodeByteWidthInstructions, byteWidthTail, List.mem_cons, List.not_mem_nil, or_false] at member
     rcases member with rfl | rfl | rfl | rfl <;> exact ⟨rfl, fun _ => rfl, fun _ => rfl⟩
   obtain ⟨trace, path, count, _, observations⟩ := encodeByteWidthInstructions_checked.trace
     (ret := ret) (by rw [imageBytes_eq]; decide) allowed pc mapped live code
   obtain ⟨_, memory, active, endPC⟩ := encodeByteWidthInstructions_checked.executes pc mapped live
-  refine ⟨trace, path, by simpa [encodeByteWidthInstructions] using count, endPC, active, memory, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨trace, path, by simpa [encodeByteWidthInstructions, byteWidthTail] using count, endPC, active, memory, ?_, ?_, ?_, ?_, ?_, ?_⟩
   have shiftRight3 (dst source : BitVec 64) :
       Arm64.evalBitfield .W64 .UBFM dst source 3 63 = source >>> 3 := by
     simp (config := {decide := true}) [Arm64.evalBitfield]
-  · simpa (config := {decide := true}) [executeFragment, encodeByteWidthInstructions, Arm64.Program.evalInst,
+  · simpa (config := {decide := true}) [executeFragment, encodeByteWidthInstructions, byteWidthTail, Arm64.Program.evalInst,
       Arm64.execInstWithSvc, Arm64.evalAddSub, Arm64.shiftVal, Arm64.shift64, Arm64.State.readReg,
       Arm64.State.writeReg, addWithCarry64_sub, unsigned_add_result, shiftRight3,
       BitVec.sub_eq_add_neg, BitVec.add_comm, Arm64.Reg.x4, Arm64.Reg.x5]
@@ -92,16 +104,33 @@ theorem encode_byte_width {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
       change 12 ≤ 5 at lo
       omega
     by_cases zero : index = 31#5 <;>
-      simp (config := {decide := true}) [executeFragment, encodeByteWidthInstructions, Arm64.Program.evalInst,
+      simp (config := {decide := true}) [executeFragment, encodeByteWidthInstructions, byteWidthTail, Arm64.Program.evalInst,
       Arm64.execInstWithSvc, Arm64.evalAddSub, Arm64.shiftVal, Arm64.shift64, Arm64.State.readReg,
       Arm64.State.writeReg, Arm64.Reg.x3, Arm64.Reg.x4, Arm64.Reg.x5, Arm64.Reg.x11, five, zero] <;> rfl
   case refine_6 =>
+    let clz : Arm64.Instr := .dataProc1 .W64 .CLZ .x5 .x4
+    let counted := (program base).evalInst clz s
+    have countedPC : counted.pc = base+0x44c#64 := by
+      change s.pc+4#64 = _
+      rw [pc, BitVec.add_assoc]
+      rfl
+    have countedSP : counted.sp = s.sp := rfl
+    have fields : ∀ i ∈ byteWidthTail, ∀ q, dataAccesses i q = [] ∧ timingInputs i q = [] ∧
+        ((program base).evalInst i q).sp = q.sp := by
+      intro i h q
+      simp only [byteWidthTail, List.mem_cons, List.not_mem_nil, or_false] at h
+      rcases h with rfl | rfl | rfl <;> exact ⟨rfl, rfl, rfl⟩
+    have tail := byteWidthTail_checked.scalar_observations fields countedPC
     rw [observations]
-    simp [encodeByteWidthEvents, fragmentObservations, encodeByteWidthInstructions, observation,
-      dataAccesses, timingInputs, measureEvent, Arm64.Program.evalInst, Arm64.execInstWithSvc,
-      Arm64.State.writeReg, Arm64.State.writeReg64, Arm64.State.advancePC, pc, BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl
+    change (observation clz s :: fragmentObservations (program base) counted byteWidthTail) = _
+    rw [tail, countedSP]
+    have first : observation clz s = { measureEvent (base+0x448#64) s.sp with timingInputs := [s.readReg64 .x4] } := by
+      change { measureEvent s.pc s.sp with timingInputs := [s.readReg64 .x4] } = _
+      rw [pc]
+    rw [first]
+    rfl
   all_goals
-    simp (config := {decide := true}) [executeFragment, encodeByteWidthInstructions, Arm64.Program.evalInst,
+    simp (config := {decide := true}) [executeFragment, encodeByteWidthInstructions, byteWidthTail, Arm64.Program.evalInst,
       Arm64.execInstWithSvc, Arm64.evalAddSub, Arm64.shiftVal, Arm64.shift64, Arm64.State.readReg,
       Arm64.State.writeReg, Arm64.Reg.x3, Arm64.Reg.x4, Arm64.Reg.x5, Arm64.Reg.x11]
 

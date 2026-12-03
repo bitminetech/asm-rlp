@@ -37,6 +37,11 @@ private theorem keep_out_size_word (m : Arm64.Memory) (out : Region) (len : Nat)
       Nat.mod_eq_of_lt (show j < 2^64 by omega)] at same
     omega
 
+def encodeSuccessEvents (base sp : Addr) (items data scratch out : Region) (itemsOffset dataOffset : Nat)
+    (records : Array Record) (bytes : ByteArray) : List Rlp.Baseline.Event :=
+  (encodeAdmissionEvents base sp scratch.base out.base ++ encodeSetupEvents base sp items.base data.base) ++
+    encodeForwardEvents base sp items data scratch out itemsOffset dataOffset records bytes
+
 set_option maxRecDepth 16384 in
 set_option maxHeartbeats 1500000 in
 /-- The admitted encoder retires its native guard/header/setup sequence and
@@ -71,8 +76,10 @@ theorem encode_success_body {P : Addr → Prop} {base ret : Addr} {items data sc
       (Call.encode items data scratch out itemsOffset dataOffset records bytes).resultAt
         (machineMemory after) (after.readReg64 .x0).toNat ∧
       after.sp = s.sp ∧ after.vregs = s.vregs ∧ nonvolatile after = nonvolatile s ∧
-      (∀ a, ¬out.Contains a → after.mem.read8 a = s.mem.read8 a) ∧
-      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) := by
+      (∀ a, (∀ lane, 8 ≤ lane → lane < 24+subtreeLength records bytes 0 → a ≠ out.base+BitVec.ofNat 64 lane) →
+        after.mem.read8 a = s.mem.read8 a) ∧
+      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) ∧
+      trace = encodeSuccessEvents base s.sp items data scratch out itemsOffset dataOffset records bytes := by
   let root := subtreeLength records bytes 0
   have word : WordAt (machineMemory s) scratch.base 8 root := by
     simpa only [Nat.mul_zero,Nat.add_zero] using measured 0 (Nat.le_refl _) wf.nonempty
@@ -98,7 +105,7 @@ theorem encode_success_body {P : Addr → Prop} {base ret : Addr} {items data sc
   have headerWrite (offset : Nat) (inside : offset+8 ≤ 24) :
       s.mem.canWrite (out.base+BitVec.ofNat 64 offset) 8 = true :=
     caller_region_write s.mem out outSized.1 writeOut offset 8 (by omega)
-  obtain ⟨published, first, head, headCount, initPC, active, mapped, retained, headers, offset, length, originalStack, originalVectors, _⟩ :=
+  obtain ⟨published, first, head, headCount, initPC, active, mapped, retained, headers, offset, length, originalStack, originalVectors, admissionEvents⟩ :=
     encode_admitted_prefix (ret := ret) pc loaded live code ok scratchPtr outPtr word (by omega) (by omega)
       outSized rootRead capRead (headerWrite 8 (by decide)) (headerWrite 16 (by decide)) rootOwn ownHeader
       (fun i _ h => ownOut _ (caller_region_contains_offset out outSized.1 i (by omega)))
@@ -131,7 +138,7 @@ theorem encode_success_body {P : Addr → Prop} {base ret : Addr} {items data sc
         have := lane.isLt
         omega)
     exact ((unchanged scratch apartScratch) _ inScratch).symm.trans (prior.2 lane)
-  obtain ⟨start, prelude, setup, initCount, setupMem, cursor, _⟩ :=
+  obtain ⟨start, prelude, setup, initCount, setupMem, cursor, setupEvents⟩ :=
     encode_loop_setup (ret := ret)
       ((congrFun retained ⟨1, by decide⟩).trans itemPtr) ((congrFun retained ⟨2, by decide⟩).trans dataPtr)
       ((congrFun retained ⟨3, by decide⟩).trans scratchPtr) ((congrFun retained ⟨4, by decide⟩).trans outPtr)
@@ -143,24 +150,24 @@ theorem encode_success_body {P : Addr → Prop} {base ret : Addr} {items data sc
   have newSized : Sized (machineMemory published) out := by
     rw [show machineMemory published = _ from congrArg Arm64.Memory.read8 headers]
     exact keep_out_size_word s.mem out root outSized
-  obtain ⟨after, body, emitted, count, done, returned, retainedCode, status, result, sp, vectors, regs, retainedOutside, readable⟩ :=
+  obtain ⟨after, body, emitted, count, done, returned, retainedCode, status, result, sp, vectors, regs, retainedOutside, readable, forwardEvents⟩ :=
     encode_emit_all (ret := ret) cursor wf room fits enough newSized offset length scratchValid code
       apartItems apartData apartScratch ownItems ownData ownScratch ownOut
   refine ⟨after, _, (head.append setup).append emitted, ?_, done, returned, retainedCode, status,
-    result, sp.trans originalStack, vectors.trans originalVectors, regs.trans retained, ?_, ?_⟩
+    result, sp.trans originalStack, vectors.trans originalVectors, regs.trans retained, ?_, ?_, ?_⟩
   · simp only [List.length_append, headCount, initCount]
     omega
   · intro a outside
-    rw [retainedOutside a outside, headers]
+    rw [retainedOutside a (fun lane h => outside (24+lane) (by omega) (by omega)), headers]
     apply header_pair_outside
-    intro i _ small eq
-    apply outside
-    rw [eq]
-    exact caller_region_contains_offset out outSized.1 i (by omega)
+    intro i low small
+    exact outside i low (by omega)
   · intro a n allowed
     apply readable
     rw [setupMem, headers]
     unfold writePair
     exact canRead_write64 _ _ _ _ _ (canRead_write64 _ _ _ _ _ allowed)
+  · rw [admissionEvents, setupEvents, forwardEvents, originalStack]
+    rfl
 
 end Rlp.ARM64

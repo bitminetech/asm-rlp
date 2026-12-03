@@ -9,6 +9,12 @@ open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
 open Rlp.Baseline (Placement)
 open Crypto.Baseline (Region Authority)
 
+def encodeBodyEvents (base sp : Addr) (items data scratch out : Region) (itemsOffset dataOffset : Nat)
+    (records : Array Record) (bytes : ByteArray) : List Rlp.Baseline.Event :=
+  if EncodeAdmittedBySize records bytes scratch.bytes out.bytes then
+    encodeSuccessEvents base sp items data scratch out itemsOffset dataOffset records bytes
+  else encodeRefusalEvents base sp scratch.base out.base records bytes scratch.bytes
+
 set_option maxRecDepth 16384 in
 set_option maxHeartbeats 1600000 in
 /-- The wrapper's output and the borrowed input layout remain intact after
@@ -38,8 +44,11 @@ theorem encode_body_of_measurement
       after.pc = p.code.base+0x518#64 ∧ after.status = .Running ∧
       (program p.code.base).CodeLoaded after.mem ∧ call.resultAt (machineMemory after) (after.readReg64 .x0).toNat ∧
       after.sp = s.sp ∧ after.vregs = s.vregs ∧ nonvolatile after = nonvolatile s ∧
-      (∀ a, ¬output.Contains a → after.mem.read8 a = s.mem.read8 a) ∧
-      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) := by
+      (∀ a, ¬(∃ wire, rlp_encode records bytes scratch.bytes output.bytes = .ok wire ∧
+        (Region.mk (output.base+8#64) (16+wire.size)).Contains a) →
+        after.mem.read8 a = s.mem.read8 a) ∧
+      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) ∧
+      trace = encodeBodyEvents p.code.base s.sp items data scratch output itemsOffset dataOffset records bytes := by
   let call := Call.encode items data scratch output itemsOffset dataOffset records bytes
   let P := p.footprint call
   let callee := encodeEntryState p.code.base state
@@ -108,10 +117,27 @@ theorem encode_body_of_measurement
     have noOverflow : ¬wordLimit ≤ subtreeLength records bytes 0 := by omega
     have ok : s.readReg64 .x0 = 0#64 ∧ ScratchSuffix s.mem scratch records bytes 0 := by
       simpa only [EncodeSizeMeasureResult, if_neg noSmall, if_neg noOverflow] using measured
-    exact encode_success_body wf enough fits capacity ok.2 returnPC mapped running nested.code ok.1
-      itemPtr dataPtr scratchPtr outPtr itemLayout dataLayout layoutOut scratchAt.1
-      outItems outData (fun a h => scratchOut a ⟨h.2,h.1⟩) rItemsHeader rItems rDataHeader rData rScratch rOut wOut
-      nested.itemsGrant nested.dataGrant nested.scratchGrant outGrant
+    obtain ⟨after, trace, path, cost, next, live, code, result, sp, simd, nv, writes, permissions, events⟩ :=
+      encode_success_body wf enough fits capacity ok.2 returnPC mapped running nested.code ok.1
+        itemPtr dataPtr scratchPtr outPtr itemLayout dataLayout layoutOut scratchAt.1
+        outItems outData (fun a h => scratchOut a ⟨h.2,h.1⟩) rItemsHeader rItems rDataHeader rData rScratch rOut wOut
+        nested.itemsGrant nested.dataGrant nested.scratchGrant outGrant
+    refine ⟨after,trace,path,cost,next,live,code,result,sp,simd,nv,?_,permissions,?_⟩
+    · intro a outside
+      apply writes
+      intro lane lo hi same
+      obtain ⟨wire, encoded, _, wireSize⟩ := encode_complete wf scratch.bytes output.bytes enough fits capacity
+      have extent : (Region.mk (output.base+8#64) (16+wire.size)).Valid :=
+        (subregion (start := 8) outputAt.1 (by omega) (by omega)).1
+      apply outside
+      refine ⟨wire,encoded,?_⟩
+      have position : output.base+BitVec.ofNat 64 lane =
+          (output.base+8#64)+BitVec.ofNat 64 (lane-8) := by
+        rw [BitVec.add_assoc, ← BitVec.ofNat_add, Nat.add_sub_of_le lo]
+      rw [same,position]
+      exact caller_region_contains_offset _ extent _ (by omega)
+    · simpa only [encodeBodyEvents, if_pos (show EncodeAdmittedBySize records bytes scratch.bytes output.bytes from
+        ⟨enough,fits,capacity⟩)] using events
   · have rSlot (room : scratchSize records.size ≤ scratch.bytes) :
         s.mem.canRead (scratch.base+8#64) 8 = true :=
       caller_region_read _ scratch scratchAt.1 rScratch 8 8 (by
@@ -127,16 +153,17 @@ theorem encode_body_of_measurement
         omega))
     have rCap : s.mem.canRead output.base 8 = true := by
       simpa using caller_region_read s.mem _ outputHeaderValid rOut 0 8 (by decide)
-    obtain ⟨after, trace, error, path, cost, atExit, live, code, kept, mem, sp, vectors, status, failed, _⟩ :=
+    obtain ⟨after, trace, error, path, cost, atExit, live, code, kept, mem, sp, vectors, status, failed, observations⟩ :=
       encode_refusal wf.nonempty admitSize measured returnPC mapped running nested.code scratchPtr outPtr
         layoutOut rSlot rCap ownSlot (fun i h =>
           outGrant _ (caller_region_contains_offset _ outputAt.1 _ (by have := outputAt.2.2.1; omega)))
-    refine ⟨after, trace, path, by omega, atExit, live, code, ?_, sp, vectors, kept, ?_, ?_⟩
+    refine ⟨after, trace, path, by omega, atExit, live, code, ?_, sp, vectors, kept, ?_, ?_, ?_⟩
     · simp only [call, Call.resultAt, failed, status]
       cases error <;> decide
     · intro a _
       rw [mem]
     · intro a n h
       exact mem.symm ▸ h
+    · simpa only [encodeBodyEvents, if_neg admitSize] using observations
 
 end Rlp.ARM64

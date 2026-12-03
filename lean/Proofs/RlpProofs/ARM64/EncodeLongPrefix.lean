@@ -186,6 +186,6 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
     have beforeDigits : initialized.sp = s.sp := by cases site <;> rfl
     rw [observations, beforeDigits, startDigits, digitValue, beforeInit, initPC, pc]
     cases site <;> simp [EncodeLengthSite.longPrefixEvents, BitVec.add_assoc, addr, count] <;>
-      exact ⟨rfl, rfl⟩
+      repeat' first | apply And.intro | rfl
 
 end Rlp.ARM64

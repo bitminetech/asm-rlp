@@ -5,6 +5,13 @@ namespace Rlp.ARM64
 open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
 open Crypto.Baseline (Region)
 
+def encodeForwardEvents (base sp : Addr) (items data scratch out : Region) (itemsOffset dataOffset : Nat)
+    (records : Array Record) (bytes : ByteArray) : List Rlp.Baseline.Event :=
+  (((List.range' 0 records.size).flatMap
+    (encodeRecordEvents base sp items data scratch out itemsOffset dataOffset records bytes)) ++
+      [measureEvent (base+0x3f8#64) sp, measureEvent (base+0x3fc#64) sp]) ++
+      EncodeExitGate.success.events base sp
+
 set_option maxRecDepth 16384 in
 /-- From the real loop cursor with the published headers and measured
 subtree lengths, emit the exact portable RLP byte list and reach the
@@ -30,16 +37,22 @@ theorem encode_emit_all {P : Addr → Prop} {base ret : Addr} {items data scratc
       (Call.encode items data scratch out itemsOffset dataOffset records bytes).resultAt
         (machineMemory after) (after.readReg64 .x0).toNat ∧
       after.sp = before.sp ∧ after.vregs = before.vregs ∧ nonvolatile after = nonvolatile before ∧
-      (∀ a, ¬out.Contains a → after.mem.read8 a = before.mem.read8 a) ∧
-      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) := by
+      (∀ a, (∀ lane < subtreeLength records bytes 0, a ≠ out.base+BitVec.ofNat 64 (24+lane)) →
+        after.mem.read8 a = before.mem.read8 a) ∧
+      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) ∧
+      trace = encodeForwardEvents base before.sp items data scratch out itemsOffset dataOffset records bytes := by
   obtain ⟨_, rootSize⟩ := encode_stream wf scratch.bytes out.bytes enoughScratch rootFits enoughOutput
   have room : 24+(wireSpan (wirePiece records bytes) 0 records.size).size ≤ out.bytes := by rwa [rootSize]
-  obtain ⟨endLoop, body, emitted, steps, done, live, loaded, output, stack, vectors, preserved, readable⟩ :=
-    encode_traverse (ret := ret) entry code (encodeRecordCost records) (fun j inRange _ cursor =>
-      encode_one_record wf inRange cursor code header.1 header.2.2.2.1 validScratch enoughScratch room
-        itemsApart dataApart scratchApart itemsGrant dataGrant scratchGrant outGrant)
+  obtain ⟨endLoop, body, emitted, steps, done, live, loaded, output, stack, vectors, preserved, readable, traversalEvents⟩ :=
+    encode_traverse (ret := ret) entry code (encodeRecordCost records)
+      (encodeRecordEvents base before.sp items data scratch out itemsOffset dataOffset records bytes)
+      (fun j inRange _ cursor => by
+        obtain ⟨next, events, run, bound, advanced, permissions, observations⟩ :=
+          encode_one_record wf inRange cursor code header.1 header.2.2.2.1 validScratch enoughScratch room
+            itemsApart dataApart scratchApart itemsGrant dataGrant scratchGrant outGrant
+        exact ⟨next,events,run,bound,advanced,permissions,by simpa only [cursor.stack] using observations⟩)
   obtain ⟨wire, result, whole⟩ := output.completed wf enoughScratch rootFits enoughOutput header offset length
-  obtain ⟨tail, publish, tailCount, status, memory, active, epilogue, _⟩ :=
+  obtain ⟨tail, publish, tailCount, status, memory, active, epilogue, exitEvents⟩ :=
     EncodeExitGate.success.retire (ret := ret) done loaded live code
   let after := (endLoop.writeReg64 .x0 (BitVec.ofNat 64 Status.ok.code)).setPC (base+0x518#64)
   have mapped : (program base).CodeLoaded after.mem := memory.symm ▸ loaded
@@ -58,18 +71,17 @@ theorem encode_emit_all {P : Addr → Prop} {base ret : Addr} {items data scratc
     exact one.trans (nv_write_gpr _ 0 _ (by decide))
   obtain ⟨sp, simd, nv⟩ := onlySet endLoop (BitVec.ofNat 64 Status.ok.code) (base+0x518#64)
   refine ⟨after, _, emitted.append publish, ?_, epilogue, active, mapped, ok, exact, sp.trans stack,
-    simd.trans vectors, nv.trans preserved, ?_, ?_⟩
+    simd.trans vectors, nv.trans preserved, ?_, ?_, ?_⟩
   · simp only [List.length_append, tailCount, Nat.sub_zero] at *
     omega
   · intro a outside
     rw [memory]
     apply output.retained
-    intro lane fits eq
-    apply outside
-    rw [eq]
-    exact caller_region_contains_offset out header.1 _ (by omega)
+    intro lane fits
+    exact outside lane (by rwa [rootSize] at fits)
   · intro a n read
     rw [memory]
     exact readable a n read
+  · simp only [encodeForwardEvents, traversalEvents, exitEvents, stack, Nat.sub_zero]
 
 end Rlp.ARM64

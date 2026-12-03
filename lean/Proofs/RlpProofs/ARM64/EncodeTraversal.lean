@@ -39,29 +39,33 @@ theorem encode_traverse {P : Addr → Prop} {base ret : Addr} {items data scratc
     {itemsOffset dataOffset : Nat} {records : Array Record} {bytes : ByteArray} {i : Nat}
     {before state : Arm64.State}
     (cursor : EncodeRecordCursor base items data scratch output itemsOffset dataOffset records bytes before state i)
-    (code : CodeProtected P base) (cost : Nat → Nat)
+    (code : CodeProtected P base) (cost : Nat → Nat) (recordEvents : Nat → List Rlp.Baseline.Event)
     (retireRecord : ∀ j < records.size, ∀ s,
       EncodeRecordCursor base items data scratch output itemsOffset dataOffset records bytes before s j →
       ∃ next trace, ProtectedPrefix P base ret s trace next ∧ trace.length ≤ cost j ∧
         EncodeRecordCursor base items data scratch output itemsOffset dataOffset records bytes before next (j+1) ∧
-        (∀ a n, s.mem.canRead a n = true → next.mem.canRead a n = true)) :
+        (∀ a n, s.mem.canRead a n = true → next.mem.canRead a n = true) ∧ trace = recordEvents j) :
     ∃ endLoop trace, ProtectedPrefix P base ret state trace endLoop ∧
       trace.length ≤ 2 + ((List.range' i (records.size - i)).map cost).sum ∧
       endLoop.pc = base + 0x504#64 ∧ endLoop.status = .Running ∧
       (program base).CodeLoaded endLoop.mem ∧
       Rlp.Layout.EncodedPrefix (machineMemory before) (machineMemory endLoop) output records bytes records.size ∧
       endLoop.sp = before.sp ∧ endLoop.vregs = before.vregs ∧ nonvolatile endLoop = nonvolatile before ∧
-      (∀ a n, state.mem.canRead a n = true → endLoop.mem.canRead a n = true) := by
+      (∀ a n, state.mem.canRead a n = true → endLoop.mem.canRead a n = true) ∧
+      trace = (List.range' i (records.size-i)).flatMap recordEvents ++
+        [measureEvent (base+0x3f8#64) before.sp, measureEvent (base+0x3fc#64) before.sp] := by
   by_cases more : i < records.size
-  · obtain ⟨next, head, step, headCount, stepped, readStep⟩ := retireRecord i more state cursor
-    obtain ⟨endLoop, tail, body, tailCount, exit, live, mapped, outputBytes, sp, vectors, regs, readable⟩ :=
-      encode_traverse stepped code cost retireRecord
-    refine ⟨endLoop, _, step.append body, ?_, exit, live, mapped, outputBytes, sp, vectors, regs,
-      fun a n h => readable a n (readStep a n h)⟩
+  · obtain ⟨next, head, step, headCount, stepped, readStep, headEvents⟩ := retireRecord i more state cursor
+    obtain ⟨endLoop, tail, body, tailCount, exit, live, mapped, outputBytes, sp, vectors, regs, readable, tailEvents⟩ :=
+      encode_traverse stepped code cost recordEvents retireRecord
     have count : records.size - i = (records.size - (i+1)) + 1 := by omega
-    rw [List.length_append, count, List.range'_succ]
-    simp only [List.map_cons, List.sum_cons, Nat.succ_eq_add_one]
-    omega
+    refine ⟨endLoop, _, step.append body, ?_, exit, live, mapped, outputBytes, sp, vectors, regs,
+      (fun a n h => readable a n (readStep a n h)), ?_⟩
+    · rw [List.length_append, count, List.range'_succ]
+      simp only [List.map_cons, List.sum_cons, Nat.succ_eq_add_one]
+      omega
+    · rw [headEvents, tailEvents, count, List.range'_succ, List.flatMap_cons, List.append_assoc]
+      rfl
   · have stop : i = records.size := by have := cursor.outputBytes.inside; omega
     subst i
     have actual := encode_record_check (ret := ret) cursor.pc cursor.codeLoaded cursor.live code
@@ -77,11 +81,13 @@ theorem encode_traverse {P : Addr → Prop} {base ret : Addr} {items data scratc
     have kept : CopyKeepsLoop state final :=
       (copy_loop_flags_kept state _).trans (copy_loop_pc_kept _ _)
     refine ⟨final, _, actual, by simp, rfl, active, retained, ?_, kept.stack.trans cursor.stack,
-      kept.vectors.trans cursor.vectors, kept.nonvolatile.trans cursor.preserved, ?_⟩
+      kept.vectors.trans cursor.vectors, kept.nonvolatile.trans cursor.preserved, ?_, ?_⟩
     · rw [unchanged]
       exact cursor.outputBytes
     · intro a n read
       rwa [fields.1]
+    · simp only [Nat.sub_self, List.range'_zero, List.flatMap_nil, List.nil_append,
+        cursor.pc, cursor.stack, BitVec.add_assoc] <;> rfl
 termination_by records.size - i
 decreasing_by omega
 

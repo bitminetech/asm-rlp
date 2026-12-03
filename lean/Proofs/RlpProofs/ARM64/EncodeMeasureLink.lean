@@ -1,3 +1,4 @@
+import RlpProofs.ARM64.MeasureTraceModel
 import RlpProofs.ARM64.MeasurePath
 
 namespace Rlp.ARM64
@@ -66,12 +67,18 @@ theorem encode_measure_link {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     active, savedMem, ?_⟩
   · change (saved.writeReg64 .x30 (base + 0x3b4#64)).readReg64 .x30 = _
     simp [Arm64.Reg.x30]
-  · rw [events]
-    have savedSP : saved.sp = s.sp := rfl
-    simp [fragmentObservations, encodeSaveArguments, copyArg, observation, timingInputs, dataAccesses,
-      measureEvent, savedPC, savedSP, call, Arm64.Program.evalInst, Arm64.execInstWithSvc,
-      Arm64.State.writeReg, Arm64.State.writeReg64, Arm64.State.advancePC,
-      Arm64.evalLogical, Arm64.shiftVal, Arm64.shift64, pc, BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl
+  · have fields : ∀ i ∈ encodeSaveArguments, ∀ q, dataAccesses i q = [] ∧ timingInputs i q = [] ∧
+        ((program base).evalInst i q).sp = q.sp := by
+      intro i h q
+      simp only [encodeSaveArguments, List.mem_cons, List.not_mem_nil, or_false] at h
+      rcases h with rfl | rfl | rfl | rfl <;> exact ⟨rfl, rfl, rfl⟩
+    have same := encodeSaveArguments_checked.scalar_observations fields pc
+    have branchEvent : observation call saved = measureEvent (base+0x3b0#64) s.sp := by
+      have savedSP : saved.sp = s.sp := rfl
+      change measureEvent saved.pc saved.sp = _
+      rw [savedPC, savedSP]
+    rw [events, same, branchEvent]
+    rfl
 
 set_option maxRecDepth 8192 in
 /-- The linked argument moves retain the caller's live ABI arguments and

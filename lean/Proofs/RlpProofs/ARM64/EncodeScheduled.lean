@@ -19,18 +19,19 @@ theorem encode_scheduled_result
     ∃ final trace, target.run p authority external call.instructionBound state = some (final,trace) ∧
       trace.length ≤ call.instructionBound ∧ returned p state final ∧
       call.resultAt (machineMemory final) (final.readReg64 .x0).toNat ∧ timing state trace ∧
+      trace = encodeEvents p.code.base state.sp p.stack.base items data scratch output itemsOffset dataOffset records bytes ∧
       (external = (fun _ m => m) → ∀ a, ¬p.stack.Contains a → ¬scratch.Contains a → ¬output.Contains a →
         final.mem.read8 a = state.mem.read8 a) := by
   let call := Call.encode items data scratch output itemsOffset dataOffset records bytes
   have native : NativeEntry call p authority state := entry.2.2.2.2
-  obtain ⟨serial, trace, path, cost, abi, result, frame⟩ := encode_serial entry
+  obtain ⟨serial, trace, path, cost, abi, result, observations, frame, _, _⟩ := encode_serial entry
   obtain ⟨final, run, cpu, agrees⟩ := path.scheduled preserves 0 call.instructionBound cost state rfl (fun _ _ => rfl)
   obtain ⟨live,pc,sp,nv,vectors⟩ := abi
   have resultReg : final.readReg64 .x0 = serial.readReg64 .x0 := (congrArg (·.readReg64 .x0) cpu).symm
   refine ⟨final, trace, run, cost, ⟨(congrArg Arm64.State.status cpu).symm.trans live,
     (congrArg Arm64.State.pc cpu).symm.trans pc, (congrArg Arm64.State.sp cpu).symm.trans sp,
     (congrArg nonvolatile cpu).symm.trans nv, (congrArg Arm64.State.vregs cpu).symm.trans vectors⟩,
-    ?_, path.linked_timing native.loaded, ?_⟩
+    ?_, path.linked_timing native.loaded, observations, ?_⟩
   · rw [resultReg]
     exact call.resultAt_transport entry.2.1 result (by
       intro r member a contained
