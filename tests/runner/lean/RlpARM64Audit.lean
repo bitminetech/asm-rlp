@@ -56,3 +56,6 @@ audit_rlp_axioms Rlp.ARM64.HeaderSite.execute
   Rlp.ARM64.ScanPosition.noSlot
   Rlp.ARM64.decode_scan
   Rlp.ARM64.decode_scheduled
+  Rlp.ARM64.decode_frame_field
+  Rlp.ARM64.decode_public_status
+  Rlp.ARM64.decode_public_output_field

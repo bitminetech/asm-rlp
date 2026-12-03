@@ -26,7 +26,8 @@ theorem decode_nonempty_scan {encoded items : Region} {off : Nat} {bytes : ByteA
     {p : Placement} {auth : Authority} {s : Arm64.State}
     (entry : Rlp.Baseline.Entry target .decode (.decode encoded items off bytes) p auth s)
     (positive : 0 < bytes.size) :
-    ScanExecution (decodeWorld entry) s (rlp_decode bytes items.bytes) (14+128*(1+bytes.size)) := by
+    ScanExecution (decodeWorld entry) s (rlp_decode bytes items.bytes) (14+128*(1+bytes.size))
+      (scanWrites bytes (recordsThatFit items.bytes) 0 bytes.size (by rfl) [] 0) := by
   let w := decodeWorld entry
   obtain ⟨t,tr,path,steps,pc,live,out,source,_,table,cap,count,cursor,stop,parent,first,mem,sp,saved,vectors⟩ :=
     decode_nonempty_entry entry positive
@@ -38,7 +39,7 @@ theorem decode_nonempty_scan {encoded items : Region} {off : Nat} {bytes : ByteA
   have mode : ScanStart w t 0 bytes.size [] #[] := .start pc positive (by simp [first])
   have run := decode_scan w t 0 bytes.size (by rfl) (Nat.zero_le _) [] #[] #[] pos mode
   rw [rlp_decode,if_neg (by omega)]
-  apply run.prepend path
+  apply run.prepend_readonly path mem
   simp [steps,scanBudget,w,decodeWorld]
 
 end Rlp.ARM64

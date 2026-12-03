@@ -1,5 +1,6 @@
 import RlpProofs.ARM64.DecodeScanState
 import RlpProofs.ARM64.DecodeCloseTest
+import RlpProofs.ARM64.DecodeWrites
 
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
@@ -8,9 +9,6 @@ open Rlp.Reference Rlp.Layout
 set_option maxRecDepth 16384
 set_option maxHeartbeats 1800000
 
-def linkedRecord {pos stop} (head : Head pos stop) (fs : List (Frame n)) : Record :=
-  ⟨head.kind,head.start,head.length,if head.kind = .bytes then 1 else parentLink fs⟩
-
 /-- A successful header enters its available record slot and establishes
 the loop frame for the next cursor. The list case stores the live backlink. -/
 theorem ScanPosition.emit {w s pos stop fs logical physical} (h : ScanPosition w s pos stop fs logical physical)
@@ -18,6 +16,7 @@ theorem ScanPosition.emit {w s pos stop fs logical physical} (h : ScanPosition w
     (available : physical.size < recordsThatFit w.output.bytes) :
     let row := linkedRecord head fs
     ∃ t trace, ProtectedPrefix w.footprint w.base w.ret s trace t ∧ trace.length ≤ 12 ∧
+      t.mem = storeRecord s.mem w.output.base (slotOffset physical.size) row ∧
       t.pc = w.base+0x1b8 ∧ t.readReg64 .x10 = 0 ∧ ScanFrame w t ∧
       StoredRecords t.mem w.output.base (physical.push row) ∧
       t.readReg64 .x6 = BitVec.ofNat 64 (physical.size+1) ∧
@@ -62,7 +61,7 @@ theorem ScanPosition.emit {w s pos stop fs logical physical} (h : ScanPosition w
     rw [parent]
     dsimp only [row,linkedRecord]
     split <;> simp_all [h.parent]
-  exact ⟨t,_,p.append clear,by simp; omega,atTest,zero,T,table,
+  exact ⟨t,_,p.append clear,by simp; omega,mem,atTest,zero,T,table,
     (unchanged 6 (by decide)).trans count,(unchanged 7 (by decide)).trans e7,
     (unchanged 8 (by decide)).trans e8,(unchanged 9 (by decide)).trans e9⟩
 
@@ -70,13 +69,13 @@ theorem ScanPosition.emit {w s pos stop fs logical physical} (h : ScanPosition w
 for either a byte string or a list. -/
 theorem ScanPosition.noSlot {w s pos stop fs a b} (h : ScanPosition w s pos stop fs a b) (k : Kind)
     (pc : s.pc = w.base+BitVec.ofNat 64 (slotGuardAt k)) (full : recordsThatFit w.output.bytes ≤ b.size) :
-    ∃ t trace, ProtectedPrefix w.footprint w.base w.ret s trace t ∧ trace.length = 2 ∧
+    ∃ t trace, ProtectedPrefix w.footprint w.base w.ret s trace t ∧ trace.length = 2 ∧ t.mem = s.mem ∧
       t.pc = w.base+0x20c ∧ ScanFrame w t := by
   obtain ⟨t,tr,path,n,loc,reg,mem,sp,live,v⟩ := decode_slot_guard (ret := w.ret) k pc h.frame.mapped h.frame.live w.code
   have size := h.index_bound
   have count : (s.readReg64 .x6).toNat = b.size := by
     rw [h.count]; apply Nat.mod_eq_of_lt; unfold wordLimit at size; omega
   rw [count,h.frame.capacity,if_neg (Nat.not_lt_of_ge full)] at loc
-  exact ⟨t,tr,path,n,loc,h.frame.header (HeaderPreserved.of_regs reg mem live sp v)⟩
+  exact ⟨t,tr,path,n,mem,loc,h.frame.header (HeaderPreserved.of_regs reg mem live sp v)⟩
 
 end Rlp.ARM64

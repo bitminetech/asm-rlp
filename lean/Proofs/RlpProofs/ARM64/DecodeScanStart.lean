@@ -17,10 +17,10 @@ inductive ScanStart (w : DecodeWorld) (s : Arm64.State) (pos stop : Nat)
 
 theorem ScanPosition.prepare {w s pos stop fs a b} (h : ScanPosition w s pos stop fs a b)
     (mode : ScanStart w s pos stop fs b) (here : pos < stop) (span : stop ≤ w.input.size) :
-    ∃ t tr, ProtectedPrefix w.footprint w.base w.ret s tr t ∧ tr.length ≤ 2 ∧
+    ∃ t tr, ProtectedPrefix w.footprint w.base w.ret s tr t ∧ tr.length ≤ 2 ∧ t.mem = s.mem ∧
       t.pc = w.base+0x38 ∧ ScanPosition w t pos stop fs a b ∧ (t.readReg64 .x10 ≠ 0 ↔ fs.isEmpty = true) := by
   cases mode with
-  | start pc _ root => exact ⟨s,[],.empty _,by decide,pc,h,root⟩
+  | start pc _ root => exact ⟨s,[],.empty _,by decide,rfl,pc,h,root⟩
   | check pc zero _ nested =>
     obtain ⟨t,path,loc,reg,mem,sp,v,live⟩ := decode_close_test (ret := w.ret) pc h.frame.mapped h.frame.live w.code
     have sizes := w.wireSize
@@ -34,12 +34,12 @@ theorem ScanPosition.prepare {w s pos stop fs a b} (h : ScanPosition w s pos sto
     have keep := HeaderPreserved.of_regs reg mem live sp v
     have nextZero : t.readReg64 .x10 = 0 := (keep.registers 10 (by decide)).trans zero
     have notNil := nested here
-    refine ⟨t,_,path,by change (2:Nat) ≤ 2; decide,loc,h.header keep,?_⟩
+    refine ⟨t,_,path,by change (2:Nat) ≤ 2; decide,mem,loc,h.header keep,?_⟩
     cases fs <;> simp_all
 
 theorem ScanPosition.atEnd {w s pos stop fs a b} (h : ScanPosition w s pos stop fs a b)
     (mode : ScanStart w s pos stop fs b) (endOfList : pos = stop) :
-    ∃ t trace, ProtectedPrefix w.footprint w.base w.ret s trace t ∧ trace.length = 2 ∧
+    ∃ t trace, ProtectedPrefix w.footprint w.base w.ret s trace t ∧ trace.length = 2 ∧ t.mem = s.mem ∧
       t.pc = w.base+0x1c0 ∧ ScanPosition w t pos stop fs a b ∧ 0 < b.size ∧ t.readReg64 .x10 = 0 := by
   cases mode with
   | start _ here _ => omega
@@ -48,18 +48,18 @@ theorem ScanPosition.atEnd {w s pos stop fs a b} (h : ScanPosition w s pos stop 
     have same : s.readReg64 .x7 = s.readReg64 .x8 := by rw [h.cursor,h.endReg,endOfList]
     rw [if_pos same] at loc
     have keep := HeaderPreserved.of_regs reg mem live sp v
-    exact ⟨t,_,path,rfl,loc,h.header keep,nonzero,(keep.registers 10 (by decide)).trans zero⟩
+    exact ⟨t,_,path,rfl,mem,loc,h.header keep,nonzero,(keep.registers 10 (by decide)).trans zero⟩
 
 /-- Refine the closing sentinel test using the logical stack invariant and
 the real table capacity. -/
 theorem ScanPosition.parentTest {w s pos stop fs a b} (h : ScanPosition w s pos stop fs a b)
     (pc : s.pc = w.base+0x1c0) :
-    ∃ t trace, ProtectedPrefix w.footprint w.base w.ret s trace t ∧ trace.length = 2 ∧
+    ∃ t trace, ProtectedPrefix w.footprint w.base w.ret s trace t ∧ trace.length = 2 ∧ t.mem = s.mem ∧
       t.pc = (if fs = [] then w.base+0x1f4 else w.base+0x1c8) ∧
       ScanPosition w t pos stop fs a b ∧ t.readReg64 .x10 = s.readReg64 .x10 := by
   obtain ⟨t,path,loc,reg,mem,sp,live,v⟩ := decode_parent_guard (ret := w.ret) false pc h.frame.mapped h.frame.live w.code
   have keep := HeaderPreserved.of_regs reg mem live sp v
-  refine ⟨t,_,path,rfl,?_,h.header keep,keep.registers 10 (by decide)⟩
+  refine ⟨t,_,path,rfl,mem,?_,h.header keep,keep.registers 10 (by decide)⟩
   cases fs with
   | nil =>
     have empty : s.readReg64 .x9 = -1 := h.parent

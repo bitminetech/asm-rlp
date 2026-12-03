@@ -15,8 +15,9 @@ theorem ScanPosition.closeList {w s pos stop f fs logical physical}
     (h : ScanPosition w s pos stop (f::fs) logical physical) (pc : s.pc = w.base+0x1c8) :
     let logical' := closeRow logical f.index
     let physical' := closeRow physical f.index
-    if fs = [] then ScanExecution w s (.ok logical') 9
+    if fs = [] then ScanExecution w s (.ok logical') 9 [.close f.index physical.size,.publish physical.size]
     else ∃ t trace, ProtectedPrefix w.footprint w.base w.ret s trace t ∧ trace.length = 11 ∧
+      t.mem = (DecodeWrite.close f.index physical.size).apply w.output.base s.mem ∧
       t.pc = w.base+0x1b8 ∧ t.readReg64 .x10 = s.readReg64 .x10 ∧
       ScanPosition w t pos f.stop fs logical' physical' := by
   let rows := closeRow physical f.index
@@ -59,8 +60,9 @@ theorem ScanPosition.closeList {w s pos stop f fs logical physical}
     rw [if_pos emptyLink] at pc2
     have equal : rows = refs := newStack.complete
     have done := V.publish rows pc2 vc layout room'
-    rw [equal] at done
-    exact done.prepend prefixPath (by omega)
+    have countEq : refs.size = physical.size := equal ▸ size
+    rw [equal,countEq] at done
+    exact ScanExecution.prepend (first := [.close f.index physical.size]) prefixPath (vm.trans mem) done (by omega)
   | cons g gs =>
     simp only [List.cons_ne_nil,if_false]
     have gin : g.index < rows.size := by rw [newStack.size]; exact newStack.ordered.1
@@ -83,7 +85,7 @@ theorem ScanPosition.closeList {w s pos stop f fs logical physical}
       (tm.symm ▸ V.arena) (tm.symm ▸ V.mapped) (tl.trans V.live) tsp tv (by intro a _; rw [tm])
     have endReg : t.readReg64 .x8 = BitVec.ofNat 64 f.stop := by rw [t8,actual,span]
     have nested := h.nested.pop.2.2
-    exact ⟨t,_,prefixPath.append p3,by simp [sz,l3,l1],pc3,(tr 10 (by decide)).trans (preserved 10 (by decide)),
+    exact ⟨t,_,prefixPath.append p3,by simp [l3,l1],tm.trans (vm.trans mem),pc3,(tr 10 (by decide)).trans (preserved 10 (by decide)),
       ⟨T,newStack,nested,tm.symm ▸ layout,nextSpace,(tr 6 (by decide)).trans vc,
        (tr 7 (by decide)).trans ((preserved 7 (by decide)).trans h.cursor),endReg,(tr 9 (by decide)).trans vp⟩⟩
 

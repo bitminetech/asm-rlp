@@ -10,6 +10,10 @@ open Crypto.Baseline (Region Authority Preserves)
 private theorem exitCode (exit : DecodeExit) : (BitVec.ofNat 64 exit.status.code).toNat = exit.status.code := by
   cases exit <;> decide
 
+def decodeWrites (input : ByteArray) (capacity : Nat) : List DecodeWrite :=
+  if input.size = 0 then []
+  else scanWrites input (recordsThatFit capacity) 0 input.size (by rfl) [] 0
+
 /-- Every input and output capacity, including error exits after partial table
 writes, returns to the caller with the reference result and bounded trace. -/
 theorem decode_scheduled {encoded items : Region} {off : Nat} {bytes : ByteArray}
@@ -22,14 +26,20 @@ theorem decode_scheduled {encoded items : Region} {off : Nat} {bytes : ByteArray
       target.returned p s out ∧ (Call.decode encoded items off bytes).resultAt (machineMemory out) (target.status out) ∧
       (∀ addr, p.footprint (.decode encoded items off bytes) addr → ¬items.Contains addr →
         out.mem.read8 addr = s.mem.read8 addr) ∧
-      (external = (fun _ m => m) → ∀ addr, ¬items.Contains addr → out.mem.read8 addr = s.mem.read8 addr) := by
+      (external = (fun _ m => m) → ∀ addr, ¬items.Contains addr → out.mem.read8 addr = s.mem.read8 addr) ∧
+      (∀ addr, items.Contains addr → out.mem.read8 addr =
+        (applyDecodeWrites items.base s.mem (decodeWrites bytes items.bytes)).read8 addr) := by
   by_cases empty : bytes.size = 0
   · obtain ⟨out,tr,run,len,abi,value,frame,allMem⟩ := decode_empty_scheduled_frame entry empty preserves
-    exact ⟨out,tr,run,by simp [len,Call.instructionBound,empty],abi,value,
+    refine ⟨out,tr,run,by simp [len,Call.instructionBound,empty],abi,value,
       (fun addr inside _ => by simp only [Arm64.Memory.read8,frame addr inside]),
-      (fun id addr _ => by rw [allMem id])⟩
+      (fun id addr _ => by rw [allMem id]),?_⟩
+    intro addr inside
+    have owned : p.footprint (.decode encoded items off bytes) addr :=
+      ⟨items,by simp [Call.inputs,Call.mutableRegions],inside⟩
+    simp only [decodeWrites,if_pos empty,applyDecodeWrites,List.foldl_nil,Arm64.Memory.read8,frame addr owned]
   let w := decodeWorld entry
-  obtain ⟨t,tr,path,steps,final⟩ := decode_nonempty_scan entry (by omega)
+  obtain ⟨t,tr,path,steps,stores,final⟩ := decode_nonempty_scan entry (by omega)
   obtain ⟨exit,pc,status⟩ := final.exit
   obtain ⟨serial,tail,ends⟩ := exit.returns pc final.mapped final.live w.code
   have link : t.readReg64 .x30 = p.returnAddress :=
@@ -41,7 +51,7 @@ theorem decode_scheduled {encoded items : Region} {off : Nat} {bytes : ByteArray
   have closed := path.close tailPath
   obtain ⟨out,run,cpu,cells⟩ := closed.scheduled preserves 0 _ bound s rfl (fun _ _ => rfl)
   have regs := locality_state_of_CPU serial out cpu
-  refine ⟨out,_,run,bound,?_,?_,?_,?_⟩
+  refine ⟨out,_,run,bound,?_,?_,?_,?_,?_⟩
   · change returned p s out
     rw [regs]
     exact ⟨ends.status,ends.pc.trans link,ends.stack.trans final.stack,ends.saved.trans final.saved,
@@ -77,5 +87,12 @@ theorem decode_scheduled {encoded items : Region} {off : Nat} {bytes : ByteArray
       (run.symm.trans (closed.identity 0 _ bound)))
     rw [same,ends.memory]
     exact final.outside addr outside
+
+  · intro addr inside
+    have owned : p.footprint (.decode encoded items off bytes) addr :=
+      ⟨items,by simp [Call.inputs,Call.mutableRegions],inside⟩
+    calc out.mem.read8 addr = serial.mem.read8 addr := by simp only [Arm64.Memory.read8,cells addr owned]
+         _ = t.mem.read8 addr := by rw [ends.memory]
+         _ = _ := by simp only [decodeWrites,if_neg empty]; rw [stores]; rfl
 
 end Rlp.ARM64
