@@ -89,8 +89,8 @@ theorem encode_disclosures
       exact caller_region_contains_offset _ valid _ bound
     · right; left
       obtain ⟨wire,encoded,location⟩ := (bodyStores event bodyEvent addr wrote).2
-      change ∃ r ∈ (match rlp_encode records bytes scratch.bytes output.bytes with
-        | .ok b => [⟨output.base+8#64, 16+b.size⟩] | .error _ => []), r.Contains addr
+      change ∃ r : Region, r ∈ (match rlp_encode records bytes scratch.bytes output.bytes with
+        | .ok b => [Region.mk (output.base + 8#64) (16 + b.size)] | .error _ => []) ∧ r.Contains addr
       rw [encoded]
       exact ⟨_, by simp, location⟩
     · exact (exitStores event exitEvent addr wrote).elim

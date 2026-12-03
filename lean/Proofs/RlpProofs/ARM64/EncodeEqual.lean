@@ -81,10 +81,14 @@ theorem encode_public_trace_field :
   have rightNative : NativeEntry (.encode items data scratch output iOff dOff records rightBytes) p a u := right.2.2.2.2
   have validA : WellFormed records leftBytes := left.2.1.1.2.2.1
   have validB : WellFormed records rightBytes := right.2.1.1.2.2.1
+  have txExact : tx = traceX := congrArg Prod.snd pairX
+  have tyExact : ty = traceY := congrArg Prod.snd pairY
+  have xExact : x = finalX := congrArg Prod.fst pairX
+  have yExact : y = finalY := congrArg Prod.fst pairY
   constructor
-  · rw [congrArg Prod.snd pairX, congrArg Prod.snd pairY, eventsX, eventsY, leftNative.stackTop, rightNative.stackTop]
+  · rw [txExact, tyExact, eventsX, eventsY, leftNative.stackTop, rightNative.stackTop]
     exact encode_events_public _ _ _ _ _ _ _ _ _ shape validA validB
-  · rw [congrArg Prod.fst pairX, congrArg Prod.fst pairY]
+  · rw [xExact, yExact]
     exact publicStatus (public_encode_observation shape validA validB _ _) resultX resultY
 
 private theorem sameWordLane {m n : Crypto.Baseline.Memory} {base : Addr} {off value lane : Nat}
@@ -160,11 +164,12 @@ theorem encode_public_output_field :
     · obtain ⟨i, lane, loc, val⟩ := scratchX.value addr wrote
       obtain ⟨j, lane', loc', val'⟩ := scratchY.value addr (sameSlots.mp wrote)
       have enough : scratchSize records.size ≤ scratch.bytes := by
-        by_contra short
-        have hs := (scratchX.exactSlots addr).mp wrote
-        rw [measureCallCutoff, if_pos (Nat.lt_of_not_ge short)] at hs
-        obtain ⟨k, lo, hi, _⟩ := hs
-        omega
+        by_cases short : scratch.bytes < scratchSize records.size
+        · have hs := (scratchX.exactSlots addr).mp wrote
+          rw [measureCallCutoff, if_pos short] at hs
+          obtain ⟨k, lo, hi, _⟩ := hs
+          omega
+        · omega
       have valid := left.2.1.1.2.2.2.1
       obtain ⟨rfl,rfl⟩ := measure_slot_unique valid enough i j lane lane' (loc.symm.trans loc')
       rw [val,val']

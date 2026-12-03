@@ -152,7 +152,7 @@ theorem encode_body_of_measurement
         unfold scratchSize at room
         omega))
     have rCap : s.mem.canRead output.base 8 = true := by
-      simpa using caller_region_read s.mem _ outputHeaderValid rOut 0 8 (by decide)
+      simpa using caller_region_read s.mem _ outputHeaderValid rOut 0 8 (by change 0 + 8 ≤ 8; decide)
     obtain ⟨after, trace, error, path, cost, atExit, live, code, kept, mem, sp, vectors, status, failed, observations⟩ :=
       encode_refusal wf.nonempty admitSize measured returnPC mapped running nested.code scratchPtr outPtr
         layoutOut rSlot rCap ownSlot (fun i h =>

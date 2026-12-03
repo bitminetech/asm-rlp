@@ -100,7 +100,7 @@ theorem encode_success_body {P : Addr → Prop} {base ret : Addr} {items data sc
   have ownHeader (i : Nat) (h : i < 8) : P (out.base+BitVec.ofNat 64 i) :=
     ownOut _ (caller_region_contains_offset out outSized.1 _ (by have := outSized.2.2.1; omega))
   have capRead : s.mem.canRead out.base 8 = true := by
-    have read := caller_region_read s.mem ⟨out.base, 8⟩ headerValid readOut 0 8 (by decide)
+    have read := caller_region_read s.mem ⟨out.base, 8⟩ headerValid readOut 0 8 (by change 0 + 8 ≤ 8; decide)
     simpa only [show BitVec.ofNat 64 0 = 0#64 from rfl, BitVec.add_zero] using read
   have headerWrite (offset : Nat) (inside : offset+8 ≤ 24) :
       s.mem.canWrite (out.base+BitVec.ofNat 64 offset) 8 = true :=
