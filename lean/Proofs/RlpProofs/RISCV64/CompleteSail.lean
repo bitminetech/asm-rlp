@@ -239,4 +239,23 @@ theorem ControlPath.runIdleSail {r : Routine} {c : Rlp.Layout.Call} {p : Placeme
 
 #print axioms ControlPath.runIdleSail
 
+
+theorem ControlPath.all_grants {r : Routine} {c : Rlp.Layout.Call} {p : Placement}
+    {authority : Authority} {state : State} {out : CPU} {rows : List (CPU × Op)}
+    (entry : Entry c p authority state)
+    (path : ControlPath r p.code.base state.cpu rows out)
+    (data : ∀ row ∈ rows, ∀ a ∈ row.2.accesses row.1, a.isData = true →
+      a.permitted row.1.mem = true) :
+    ∀ row ∈ rows, (row.2.accesses row.1).all (Access.permitted row.1.mem) = true := by
+  have image := path.code_permissions entry.image entry.baseAligned (entry.code r)
+  intro row seen
+  have fetch := (image row seen).2.1
+  apply List.all_eq_true.mpr
+  intro a member
+  cases h : a.isData with
+  | true => exact data row seen a member h
+  | false => simpa only [onlyFirstFetch row.2 row.1 a member h] using fetch
+
+#print axioms ControlPath.all_grants
+
 end Rlp.RISCV64

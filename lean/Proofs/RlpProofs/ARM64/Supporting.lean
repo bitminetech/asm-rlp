@@ -23,3 +23,9 @@ import RlpProofs.ARM64.MeasureScheduled
 import RlpProofs.ARM64.DecodeReject
 import RlpProofs.ARM64.DecodeSlot
 import RlpProofs.ARM64.DecodePublish
+import RlpProofs.ARM64.DecodeEmit
+import RlpProofs.ARM64.DecodeClassify
+import RlpProofs.ARM64.DecodeCloseTest
+import RlpProofs.ARM64.DecodePop
+import RlpProofs.ARM64.DecodeRestore
+import RlpProofs.ARM64.DecodeScalar

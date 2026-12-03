@@ -21,3 +21,6 @@ import RlpProofs.RISCV64.DataGrants
 import RlpProofs.RISCV64.MeasureNative
 import RlpProofs.RISCV64.MeasureOperands
 import RlpProofs.RISCV64.MeasureBodyMemory
+import RlpProofs.RISCV64.MeasureExecution
+import RlpProofs.RISCV64.ObservationSafety
+import RlpProofs.RISCV64.MeasureStack

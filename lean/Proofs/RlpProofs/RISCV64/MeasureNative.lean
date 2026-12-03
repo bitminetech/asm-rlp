@@ -3,6 +3,8 @@ import RlpProofs.RISCV64.DataGrants
 import RlpProofs.RISCV64.MeasurePreserves
 import RlpProofs.RISCV64.MeasureABIFrame
 import RlpProofs.RISCV64.MeasureScratchHeader
+import RlpProofs.RISCV64.ControlEffects
+import RlpProofs.RISCV64.ScopedControl
 
 namespace Rlp.RISCV64
 
@@ -33,12 +35,16 @@ theorem measure_native_of_operand_scope {p : Rlp.Baseline.Placement} {auth : Aut
     (machine : Entry (Call.measure items dataRegion scratch itemsOff dataOff rs data) p auth state)
     (capacity : scratchSize rs.size ≤ scratch.bytes) :
     ∃ rows : List (CPU × Op),
+      (∃ before serial, ControlPath .measure p.code.base state.cpu
+        (rows ++ [(before, measureRet)]) serial ∧ serial.pc = p.returnAddress) ∧
       ∀ (advance : Nat → Memory → Memory),
         Preserves (p.footprint (Call.measure items dataRegion scratch itemsOff dataOff rs data)) advance →
         (∀ row ∈ rows, ∀ a ∈ row.2.accesses row.1,
           AccessAuthorized (Call.measure items dataRegion scratch itemsOff dataOff rs data) p a) →
         ∃ out trace, target.run p auth advance (2048 * (1 + rs.size)) state = some (out, trace) ∧
           trace.length ≤ 2048 * (1 + rs.size) ∧ target.returned p state out ∧
+          target.callsAndEffects .measure state trace ∧ target.timing state trace ∧
+          (∀ a, (Region.mk scratch.base 8).Contains a → out.cpu.mem.read8 a = state.cpu.mem.read8 a) ∧
           (∀ a, p.footprint (Call.measure items dataRegion scratch itemsOff dataOff rs data) a →
             ¬scratch.Contains a → out.cpu.mem.read8 a = state.cpu.mem.read8 a) ∧
           (advance = (fun _ bytes => bytes) →
@@ -46,12 +52,26 @@ theorem measure_native_of_operand_scope {p : Rlp.Baseline.Placement} {auth : Aut
           MeasurementResult scratch rs data out := by
   obtain ⟨rows, before, exit, serial, path, budget, beforeRet, left, caller, frame, result⟩ :=
     measure_abi_trace_frame valid place machine capacity
-  refine ⟨rows, ?_⟩
+  have complete : ControlPath .measure p.code.base state.cpu (rows ++ [(before, measureRet)]) serial := by
+    rw [left]
+    exact path.append (.cons beforeRet exit.sites.2 (.nil _))
+  refine ⟨rows, ⟨before, serial, complete, caller⟩, ?_⟩
   intro advance preserves dataScope
   have permissions := machine.data_grants place path dataScope
   obtain ⟨out, actual, related, matched⟩ :=
     path.runArchSail machine exit.sites.2 beforeRet place.2.2.2.1 left.symm caller permissions preserves budget
-  refine ⟨out, _, actual, ?_, ?_, ?_, ?_, ?_⟩
+  have covered : AuthorizedRows (.measure items dataRegion scratch itemsOff dataOff rs data) p
+      (rows ++ [(before, measureRet)]) := by
+    have first : AuthorizedRows (.measure items dataRegion scratch itemsOff dataOff rs data) p rows := dataScope
+    apply first.append
+    intro row seen a accessed
+    obtain rfl := List.mem_singleton.mp seen
+    change a ∈ [Access.fetch before.pc 2] at accessed
+    obtain rfl := List.mem_singleton.mp accessed
+    exact True.intro
+  have actualGrants := machine.data_grants place complete covered
+  have permitted := complete.all_grants machine (fun row h a h' data => (actualGrants row h a h' data).1)
+  refine ⟨out, _, actual, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · simpa using budget
   · constructor
     · rw [matched.regs.pc, ← related.pc, caller]
@@ -65,6 +85,16 @@ theorem measure_native_of_operand_scope {p : Rlp.Baseline.Placement} {auth : Aut
           simp)
       have same : out.cpu.reg reg = serial.reg reg := by simp [CPU.reg, related.registers]
       exact same.trans (serialReg.trans (path.measure_saved kept))
+  · have pc : state.cpu.pc = Routine.measure.address p.code.base := machine.pc
+    simpa only [List.map_append, List.map_cons, List.map_nil] using complete.measure_effects pc
+  · simpa only [List.map_append, List.map_cons, List.map_nil] using
+      complete.timing machine.image machine.board.decode permitted
+  · intro addr header
+    have initial : Sized state.cpu.mem.read8 scratch := valid.2.2.2
+    obtain ⟨inside, intact⟩ := scratch_header_frame initial capacity frame header
+    have held : p.footprint (.measure items dataRegion scratch itemsOff dataOff rs data) addr :=
+      ⟨scratch, by simp [Call.inputs, Call.mutableRegions], inside⟩
+    exact (read8_of_cell addr (related.memory addr held).symm).trans intact
   · intro addr held outside
     have slots := outside_scratch_outside_slots scratch rs.size valid.2.2.2.1 capacity outside
     exact read8_of_cell addr ((related.memory addr held).symm.trans (frame addr slots))

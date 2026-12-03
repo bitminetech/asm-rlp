@@ -77,4 +77,27 @@ theorem outside_scratch_outside_slots (scratch : Region) (n : Nat)
 
 #print axioms outside_scratch_outside_slots
 
+
+theorem scratch_header_frame {s out : CPU} {scratch : Region} {n : Nat}
+    (header : Sized s.mem.read8 scratch) (fits : scratchSize n ≤ scratch.bytes)
+    (frame : ∀ q, (∀ j < n, 8 ≤ (q - cellAt scratch.base j).toNat) → out.mem.cells q = s.mem.cells q)
+    {addr : Addr} (inside : (Region.mk scratch.base 8).Contains addr) :
+    scratch.Contains addr ∧ out.mem.read8 addr = s.mem.read8 addr := by
+  have extent := header.2.2.1
+  have h : scratch.base.toNat ≤ addr.toNat ∧ addr.toNat < scratch.base.toNat + 8 := inside
+  have region : scratch.Contains addr := by
+    unfold Region.Contains
+    omega
+  let lane : Fin 8 := ⟨addr.toNat - scratch.base.toNat, by omega⟩
+  have equals : scratch.base + BitVec.ofNat 64 lane.val = addr := by
+    apply BitVec.eq_of_toNat_eq
+    have small : lane.val < 2^64 := by have := lane.isLt; omega
+    have precise : scratch.base.toNat + lane.val = addr.toNat := by change scratch.base.toNat + (addr.toNat - scratch.base.toNat) = _; omega
+    rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt small, precise, Nat.mod_eq_of_lt addr.isLt]
+  have outside := scratch_header_before_slots scratch n header.1 fits lane
+  rw [equals] at outside
+  exact ⟨region, read8_of_cell addr (frame addr outside)⟩
+
+#print axioms scratch_header_frame
+
 end Rlp.RISCV64

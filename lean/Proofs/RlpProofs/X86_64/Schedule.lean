@@ -463,7 +463,7 @@ theorem stepLoaded_facts {base : Val} {allowed : Access → Bool} {state next : 
         · simp only [permission, after, Bool.not_true, Bool.false_eq_true, if_true, if_false, pure, failure] at actual
           contradiction
 
-private theorem lock_allowed {state next : Cpu} {i : Instr}
+theorem lock_allowed {state next : Cpu} {i : Instr}
     (live : state.stopped = false) (kept : next.stopped = false)
     (step : X86.step i state = next) : i.op.lockIllegal = false := by
   have running : state.ms = none := by

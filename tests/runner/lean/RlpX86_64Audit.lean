@@ -37,3 +37,6 @@ audit_rlp_axioms Rlp.X86_64.measurePrefix_image
   Rlp.X86_64.measure_regular_leaf_overflow
   Rlp.X86_64.measure_finish_overflow
   Rlp.X86_64.measure_scheduled
+  Rlp.X86_64.measure_return_effects_timing
+  Rlp.X86_64.measure_frame_field
+  Rlp.X86_64.measure_public_status

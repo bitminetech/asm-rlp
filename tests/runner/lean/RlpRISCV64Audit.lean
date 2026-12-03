@@ -33,3 +33,11 @@ audit_rlp_axioms Rlp.RISCV64.Routine.certified
   Rlp.RISCV64.measure_prelude_operands
   Rlp.RISCV64.measure_store_operands
   Rlp.RISCV64.MeasureRecordBody.memory
+  Rlp.RISCV64.ControlPath.all_grants
+  Rlp.RISCV64.ControlPath.measure_effects
+  Rlp.RISCV64.ControlPath.timing
+  Rlp.RISCV64.ControlPath.safe_observations
+  Rlp.RISCV64.ControlPath.measure_stack
+  Rlp.RISCV64.measure_abi_operand_scope
+  Rlp.RISCV64.measure_native_short
+  Rlp.RISCV64.measure_execution

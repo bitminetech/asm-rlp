@@ -34,3 +34,10 @@ audit_rlp_axioms Rlp.ARM64.HeaderSite.execute
   Rlp.ARM64.StoredRecords.close
   Rlp.ARM64.decode_publish_header
   Rlp.ARM64.decode_slot_guard
+  Rlp.ARM64.decode_emit
+  Rlp.ARM64.decode_classify
+  Rlp.ARM64.decode_close_test
+  Rlp.ARM64.decode_clear_root
+  Rlp.ARM64.decode_pop_parent
+  Rlp.ARM64.decode_restore_parent
+  Rlp.ARM64.scalar_byte
