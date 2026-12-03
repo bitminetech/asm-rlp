@@ -124,6 +124,7 @@ theorem encode_serial
   have maxCost := encode_instruction_budget items data scratch output itemsOffset dataOffset wellFormed
   have beforeFrame (a : Addr) (outside : ¬p.stack.Contains a) :
       callee.mem.read8 a = state.mem.read8 a := by
+    change (encodeEntryState p.code.base state).mem.read8 a = _
     rw [calleeMem]
     apply encode_frame_outside
     intro i fits eq

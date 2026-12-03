@@ -57,8 +57,8 @@ theorem encode_body_of_measurement
   obtain ⟨_, _, _, _, _, separation, _, access, write⟩ := entry.2.2.1
   have allSep : (p.stack :: scratch :: [output]).Pairwise Region.Disjoint := separation.1
   have scratchOut := (List.pairwise_cons.mp (List.pairwise_cons.mp allSep).2).1 output (by simp)
-  have outItems := separation.2 output (by simp) items (by simp [Call.inputs])
-  have outData := separation.2 output (by simp) data (by simp [Call.inputs])
+  have outItems := separation.2 output (by simp [call,Call.mutableRegions]) items (by simp [call,Call.inputs])
+  have outData := separation.2 output (by simp [call,Call.mutableRegions]) data (by simp [call,Call.inputs])
   have rItemsHeader : ∀ a, (Region.mk items.base 24).Contains a → s.mem.canRead a 1 = true :=
     fun a h => readability a 1 (nested.readable a (.inl (.inl (.inl h))))
   have rItems : ∀ a, (Region.mk (items.base+BitVec.ofNat 64 itemsOffset) (32*records.size)).Contains a →
@@ -88,7 +88,7 @@ theorem encode_body_of_measurement
     change (encodeEntryState p.code.base state).mem.canRead a 1 = true
     rw [(encode_entry_facts state p.code.base).1]
     apply encode_frame_readable
-    exact native.readable a (access a (.inl (.inr (.inr h))))
+    exact native.readable a (access a (.inr (.inl (.inr h))))
   have wOut (a : Addr) (h : output.Contains a) : s.mem.canWrite a 1 = true := by
     have initialWrite : callee.mem.canWrite a 1 = true := by
       change (encodeEntryState p.code.base state).mem.canWrite a 1 = true
@@ -99,25 +99,26 @@ theorem encode_body_of_measurement
       RegionAgrees r (machineMemory callee) (machineMemory s) := by
     intro a ha
     change callee.mem.read8 a = s.mem.read8 a
-    simp only [Arm64.Memory.read8, cells a (fun hs => away a ⟨hs,ha⟩)]
+    have agrees : s.mem.cells a = callee.mem.cells a := cells a (fun hs => away a ⟨hs,ha⟩)
+    simp only [Arm64.Memory.read8, agrees]
   have itemLayout := nested.layout.1.transport (inputMemory nested.apartItems)
   have dataLayout := nested.layout.2.1.transport (inputMemory nested.apartData)
   obtain ⟨_, _, _, _, _, _, _, a19, a20, a21, a22, _⟩ := encode_entry_facts state p.code.base
   have itemPtr : s.readReg64 .x19 = items.base :=
-    (congrFun regs (1 : Fin 13)).trans (a19.trans (native.arguments ⟨0,by decide⟩))
+    (congrFun regs (1 : Fin 13)).trans (a19.trans (native.arguments ⟨0,by change 0 < 4; decide⟩))
   have dataPtr : s.readReg64 .x20 = data.base :=
-    (congrFun regs (2 : Fin 13)).trans (a20.trans (native.arguments ⟨1,by decide⟩))
+    (congrFun regs (2 : Fin 13)).trans (a20.trans (native.arguments ⟨1,by change 1 < 4; decide⟩))
   have scratchPtr : s.readReg64 .x21 = scratch.base :=
-    (congrFun regs (3 : Fin 13)).trans (a21.trans (native.arguments ⟨2,by decide⟩))
+    (congrFun regs (3 : Fin 13)).trans (a21.trans (native.arguments ⟨2,by change 2 < 4; decide⟩))
   have outPtr : s.readReg64 .x22 = output.base :=
-    (congrFun regs (4 : Fin 13)).trans (a22.trans (native.arguments ⟨3,by decide⟩))
+    (congrFun regs (4 : Fin 13)).trans (a22.trans (native.arguments ⟨3,by change 3 < 4; decide⟩))
   by_cases admitSize : EncodeAdmittedBySize records bytes scratch.bytes output.bytes
   · obtain ⟨enough, fits, capacity⟩ := admitSize
     have noSmall : ¬scratch.bytes < scratchSize records.size := by omega
     have noOverflow : ¬wordLimit ≤ subtreeLength records bytes 0 := by omega
     have ok : s.readReg64 .x0 = 0#64 ∧ ScratchSuffix s.mem scratch records bytes 0 := by
       simpa only [EncodeSizeMeasureResult, if_neg noSmall, if_neg noOverflow] using measured
-    obtain ⟨after, trace, path, cost, next, live, code, result, sp, simd, nv, writes, permissions, events⟩ :=
+    obtain ⟨after, trace, path, cost, next, live, code, _, result, sp, simd, nv, writes, permissions, events⟩ :=
       encode_success_body wf enough fits capacity ok.2 returnPC mapped running nested.code ok.1
         itemPtr dataPtr scratchPtr outPtr itemLayout dataLayout layoutOut scratchAt.1
         outItems outData (fun a h => scratchOut a ⟨h.2,h.1⟩) rItemsHeader rItems rDataHeader rData rScratch rOut wOut
@@ -135,7 +136,7 @@ theorem encode_body_of_measurement
           (output.base+8#64)+BitVec.ofNat 64 (lane-8) := by
         rw [BitVec.add_assoc, ← BitVec.ofNat_add, Nat.add_sub_of_le lo]
       rw [same,position]
-      exact caller_region_contains_offset _ extent _ (by omega)
+      exact caller_region_contains_offset _ extent _ (by change lane-8 < 16+wire.size; omega)
     · simpa only [encodeBodyEvents, if_pos (show EncodeAdmittedBySize records bytes scratch.bytes output.bytes from
         ⟨enough,fits,capacity⟩)] using events
   · have rSlot (room : scratchSize records.size ≤ scratch.bytes) :
@@ -159,7 +160,7 @@ theorem encode_body_of_measurement
           outGrant _ (caller_region_contains_offset _ outputAt.1 _ (by have := outputAt.2.2.1; omega)))
     refine ⟨after, trace, path, by omega, atExit, live, code, ?_, sp, vectors, kept, ?_, ?_, ?_⟩
     · simp only [call, Call.resultAt, failed, status]
-      cases error <;> decide
+      cases error <;> rfl
     · intro a _
       rw [mem]
     · intro a n h

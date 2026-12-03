@@ -1,8 +1,9 @@
+import Proofs.ARM64.ImportedCallerEntry
 import RlpProofs.ARM64.EncodeRefusal
 import RlpProofs.ARM64.EncodeWriteTrace
 
 namespace Rlp.ARM64
-open Rlp.Layout Rlp.Reference EthLib.Base.ByteOrder
+open Rlp.Layout Rlp.Reference EthLib.Base.ByteOrder Crypto.ARM64.Imported
 open Rlp.Baseline (Event)
 open Crypto.Baseline (Region)
 
