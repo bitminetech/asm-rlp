@@ -27,3 +27,4 @@ import RlpProofs.RISCV64.MeasureStack
 import RlpProofs.RISCV64.MeasureSafeExecution
 import RlpProofs.RISCV64.MeasureBaselineFields
 import RlpProofs.RISCV64.MeasureEqual
+import RlpProofs.RISCV64.EncodeSizeEqual

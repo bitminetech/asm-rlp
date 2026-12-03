@@ -42,7 +42,7 @@ jobs:
         include:
           - { suite: reference, audit: RlpReferenceAudit, replay: RlpProofs.ReferenceFacts }
           - { suite: arm64, audit: RlpARM64Audit, replay: RlpProofs.ARM64.Supporting, equal: rlp_measure rlp_decode }
-          - { suite: riscv64, audit: RlpRISCV64Audit, replay: RlpProofs.RISCV64.Supporting, equal: rlp_measure }
+          - { suite: riscv64, audit: RlpRISCV64Audit, replay: RlpProofs.RISCV64.Supporting, equal: rlp_measure rlp_encode_size }
           - { suite: x86_64, audit: RlpX86_64Audit, replay: RlpProofs.X86_64.Supporting, equal: rlp_measure rlp_encode_size }
     needs: [build, linux, windows, macos]
     runs-on: ubuntu-24.04

@@ -55,3 +55,4 @@ audit_rlp_axioms Rlp.RISCV64.Routine.certified
   Rlp.RISCV64.measure_scheduled_events
   Rlp.RISCV64.measure_public_trace_field
   Rlp.RISCV64.rlp_measure.equal
+  Rlp.RISCV64.rlp_encode_size.equal
