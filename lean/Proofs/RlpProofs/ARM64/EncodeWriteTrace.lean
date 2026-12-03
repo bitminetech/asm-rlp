@@ -2,7 +2,7 @@ import RlpProofs.ARM64.EncodeCopyAccess
 import RlpProofs.ARM64.EncodeSuccessBody
 
 namespace Rlp.ARM64
-open Rlp.Layout Rlp.Reference EthLib.Base.ByteOrder
+open Rlp.Layout Rlp.Reference EthLib.Base.ByteOrder EthLib.Serialization.Rlp
 open Rlp.Baseline (Event)
 open Crypto.Baseline (Region)
 
@@ -165,6 +165,7 @@ theorem encode_success_store_lanes {records : Array Record} {bytes : ByteArray}
   simp only [encodeSuccessEvents, encodeAdmissionEvents, encodeRootEvents, encodeCapacityEvents, encodeHeaderEvents,
     encodeSetupEvents, encodeForwardEvents, EncodeExitGate.events, EncodeExitGate.offset, pairStoreEvent,
     List.flatMap_append, List.flatMap_cons, List.flatMap_nil, measureEvent, List.nil_append, List.append_nil, span]
+  change (measureByteRange (out.base+8#64) 8 ++ measureByteRange (out.base+8#64+8#64) 8) ++ _ = _
   rw [show measureByteRange (out.base+8#64) 8 ++ measureByteRange (out.base+8#64+8#64) 8 =
     measureByteRange (out.base+8#64) 16 from encode_range_append (out.base+8#64) 8 8]
   simpa only [wireSpan, ByteArray.size_empty, Nat.add_zero, BitVec.add_assoc] using

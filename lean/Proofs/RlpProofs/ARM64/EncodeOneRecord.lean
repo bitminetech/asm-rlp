@@ -97,8 +97,7 @@ theorem encode_one_record {P : Addr → Prop} {base ret : Addr} {items data scra
     rw [wireSpan_next, ByteArray.size_append, Nat.zero_add]
     simpa only [offset, piece, Nat.add_assoc] using pieceRoom
   have rowEq : records[i] = row := by
-    rw [recordAt, Array.getElem?_eq_getElem within]
-    rfl
+    simp only [row, recordAt, Array.getElem?_eq_getElem within, Option.getD_some]
   obtain ⟨picked, first, select, firstLen, selectPC, image, live, address, tag, off, same, ptr, kept, selectedEvents⟩ :=
     encode_select_record (ret := ret) within cursor code (fun a h => cursor.readable a (.inl h)) itemsGrant
   have allowWrite (a : Addr) (h : out.Contains a) : picked.mem.canWrite a 1 = true := by

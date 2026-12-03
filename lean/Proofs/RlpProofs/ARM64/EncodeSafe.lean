@@ -44,7 +44,11 @@ private theorem encode_body_reads {records : Array Record} {bytes : ByteArray}
         (Call.encode items data scratch output itemsOffset dataOffset records bytes).headerReadable a) ∨ a ∈ previous) := by
   let call := Call.encode items data scratch output itemsOffset dataOffset records bytes
   have assoc (a : Addr) (h : call.inputReadable a ∨ call.headerReadable a ∨ a ∈ previous) :
-      (call.inputReadable a ∨ call.headerReadable a) ∨ a ∈ previous := by tauto
+      (call.inputReadable a ∨ call.headerReadable a) ∨ a ∈ previous := by
+    rcases h with input | header | written
+    · exact .inl (.inl input)
+    · exact .inl (.inr header)
+    · exact .inr written
   by_cases admitted : EncodeAdmittedBySize records bytes scratch.bytes output.bytes
   · rw [encodeBodyEvents, if_pos admitted]
     have fits : ¬(scratch.bytes < scratchSize records.size ∨ wordLimit ≤ subtreeLength records bytes 0) := by

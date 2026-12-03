@@ -82,7 +82,8 @@ theorem encode_record_read_bound {records : Array Record} {bytes : ByteArray}
       rw [← eq]
       simp only [descriptor, table, BitVec.ofNat_add, BitVec.add_assoc]
     rw [ptr]
-    exact .inl (.inr (caller_region_contains_offset _ tableValid _ (by omega)))
+    have laneFit := List.mem_range.mp le
+    exact .inl (.inr (caller_region_contains_offset _ tableValid _ (by change 32*i+off+lane < 32*records.size; omega)))
   have selected : a ∈ measureByteRange descriptor 8 ++ measureByteRange (descriptor+8#64) 8 ∨
       a ∈ (encodeRecordBodyEvents base sp items data scratch itemsOffset dataOffset records bytes i dest).flatMap (·.reads) := by
     simpa only [encodeRecordEvents, encodeSelectEvents, List.flatMap_append, List.flatMap_cons, List.flatMap_nil,
@@ -108,7 +109,7 @@ theorem encode_record_read_bound {records : Array Record} {bytes : ByteArray}
             (source+BitVec.ofNat 64 k) := by
         have dataRegion : (Region.mk (data.base+BitVec.ofNat 64 dataOffset) bytes.size).Valid :=
           (subregion dataValid dataExtent (by omega)).1
-        have own := caller_region_contains_offset _ dataRegion (row.offset+k) (by omega)
+        have own := caller_region_contains_offset _ dataRegion (row.offset+k) (by change row.offset+k < bytes.size; omega)
         apply Or.inr
         apply Or.inr
         simpa only [Nat.one_mul, source, BitVec.ofNat_add, BitVec.add_assoc] using own
@@ -151,7 +152,7 @@ private theorem headerLane {r : Region} {a : Addr} {off len : Nat} (valid : r.Va
     have h := (subregion (start := 0) (len := len) valid (by simpa using span) positive).1
     simpa using h
   rw [equal]
-  exact caller_region_contains_offset _ header _ (by omega)
+  exact caller_region_contains_offset _ header _ (by change off+lane < len; omega)
 
 theorem encode_success_read_bound {records : Array Record} {bytes : ByteArray}
     {items data scratch out : Region} {itemsOffset dataOffset : Nat} {base sp : Addr}
@@ -167,9 +168,9 @@ theorem encode_success_read_bound {records : Array Record} {bytes : ByteArray}
   have itemLower := itemLayout.1.2.1
   have dataLower := dataLayout.1.2.1
   have itemExtent := itemLayout.1.2.2.2.1
-  have dataExtent := dataLayout.1.2.2.2.1
-  apply ReadsFrom.of_flatMap rfl
-  intro a member
+  have dataExtent : dataOffset+bytes.size ≤ data.bytes := by simpa only [Nat.one_mul] using dataLayout.1.2.2.2.1
+  intro event observed a read
+  have member := List.mem_flatMap.mpr ⟨event, observed, read⟩
   simp only [encodeSuccessEvents, encodeForwardEvents, List.flatMap_append, admissionReads, setupReads,
     EncodeExitGate.events, EncodeExitGate.offset, measureEvent, List.flatMap_cons, List.flatMap_nil,
     List.nil_append, List.append_nil, List.mem_append, or_assoc] at member
@@ -206,8 +207,8 @@ theorem encode_refusal_read_bound {records : Array Record} {bytes : ByteArray}
     ReadsFrom (encodeRefusalEvents base sp scratch.base out.base records bytes scratch.bytes)
       (fun a => (Call.encode items data scratch out itemsOffset dataOffset records bytes).inputReadable a ∨
         (Call.encode items data scratch out itemsOffset dataOffset records bytes).headerReadable a ∨ a ∈ previous) := by
-  apply ReadsFrom.of_flatMap rfl
-  intro a member
+  intro event observed a read
+  have member := List.mem_flatMap.mpr ⟨event, observed, read⟩
   unfold encodeRefusalEvents at member
   dsimp only at member
   split at member
