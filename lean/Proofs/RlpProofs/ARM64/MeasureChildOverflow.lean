@@ -1,4 +1,5 @@
 import RlpProofs.ARM64.MeasureSum
+import RlpProofs.ARM64.MeasureTraceChild
 
 namespace Rlp.ARM64
 
@@ -12,8 +13,11 @@ private theorem one_child_carries {base items scratch : Addr} {state : Arm64.Sta
     (measured : WordAt (machineMemory state) scratch (8 + 8 * cursor) value)
     (readable : state.mem.canRead (scratch + BitVec.ofNat 64 (8 + 8 * cursor)) 8 = true) :
     ∃ after, Arm64.Steps (program base) state after ∧ after.mem = state.mem ∧ after.sp = state.sp ∧
-      after.status = .Running ∧ after.pc = base + 0x340 ∧ KeepsRegs measureRegs state after := by
-  obtain ⟨tested, testedRun, testedMem, testedStatus, testedStack, testedRegs, testedPC⟩ :=
+      after.status = .Running ∧ after.pc = base + 0x340 ∧ KeepsRegs measureRegs state after ∧
+      (∀ {P : Addr → Prop} {ret : Addr}, CodeProtected P base →
+        (∀ lane, lane < 8 → P (scratch + BitVec.ofNat 64 (8 + 8 * cursor + lane))) →
+        ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 5) := by
+  obtain ⟨tested, testedRun, testedMem, testedStatus, testedStack, testedRegs, testedPC, testTrace⟩ :=
     measure_child_test entry.pc entry.loaded entry.running
   have takesLoad : tested.pc = base + 0x2e8 := by
     rw [testedPC, entry.limit, entry.child, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
@@ -31,7 +35,7 @@ private theorem one_child_carries {base items scratch : Addr} {state : Arm64.Sta
     simp (config := {decide := true}) [read, Arm64.Reg.x14]
   have readMem : read.mem = state.mem := testedMem
   have readRunning : read.status = .Running := testedStatus
-  obtain ⟨after, addedRun, addedMem, addedStatus, addedStack, addedRegs, addedPC⟩ :=
+  obtain ⟨after, addedRun, addedMem, addedStatus, addedStack, addedRegs, addedPC, addTrace⟩ :=
     CarrySite.childSum.step (state := read) loadPC (readMem.symm ▸ entry.loaded) readRunning
   have doCarry : 2 ^ 64 ≤ (read.readReg64 .x13).toNat + (read.readReg64 .x14).toNat := by
     rw [oldSum, childValue, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
@@ -45,9 +49,21 @@ private theorem one_child_carries {base items scratch : Addr} {state : Arm64.Sta
     (KeepsRegs.word_write 14 _ (by decide)).trans (KeepsRegs.of_regfile rfl)
   have addKeeps : KeepsRegs measureRegs read after :=
     (KeepsRegs.word_write 13 _ (by decide)).trans (KeepsRegs.of_regfile addedRegs)
-  exact ⟨after, steps_then testedRun (.step loadStep addedRun), addedMem.trans readMem,
+  refine ⟨after, steps_then testedRun (.step loadStep addedRun), addedMem.trans readMem,
     addedStack.trans testedStack, addedStatus, addedPC,
-    (KeepsRegs.of_regfile testedRegs).trans (loadKeeps.trans addKeeps)⟩
+    (KeepsRegs.of_regfile testedRegs).trans (loadKeeps.trans addKeeps), ?_⟩
+  intro P ret code scratchGrant
+  obtain ⟨test, head, headCount, _⟩ := testTrace (ret := ret) code
+  obtain ⟨event, middle, _, _, _, _⟩ := measure_child_load_trace (ret := ret) takesLoad
+    (testedMem.symm ▸ entry.loaded) testedStatus code ((readEq 6).trans entry.scratchBase)
+    ((readEq 12).trans entry.child) (by simpa [machineMemory, testedMem] using measured)
+    (testedMem.symm ▸ readable) (by
+      intro addr member
+      obtain ⟨lane, fits, rfl⟩ := List.mem_map.mp member
+      exact scratchGrant lane (List.mem_range.mp fits))
+  obtain ⟨carry, tail, tailCount, _⟩ := addTrace (ret := ret) code
+  exact ⟨(test ++ [event]) ++ carry, (head.append middle).append tail,
+    by simp [headCount, tailCount]⟩
 
 /-- An unrepresentable child sum is detected on the first overflowing addition.
 Every child that was already measured still fits in its individual slot. -/
@@ -58,7 +74,14 @@ theorem measure_child_sum_overflow {base items scratch : Addr} {state : Arm64.St
     (reads : ChildInputs items scratch itemsOffset cursor stop records data state)
     (totalFits : total < wordLimit) (overflow : wordLimit ≤ total + childSum records data cursor stop) :
     ∃ after, Arm64.Steps (program base) state after ∧ after.mem = state.mem ∧ after.sp = state.sp ∧
-      after.status = .Running ∧ after.pc = base + 0x340 ∧ KeepsRegs measureRegs state after := by
+      after.status = .Running ∧ after.pc = base + 0x340 ∧ KeepsRegs measureRegs state after ∧
+      (∀ {P : Addr → Prop} {ret : Addr}, CodeProtected P base →
+        (∀ i, cursor ≤ i → i < stop → ∀ lane, lane < 8 →
+          P (items + BitVec.ofNat 64 (itemsOffset + 32 * i + 24 + lane))) →
+        (∀ i, cursor ≤ i → i < stop → ∀ lane, lane < 8 →
+          P (scratch + BitVec.ofNat 64 (8 + 8 * i + lane))) →
+        ∃ trace, ProtectedPrefix P base ret state trace after ∧
+          trace.length ≤ 9 * (childIndices records cursor stop).length) := by
   induction partition generalizing state total with
   | done stop =>
     rw [childSum_done, Nat.add_zero] at overflow
@@ -68,17 +91,33 @@ theorem measure_child_sum_overflow {base items scratch : Addr} {state : Arm64.St
     have more : cursor < limit := by omega
     obtain ⟨countWord, lengthWord, readRecord, readLength⟩ := reads cursor (Nat.le_refl _) more
     by_cases firstCarries : wordLimit ≤ total + subtreeLength records data cursor
-    · exact one_child_carries entry more stopFits totalFits firstCarries lengthWord readLength
+    · obtain ⟨after, steps, memory, stack, live, ret, kept, traced⟩ :=
+        one_child_carries entry more stopFits totalFits firstCarries lengthWord readLength
+      refine ⟨after, steps, memory, stack, live, ret, kept, ?_⟩
+      intro P retAddr code _ scratchGrant
+      obtain ⟨trace, path, count⟩ := traced (ret := retAddr) code (scratchGrant cursor (Nat.le_refl _) more)
+      refine ⟨trace, path, ?_⟩
+      rw [count, childIndices, if_pos more, List.length_cons]
+      omega
     · have fits := Nat.lt_of_not_ge firstCarries
-      obtain ⟨after, one, memory, stack, updated, kept⟩ :=
+      obtain ⟨after, one, memory, stack, updated, kept, oneTrace⟩ :=
         measure_child_iteration entry more stopFits fits countWord lengthWord readRecord readLength
       have laterReads : ChildInputs items scratch itemsOffset (cursor + (recordAt records cursor).items)
           limit records data after := by
         intro i lower upper
         simpa [machineMemory, memory] using reads i (by omega) upper
       rw [childSum_next data more positive, ← Nat.add_assoc] at overflow
-      obtain ⟨final, tail, unchanged, sp, live, nextPC, retained⟩ := ih stopFits updated laterReads fits overflow
-      exact ⟨final, steps_then one tail, unchanged.trans memory, sp.trans stack, live, nextPC,
-        kept.trans retained⟩
+      obtain ⟨final, tail, unchanged, sp, live, nextPC, retained, restTrace⟩ := ih stopFits updated laterReads fits overflow
+      refine ⟨final, steps_then one tail, unchanged.trans memory, sp.trans stack, live, nextPC,
+        kept.trans retained, ?_⟩
+      intro P ret code recordGrant scratchGrant
+      obtain ⟨first, head, headCount, _, _⟩ := oneTrace (ret := ret) code
+        (recordGrant cursor (Nat.le_refl _) more) (scratchGrant cursor (Nat.le_refl _) more)
+      obtain ⟨last, rest, tailCount⟩ := restTrace (ret := ret) code
+        (fun i lo hi => recordGrant i (by omega) hi) (fun i lo hi => scratchGrant i (by omega) hi)
+      refine ⟨first ++ last, head.append rest, ?_⟩
+      rw [List.length_append, headCount]
+      conv_rhs => rw [childIndices, if_pos more, Nat.max_eq_right positive, List.length_cons]
+      omega
 
 end Rlp.ARM64

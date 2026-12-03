@@ -1,3 +1,4 @@
+import RlpProofs.Region
 import RlpProofs.ARM64.MeasureLoop
 import Proofs.ARM64.ImportedCallerEntry
 
@@ -5,26 +6,6 @@ namespace Rlp.ARM64
 
 open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
 open Crypto.Baseline (Region Authority)
-
-private theorem subregion {r : Region} {start len : Nat} (valid : r.Valid)
-    (bound : start + len ≤ r.bytes) (positive : 0 < len) :
-    (Region.mk (r.base + BitVec.ofNat 64 start) len).Valid ∧
-      (∀ addr, (Region.mk (r.base + BitVec.ofNat 64 start) len).Contains addr → r.Contains addr) := by
-  unfold Region.Valid at valid
-  have offFits : start < 2 ^ 64 := by omega
-  have ptrFits : r.base.toNat + start < 2 ^ 64 := by omega
-  have address : (r.base + BitVec.ofNat 64 start).toNat = r.base.toNat + start := by
-    rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt offFits, Nat.mod_eq_of_lt ptrFits]
-  constructor
-  · change (r.base + BitVec.ofNat 64 start).toNat + len ≤ 2 ^ 64
-    rw [address]
-    omega
-  · intro a h
-    change (r.base + BitVec.ofNat 64 start).toNat ≤ a.toNat ∧
-      a.toNat < (r.base + BitVec.ofNat 64 start).toNat + len at h
-    unfold Region.Contains
-    rw [address] at h
-    omega
 
 /-- Caller permissions and the portable layout provide the exact loop reads
 and writes, along with separation from the scratch stores. -/
@@ -42,7 +23,9 @@ theorem measure_loop_memory_of_entry
     (∀ i, i < records.size → (recordAt records i).kind = .bytes →
       (recordAt records i).length = 1 →
       ¬scratch.Contains (data.base + BitVec.ofNat 64 dataOffset +
-        BitVec.ofNat 64 (recordAt records i).offset)) := by
+        BitVec.ofNat 64 (recordAt records i).offset)) ∧
+    MeasureIterationGrants (place.footprint (.measure items data scratch itemsOffset dataOffset records bytes))
+      items.base (data.base + BitVec.ofNat 64 dataOffset) scratch itemsOffset records := by
   obtain ⟨itemsAt, bytesAt, wf, sizedScratch⟩ := entry.2.1
   obtain ⟨⟨itemsSized, _, _, itemsFits, _, _⟩, itemsWords⟩ := itemsAt
   obtain ⟨⟨dataSized, _, _, dataFits, _, _⟩, dataBytes⟩ := bytesAt
@@ -64,7 +47,7 @@ theorem measure_loop_memory_of_entry
   have regionItem : (Region.mk (items.base + BitVec.ofNat 64 itemsOffset) (32 * records.size)).Valid :=
     (subregion itemsSized.1 itemsFits (by have := wf.nonempty; omega)).1
   have scratchRead (a : Addr) (h : scratch.Contains a) := writable a (.inr ⟨scratch, by simp [Call.mutableRegions], h⟩)
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
   · intro i inside
     have value := itemsWords ⟨i, inside⟩
     simpa [machineMemory, recordAt, Array.getElem?_eq_getElem inside] using value
@@ -105,6 +88,19 @@ theorem measure_loop_memory_of_entry
     apply apartData _ ⟨h, ?_⟩
     rw [BitVec.add_assoc, ← BitVec.ofNat_add]
     exact caller_region_contains_offset _ dataSized.1 _ (by omega)
+  · constructor
+    · intro i inside lane laneFits
+      exact ⟨items, by simp [Call.inputs],
+        caller_region_contains_offset items itemsSized.1 _ (by omega)⟩
+    · intro i inside lane laneFits
+      exact ⟨scratch, by simp [Call.mutableRegions],
+        caller_region_contains_offset scratch sizedScratch.1 _ (by unfold scratchSize at capacity; omega)⟩
+    · intro i inside kind one
+      have byteInside := dataIndex i inside kind one
+      refine ⟨data, by simp [Call.inputs], ?_⟩
+      rw [BitVec.add_assoc, ← BitVec.ofNat_add]
+      exact caller_region_contains_offset data dataSized.1 _ (by omega)
+
 
 /-- The actual entry loads and successful capacity check initialize the reverse
 loop with the caller's model-backed pointers and preserved input bytes. -/
@@ -197,7 +193,7 @@ theorem measure_success_of_entry
   have lengthsFit i (inside : i < records.size) :
       subtreeLength records bytes i < wordLimit :=
     Nat.lt_of_le_of_lt (subtree_le_root wf i inside) rootFits
-  obtain ⟨layout, outsideItems, outsideLeaf⟩ := measure_loop_memory_of_entry entry capacity
+  obtain ⟨layout, outsideItems, outsideLeaf, _⟩ := measure_loop_memory_of_entry entry capacity
   obtain ⟨final, loop, live, ret, status, sp, suffix, frame, header⟩ :=
     measure_loop_success wf countFits lengthsFit scratchLayout.1 capacity outsideItems outsideLeaf
       (wholeMem.symm ▸ layout) next (wholeMem.symm ▸ native.loaded) active

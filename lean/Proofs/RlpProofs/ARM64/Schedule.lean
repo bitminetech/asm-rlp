@@ -96,6 +96,8 @@ structure ProtectedRetirement (P : Addr → Prop) (base : Addr) (s : Arm64.State
   classOK : instructionClass inst = true
   fetch : ∀ i, i < 4 → P (s.pc + BitVec.ofNat 64 i)
   data : ProtectedAccesses P inst s
+  origin : ∃ offset, offset < 2 ^ 64 ∧ s.pc = base + BitVec.ofNat 64 offset ∧
+    imageInstruction offset = some inst
 
 theorem ProtectedRetirement.of_step {P : Addr → Prop} {base : Addr} {s t : Arm64.State}
     {inst : Arm64.Instr} {off : Nat} (small : off < 2^64) (word : imageInstruction off = some inst)
@@ -110,7 +112,7 @@ theorem ProtectedRetirement.of_step {P : Addr → Prop} {base : Addr} {s t : Arm
     | halt_unmapped _ none _ => simp [none] at fetched
     | extern _ hooked _ _ => simp [program_no_hooks] at hooked
     | extern_fault _ hooked _ => simp [program_no_hooks] at hooked
-  exact ⟨by simp [retire, running, fetched, same, after], allowed, fetch, data⟩
+  exact ⟨by simp [retire, running, fetched, same, after], allowed, fetch, data, ⟨off, small, pc, word⟩⟩
 
 private theorem resume_agrees {P : Addr → Prop} {s t : Arm64.State}
     {extend : Nat → Crypto.Baseline.Memory → Crypto.Baseline.Memory} (tick : Nat)

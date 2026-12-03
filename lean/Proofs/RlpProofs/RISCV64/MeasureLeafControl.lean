@@ -11,7 +11,7 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 18000000
 set_option linter.unusedSimpArgs false
 
-private theorem lowPrefix {base : Addr} (s : CPU) (b : BitVec 8) {offset : Nat}
+theorem measure_low_leaf_control {base : Addr} (s : CPU) (b : BitVec 8) {offset : Nat}
     (pc : s.pc = Routine.measure.address base + 0x30#64)
     (one : s.reg 6#5 = 1#64)
     (lenWord : WordAt s.mem.read8 (s.reg 17#5) 16 1)
@@ -34,7 +34,7 @@ private theorem lowPrefix {base : Addr} (s : CPU) (b : BitVec 8) {offset : Nat}
     Instruction.step, pc, BitVec.add_assoc, Crypto.RISCV64.Width.load,
     Crypto.RISCV64.Branch.taken, one, size, atOffset, source, fits]
 
-private theorem singlePrefix {base : Addr} (s : CPU)
+theorem measure_single_leaf_prefix {base : Addr} (s : CPU)
     (pc : s.pc = Routine.measure.address base + 0x30#64)
     (one : s.reg 6#5 = 1#64) (lenWord : WordAt s.mem.read8 (s.reg 17#5) 16 1) :
     ControlPath .measure base s (positionRows s (measureLowLeaf.take 7)) (runLeafIfSingle s) := by
@@ -48,7 +48,7 @@ private theorem singlePrefix {base : Addr} (s : CPU)
       Instruction.step, pc, BitVec.add_assoc, Crypto.RISCV64.Width.load,
       Crypto.RISCV64.Branch.taken, one, size]
 
-private theorem multiplePrefix {base : Addr} (s : CPU)
+theorem measure_nonsingle_leaf_prefix {base : Addr} (s : CPU)
     (pc : s.pc = Routine.measure.address base + 0x30#64) :
     ControlPath .measure base s (positionRows s (measureLowLeaf.take 2)) (runLeafIfMultiple s) := by
   apply ControlPath.of_rows (measureLowLeaf.take 2)
@@ -95,7 +95,7 @@ theorem measure_leaf_control {base : Addr} (s : CPU) {offset bytesLen : Nat} (da
     change ∃ rows, ControlPath .measure base s rows (runMeasureLeaf s single low) ∧ rows.length ≤ 46
     have evaluated : runMeasureLeaf s single low = runMeasureLowLeaf s := by simp only [runMeasureLeaf, if_pos special]
     rw [evaluated]
-    exact ⟨_, lowPrefix s sample pc one (len ▸ lenWord) offWord (selected len) small, by change 9 ≤ 46; decide⟩
+    exact ⟨_, measure_low_leaf_control s sample pc one (len ▸ lenWord) offWord (selected len) small, by change 9 ≤ 46; decide⟩
   · let start := if single then runLeafIfSingle s else runLeafIfMultiple s
     have first : ∃ rows, ControlPath .measure base s rows start ∧ rows.length ≤ 7 ∧
         start.pc = Routine.measure.address base + 0x4e#64 := by
@@ -106,11 +106,11 @@ theorem measure_leaf_control {base : Addr} (s : CPU) {offset bytesLen : Nat} (da
         have branch := (measure_leaf_high_single s sample one (len ▸ lenWord) offWord (selected len) high).1
         have endPC : start.pc = Routine.measure.address base + 0x4e#64 := by
           simpa [start, single, len, pc, BitVec.add_assoc] using branch
-        exact ⟨_, by simpa [start, single, len] using singlePrefix s pc one (len ▸ lenWord), by change 7 ≤ 7; decide, endPC⟩
+        exact ⟨_, by simpa [start, single, len] using measure_single_leaf_prefix s pc one (len ▸ lenWord), by change 7 ≤ 7; decide, endPC⟩
       · have branch := (measure_leaf_multiple s one lenWord len).1
         have endPC : start.pc = Routine.measure.address base + 0x4e#64 := by
           simpa [start, single, len, pc, BitVec.add_assoc] using branch
-        exact ⟨_, by simpa [start, single, len] using multiplePrefix s pc, by change 2 ≤ 7; decide, endPC⟩
+        exact ⟨_, by simpa [start, single, len] using measure_nonsingle_leaf_prefix s pc, by change 2 ≤ 7; decide, endPC⟩
     obtain ⟨steps, prior, budget, atStart⟩ := first
     obtain ⟨later, suffix, fuel⟩ := HeaderLoop.leaf.finish_control start atStart
     let sized := HeaderLoop.leaf.addStep (HeaderLoop.leaf.calculate start)

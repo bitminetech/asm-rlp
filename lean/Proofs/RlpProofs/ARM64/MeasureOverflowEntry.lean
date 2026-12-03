@@ -25,7 +25,7 @@ theorem measure_overflow_of_entry
   have native : NativeEntry _ place authority state := entry.2.2.2.2
   obtain ⟨initial, setup, next, active, wholeMem, stack, tableReg, dataReg, scratchReg,
     countReg, savedLink, countFits⟩ := measure_setup_of_entry entry capacity
-  obtain ⟨layout, outsideItems, outsideLeaf⟩ := measure_loop_memory_of_entry entry capacity
+  obtain ⟨layout, outsideItems, outsideLeaf, _⟩ := measure_loop_memory_of_entry entry capacity
   obtain ⟨final, loop, live, ret, status, sp, frame⟩ :=
     measure_loop_overflow wf countFits rootOverflow scratchLayout.1 capacity outsideItems outsideLeaf
       (wholeMem.symm ▸ layout) next (wholeMem.symm ▸ native.loaded) active

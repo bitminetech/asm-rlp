@@ -1,4 +1,4 @@
-import RlpProofs.ARM64.Header
+import RlpProofs.ARM64.MeasureTraceHeader
 import RlpProofs.ARM64.Overflow
 import RlpReference.Types
 
@@ -22,13 +22,16 @@ theorem measure_prefix_length (site : HeaderSite) {base : Addr} {state : Arm64.S
       after.status = .Running ∧ after.sp = state.sp ∧ KeepsRegs measureRegs state after ∧
       after.readReg64 .x13 = BitVec.ofNat 64 length ∧
       after.pc = (if wordLimit ≤ length then base + 0x340
-        else base + BitVec.ofNat 64 (site.guard.offset + 8)) := by
+        else base + BitVec.ofNat 64 (site.guard.offset + 8)) ∧
+      (∀ {P : Addr → Prop} {ret : Addr}, CodeProtected P base →
+        ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 9 ∧
+          (∀ event ∈ trace, event.reads = [] ∧ event.writes = [])) := by
   obtain ⟨head, mem, status, next, sp, kept, header⟩ := site.execute pc loaded running
   have atGuard : (executeFragment (program base) state site.instructions).pc =
       base + BitVec.ofNat 64 site.guard.offset := by
     have offsets : site.offset + 28 = site.guard.offset := by cases site <;> rfl
     rwa [offsets] at next
-  obtain ⟨after, tail, same, still, stack, regs, branch⟩ :=
+  obtain ⟨after, tail, same, still, stack, regs, branch, protectedGuard⟩ :=
     site.guard.step atGuard (mem.symm ▸ loaded) status
   have total :
       ((executeFragment (program base) state site.instructions).readReg64 site.guard.leftRegister).toNat +
@@ -50,7 +53,7 @@ theorem measure_prefix_length (site : HeaderSite) {base : Addr} {state : Arm64.S
   rw [dst] at regs
   have carryKeeps : KeepsRegs measureRegs (executeFragment (program base) state site.instructions) after :=
     (KeepsRegs.word_write 13 _ (by decide)).trans (KeepsRegs.of_regfile regs)
-  refine ⟨after, steps_then head tail, same.trans mem, still, stack.trans sp, kept.trans carryKeeps, ?_, ?_⟩
+  refine ⟨after, steps_then head tail, same.trans mem, still, stack.trans sp, kept.trans carryKeeps, ?_, ?_, ?_⟩
   · let mid := executeFragment (program base) state site.instructions
     let sum := mid.readReg64 site.guard.leftRegister + site.guard.right mid
     have read : after.readReg64 .x13 = sum := by
@@ -66,6 +69,11 @@ theorem measure_prefix_length (site : HeaderSite) {base : Addr} {state : Arm64.S
     have exit : site.guard.overflowOffset = 0x340 := by cases site <;> rfl
     rw [exit]
     rfl
+  · intro P ret code
+    obtain ⟨headerTrace, pre, preCount, preAccess⟩ := measure_header_trace site (ret := ret) pc loaded running code
+    obtain ⟨guardTrace, guard, guardCount, guardAccess⟩ := protectedGuard (ret := ret) code
+    exact ⟨headerTrace ++ guardTrace, pre.append guard, by simp [preCount, guardCount], fun e member =>
+      (List.mem_append.mp member).elim (preAccess e) (guardAccess e)⟩
 
 set_option maxRecDepth 16384 in
 theorem measure_byte_prefix_jump {base : Addr} {state : Arm64.State}

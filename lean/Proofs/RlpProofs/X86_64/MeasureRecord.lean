@@ -9,7 +9,7 @@ open X86 Rlp.Layout Rlp.Reference
 def measureRecordBudget (records : Array Record) (index : Nat) : Nat :=
   18 + 8 * (childrenOf records index).length
 
-private theorem boundedFetch {base : Val} {allowed : Access → Bool}
+theorem boundedFetch {base : Val} {allowed : Access → Bool}
     (grant : ∀ offset length, offset + length ≤ image.size →
       allowed ⟨.fetch, base + BitVec.ofNat 64 offset, length⟩ = true)
     (rows : List (Nat × Nat)) (fits : rows.all (fun (offset, length) =>

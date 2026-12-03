@@ -1,5 +1,6 @@
 import RlpProofs.ARM64.MeasureEntry
 import RlpProofs.ARM64.Fragment
+import RlpProofs.ARM64.MeasureTraceSingleton
 import Proofs.ARM64.ImportedArithmetic
 
 namespace Rlp.ARM64
@@ -31,7 +32,11 @@ theorem measure_leaf_length {base items : Addr} {state : Arm64.State} {itemsOffs
     (readable : state.mem.canRead (items + BitVec.ofNat 64 (itemsOffset + 32 * index + 16)) 8 = true) :
     ∃ after, Arm64.Steps (program base) state after ∧ after.mem = state.mem ∧ after.sp = state.sp ∧
       after.status = .Running ∧ after.regs = (state.writeReg64 .x11 (BitVec.ofNat 64 length)).regs ∧
-      after.pc = (if length = 1 then base + 0x294 else base + 0x2a8) := by
+      after.pc = (if length = 1 then base + 0x294 else base + 0x2a8) ∧
+      (∀ {P : Addr → Prop} {ret : Addr}, CodeProtected P base →
+        (∀ lane, lane < 8 → P (items + BitVec.ofNat 64 (itemsOffset + 32 * index + 16 + lane))) →
+        ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 3 ∧
+          (∀ event ∈ trace, event.writes = [])) := by
   let withLength := readWordResult state 11 8 16
   let flags := (Arm64.AddWithCarry64 (BitVec.ofNat 64 length) (~~~1#64) true).2
   let tested := (withLength.setPState flags).advancePC
@@ -87,13 +92,36 @@ theorem measure_leaf_length {base items : Addr} {state : Arm64.State} {itemsOffs
     rw [condition] at actual
     by_cases singleton : length = 1 <;>
       simpa [after, singleton, jumps, setPC] using actual
-  refine ⟨after, .step first (.step second (.step branch (.refl _))), rfl, rfl, running, ?_, rfl⟩
-  have updated : withLength.regs = (state.writeReg64 .x11 (BitVec.ofNat 64 length)).regs := by
-    unfold withLength readWordResult
-    change (state.writeReg64 .x11 (state.mem.read64 (state.readReg64 .x8 + 16#64))).advancePC.regs = _
-    rw [rawLength]
-    rfl
-  exact updated
+  refine ⟨after, .step first (.step second (.step branch (.refl _))), rfl, rfl, running, ?_, rfl, ?_⟩
+  · have updated : withLength.regs = (state.writeReg64 .x11 (BitVec.ofNat 64 length)).regs := by
+      unfold withLength readWordResult
+      change (state.writeReg64 .x11 (state.mem.read64 (state.readReg64 .x8 + 16#64))).advancePC.regs = _
+      rw [rawLength]
+      rfl
+    exact updated
+  · intro P ret code grant
+    let load : Arm64.Instr := .ldr .W64 .X64 false .x11 (.Offset .x8 16)
+    let cmp : Arm64.Instr := .addSubImm .W64 .SUBS .xzr .x11 1 false
+    let test : Arm64.Instr := .bCond .NE 0x18
+    have head := ProtectedRetirement.of_step (by decide)
+      (by decide +kernel : imageInstruction 0x288 = some load) pc loaded running
+      (by exact running) first (by rfl) (fetch_protected code (by decide) pc) (by
+        simp [ProtectedAccesses, dataAccesses, load, Arm64.evalAddrMode, Arm64.MemWidth.bytes]
+        intro lane inside
+        rw [address, BitVec.add_assoc, ← BitVec.ofNat_add]
+        exact grant lane inside)
+    have compared := ProtectedRetirement.of_step (by decide)
+      (by decide +kernel : imageInstruction 0x28c = some cmp) loadPC (by exact loaded)
+      (by exact running) (by exact running) second (by rfl) (fetch_protected code (by decide) loadPC)
+      (by simp [ProtectedAccesses, dataAccesses, cmp])
+    have tested := ProtectedRetirement.of_step (by decide)
+      (by decide +kernel : imageInstruction 0x290 = some test) testedPC (by exact loaded)
+      (by exact running) (by exact running) branch (by rfl) (fetch_protected code (by decide) testedPC)
+      (by simp [ProtectedAccesses, dataAccesses, test])
+    refine ⟨_, .next head rfl (.next compared rfl (.next tested rfl (.empty _))), rfl, ?_⟩
+    intro event member
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+    rcases member with rfl | rfl | rfl <;> rfl
 
 @[local simp] private theorem readReg64_setPState (s : Arm64.State) (flags : Arm64.PState) (r : Arm64.Reg) :
     (s.setPState flags).readReg64 r = s.readReg64 r := by
@@ -113,7 +141,13 @@ theorem measure_singleton {base : Addr} {state : Arm64.State}
       after.status = .Running ∧
       after.pc = (if byte.toNat < 128 then base + 0x328 else base + 0x2a8) ∧
       (byte.toNat < 128 → after.readReg64 .x13 = 1#64) ∧
-      after.readReg64 .x11 = state.readReg64 .x11 ∧ KeepsRegs measureRegs state after := by
+      after.readReg64 .x11 = state.readReg64 .x11 ∧ KeepsRegs measureRegs state after ∧
+      (∀ {P : Addr → Prop} {ret : Addr}, CodeProtected P base →
+        P (state.readReg64 .x5 + state.readReg64 .x10) →
+        ∃ trace, ProtectedPrefix P base ret state trace after ∧
+          trace.length = (if byte.toNat < 128 then 5 else 3) ∧
+          trace.flatMap (·.reads) = [state.readReg64 .x5 + state.readReg64 .x10] ∧
+          (∀ event ∈ trace, event.writes = [])) := by
   let byte := state.mem.read8 (state.readReg64 .x5 + state.readReg64 .x10)
   let fetched := (state.writeReg64 .x12 (byte.zeroExtend 64)).advancePC
   let flags := (Arm64.AddWithCarry64 (byte.zeroExtend 64) (~~~128#64) true).2
@@ -145,6 +179,16 @@ theorem measure_singleton {base : Addr} {state : Arm64.State}
   change Arm64.Step (program base) tested (if Arm64.ConditionHolds .CS tested.pstate
     then tested.setPC (tested.pc + 0xc) else tested.advancePC) at branch
   rw [cond] at branch
+  have tracked {P : Addr → Prop} {ret : Addr} (code : CodeProtected P base)
+      (grant : P (state.readReg64 .x5 + state.readReg64 .x10)) :
+      ∃ trace, ProtectedPrefix P base ret state trace (singletonEndpoint base state) ∧
+        trace.length = (if byte.toNat < 128 then 5 else 3) ∧
+        trace.flatMap (·.reads) = [state.readReg64 .x5 + state.readReg64 .x10] ∧
+        (∀ event ∈ trace, event.writes = []) := by
+    obtain ⟨after, trace, path, len, _, _, _, _, reads, writes, endState⟩ :=
+      measure_singleton_trace (ret := ret) pc loaded running code readable grant
+    rw [endState] at path
+    exact ⟨trace, path, len, reads, fun e h => (writes e h).1⟩
   by_cases small : byte.toNat < 128
   · let selected := tested.advancePC
     have notLarge : ¬128 ≤ byte.toNat := by omega
@@ -163,7 +207,7 @@ theorem measure_singleton {base : Addr} {state : Arm64.State}
       have actual := step_loaded (offset := 0x2a4) (by decide) instruction ready (by exact loaded) (by exact running)
       simpa [after, Arm64.Program.evalInst, Arm64.execInstWithSvc, ready, BitVec.add_assoc] using actual
     refine ⟨after, .step first (.step second (.step branch (.step move (.step jump (.refl _))))),
-      rfl, rfl, running, ?_, (fun _ => ?_), ?_, ?_⟩
+      rfl, rfl, running, ?_, (fun _ => ?_), ?_, ?_, ?_⟩
     · change after.pc = (if byte.toNat < 128 then base + 0x328 else base + 0x2a8)
       rw [if_pos small]
       rfl
@@ -178,11 +222,16 @@ theorem measure_singleton {base : Addr} {state : Arm64.State}
       rcases kept with rfl | rfl | rfl | rfl | rfl <;>
         simp (config := {decide := true}) [one, selected, tested, fetched, Arm64.Reg.x12,
           Arm64.Reg.x13]
+    · have endState : after = singletonEndpoint base state := by
+        unfold singletonEndpoint
+        rw [if_pos (show (state.mem.read8 _).toNat < 128 from small)]
+      rw [endState]
+      exact @tracked
   · have large : 128 ≤ byte.toNat := by omega
     simp only [decide_eq_true_eq, if_pos large] at branch
     let after := tested.setPC (tested.pc + 0xc)
     refine ⟨after, .step first (.step second (.step branch (.refl _))), rfl, rfl, running,
-      ?_, (fun impossible => (small impossible).elim), ?_, ?_⟩
+      ?_, (fun impossible => (small impossible).elim), ?_, ?_, ?_⟩
     · change tested.pc + 0xc = _
       rw [testedPC, BitVec.add_assoc, if_neg small]
       rfl
@@ -193,5 +242,11 @@ theorem measure_singleton {base : Addr} {state : Arm64.State}
       simp [measureRegs] at kept
       rcases kept with rfl | rfl | rfl | rfl | rfl <;>
         simp (config := {decide := true}) [tested, fetched, Arm64.Reg.x12]
+
+    · have endState : after = singletonEndpoint base state := by
+        unfold singletonEndpoint
+        rw [if_neg (show ¬ (state.mem.read8 _).toNat < 128 from small)]
+      rw [endState]
+      exact @tracked
 
 end Rlp.ARM64

@@ -172,4 +172,71 @@ theorem ControlPath.runArchSail {r : Routine} {c : Rlp.Layout.Call} {p : Placeme
 
 #print axioms ControlPath.runArchSail
 
+
+/-- For an idle external schedule the exact linked serial CPU state is
+    preserved as well as its architectural observations. -/
+theorem ControlPath.runIdleSail {r : Routine} {c : Rlp.Layout.Call} {p : Placement}
+    {authority : Authority} {state : State} {before out : CPU} {rows : List (CPU × Op)}
+    (entry : Entry c p authority state)
+    (path : ControlPath r p.code.base state.cpu rows before)
+    {retAt : Nat} (retSite : r.opAt retAt = some measureRet)
+    (atRet : before.pc = r.address p.code.base + BitVec.ofNat 64 retAt)
+    (callerOutside : ¬p.code.Contains p.returnAddress)
+    (outState : measureRet.step before = out) (returned : out.pc = p.returnAddress)
+    (data : ∀ row ∈ rows, ∀ a ∈ row.2.accesses row.1, a.isData = true →
+      a.permitted row.1.mem = true ∧ a.Within (p.footprint c))
+    {fuel : Nat} (budget : rows.length + 1 ≤ fuel) :
+    let trace := (rows.map fun row => observation row.2 row.1) ++ [observation measureRet before]
+    ∃ m, target.run p authority (fun _ bytes => bytes) fuel state = some (⟨out, m⟩, trace) ∧
+      StateAgrees m out := by
+  let P := p.footprint c
+  have complete := path.append (ControlPath.cons atRet retSite (.nil _))
+  have code := complete.code_permissions entry.image entry.baseAligned (entry.code r)
+  have prefixInfo (row : CPU × Op) (member : row ∈ rows) := code row (List.mem_append_left _ member)
+  have retCode := code (before, measureRet) (List.mem_append_right _ List.mem_cons_self)
+  have ending : p.code.Contains before.pc := by rw [atRet]; exact entry.code r retAt (Routine.offset_bound retSite)
+  have noEarly := path.noCallerReturn entry.code ending callerOutside
+  have inside (row : CPU × Op) (member : row ∈ rows) : ∀ a ∈ row.2.accesses row.1, a.Within P :=
+    rowScope (prefixInfo row member).2.2 (path.widths row member) (fun a h kind => (data row member a h kind).2)
+  have safe (row : CPU × Op) (member : row ∈ rows) :
+      row.1.pc.toNat % 2 = 0 ∧
+      (row.2.accesses row.1).all (Access.permitted row.1.mem) = true ∧
+      atCallerReturn p row.2 (row.2.step row.1) = false := by
+    have fetch := prefixInfo row member
+    refine ⟨fetch.1, ?_, noEarly row member⟩
+    apply List.all_eq_true.mpr
+    intro a seen
+    cases h : a.isData with
+    | true => exact (data row member a seen h).1
+    | false => simpa only [onlyFirstFetch row.2 row.1 a seen h] using fetch.2.1
+  have lastScope : (Access.fetch before.pc 2).Within P := by
+    intro i within
+    exact ⟨p.code, List.mem_cons_self, retCode.2.2 i (by change i < 2 at within; omega)⟩
+  have ready : Ready p.code.base before measureRet := by
+    refine ⟨⟨r, retAt, atRet, retSite⟩, retCode.1, ?_⟩
+    change ([Access.fetch before.pc 2].all (Access.permitted before.mem)) = true
+    simp [show (Access.fetch before.pc 2).permitted before.mem = true from retCode.2.1]
+  have returns : atCallerReturn p measureRet (measureRet.step before) = true := by
+    change (true && ((measureRet.step before).pc == p.returnAddress)) = true
+    simp [outState, returned]
+  have last := ReturnPath.last (p := p) (advance := fun _ bytes => bytes) (tick := rows.length)
+    (s := before) (op := measureRet) (by simpa only [resumeIdle] using ready)
+    (by simpa only [resumeIdle] using returns)
+  have symbolic := path.prependReturn 0 safe (by simpa only [resumeIdle, Nat.zero_add] using last)
+  have footprints : ∀ e ∈ ((rows.map fun row => observation row.2 row.1) ++ [observation measureRet before]),
+      ∀ a ∈ e.reads ++ e.writes, P a := by
+    intro e member
+    rcases List.mem_append.mp member with earlier | later
+    · obtain ⟨row, rowMember, rfl⟩ := List.mem_map.mp earlier
+      exact data_of_observation (inside row rowMember)
+    · obtain rfl := List.mem_singleton.mp later
+      exact data_of_observation (fun a seen => by
+        change a ∈ [Access.fetch before.pc 2] at seen
+        simpa [List.mem_singleton.mp seen] using lastScope)
+  obtain ⟨actual, executed, agree⟩ := symbolic.runSail (fun _ _ _ _ => rfl) entry.placement entry.image
+    footprints entry.board entry.view (by simpa using budget)
+  exact ⟨actual, by simpa only [outState] using executed, outState ▸ agree⟩
+
+#print axioms ControlPath.runIdleSail
+
 end Rlp.RISCV64

@@ -135,6 +135,45 @@ theorem measure_child_overflow {base : Val} {state : Cpu} {allowed : Access → 
     runUntilReturn_prepend step (.inl (by decide)) actual, rax, rip, sp, mem, running, ?_⟩
   simp [length]
 
+/-- The actual child addition and carry branch return status 7 when a
+representable child cannot be added to the running payload length. -/
+theorem measure_child_add_overflow {base : Val} {state : Cpu} {allowed : Access → Bool}
+    {length : Nat} (tick : Nat) (pc : state.rip = base + 0x313)
+    (image : ImageLoaded base state.mem) (live : state.ms = none)
+    (word : WordAt state.mem.read (measureChildSlot state) 0 length)
+    (overflow : 2 ^ 64 ≤ (state.regs.get .rdi).toNat + length)
+    (branchTarget : canonical (base + 0x357) = true)
+    (returnTarget : canonical (state.mem.readSize .q (state.regs.get .rsp)) = true)
+    (addGrant : allowed ⟨.fetch, base + 0x313, 4⟩ = true)
+    (readGrant : allowed ⟨.read, measureChildSlot state, 8⟩ = true)
+    (branchGrant : allowed ⟨.fetch, base + 0x317, 2⟩ = true)
+    (statusGrant : allowed ⟨.fetch, base + 0x357, 5⟩ = true)
+    (returnGrant : allowed ⟨.fetch, base + 0x35c, 1⟩ = true)
+    (linkGrant : allowed ⟨.read, state.regs.get .rsp, 8⟩ = true) :
+    ∃ out trace, runUntilReturn base allowed sequential 4 0 tick state = some (out, trace) ∧
+      out.regs.get .rax = 7 ∧ out.rip = state.mem.readSize .q (state.regs.get .rsp) ∧
+      out.regs.get .rsp = state.regs.get .rsp + 8 ∧ out.mem = state.mem ∧
+      out.ms = none ∧ trace.length = 4 := by
+  let added := childAccumulated base state (BitVec.ofNat 64 length)
+  have first := measure_child_add_loaded pc image live addGrant readGrant word
+  have carry : added.flags.cf = true := by
+    change (childAccumulated base state (BitVec.ofNat 64 length)).flags.cf = true
+    rw [child_accumulated_carry base state length word.1, decide_eq_true_eq]
+    exact overflow
+  have rsp : added.regs.get .rsp = state.regs.get .rsp :=
+    Regs.get_set_ne state.regs .rdi .rsp _ (by decide)
+  have canonicalLink : canonical (added.mem.readSize .q (added.regs.get .rsp)) = true := by
+    rw [rsp]
+    exact returnTarget
+  have allowLink : allowed ⟨.read, added.regs.get .rsp, 8⟩ = true := by rwa [rsp]
+  obtain ⟨out, tail, run, status, rip, sp, mem, running, len⟩ :=
+    measure_child_overflow (state := added) (tick + 1) rfl image live carry branchTarget
+      canonicalLink branchGrant statusGrant returnGrant allowLink
+  refine ⟨out, _ :: tail, runUntilReturn_prepend first (.inl (by decide)) run,
+    status, ?_, ?_, mem, running, by simp [len]⟩
+  · simpa only [rsp] using rip
+  · simpa only [rsp] using sp
+
 set_option maxRecDepth 10000 in
 /-- When the accumulated child sum fits a word, the loaded add and carry
 branch continue with the native partial sum in RDI. -/

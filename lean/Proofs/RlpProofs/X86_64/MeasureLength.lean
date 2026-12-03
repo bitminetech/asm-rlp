@@ -1,4 +1,5 @@
 import RlpProofs.X86_64.MeasureHeader
+import RlpProofs.X86_64.MeasureReturn
 
 namespace Rlp.X86_64
 
@@ -140,5 +141,66 @@ theorem measure_finish_fitting (site : HeaderSite) {base : Val} {state : Cpu}
     exact runUntilReturn_prepend first (.inl (by decide))
       (runUntilReturn_prepend second (.inl (by decide))
         (runUntilReturn_prepend third (.inl (by decide)) run))
+
+set_option maxRecDepth 12000 in
+/-- A carry from either encoded-length addition exits through the common
+length-overflow return without storing a truncated length. -/
+theorem measure_finish_overflow (site : HeaderSite) {base : Val} {state : Cpu}
+    {allowed : Access → Bool} (tick : Nat)
+    (pc : state.rip = base + BitVec.ofNat 64 site.addOffset) (image : ImageLoaded base state.mem)
+    (live : state.ms = none) (branchTarget : canonical (base + 0x357) = true)
+    (returnTarget : canonical (state.mem.readSize .q (state.regs.get .rsp)) = true)
+    (f0 : allowed ⟨.fetch, base + BitVec.ofNat 64 site.addOffset, 3⟩ = true)
+    (f1 : allowed ⟨.fetch, base + BitVec.ofNat 64 (site.addOffset + 3), 2⟩ = true)
+    (statusGrant : allowed ⟨.fetch, base + 0x357, 5⟩ = true)
+    (returnGrant : allowed ⟨.fetch, base + 0x35c, 1⟩ = true)
+    (linkGrant : allowed ⟨.read, state.regs.get .rsp, 8⟩ = true)
+    (overflow : 2 ^ 64 ≤ (state.regs.get .rdi).toNat + (state.regs.get site.addSource).toNat) :
+    ∃ out trace, runUntilReturn base allowed sequential 4 0 tick state = some (out, trace) ∧
+      out.regs.get .rax = 7 ∧ out.rip = state.mem.readSize .q (state.regs.get .rsp) ∧
+      out.regs.get .rsp = state.regs.get .rsp + 8 ∧ out.mem = state.mem ∧
+      out.ms = none ∧ trace.length = 4 := by
+  let added := addLength site base state
+  let branch := Form.branch .b site.carryDelta
+  let destination := { added with rip := base + 0x357 }
+  obtain ⟨first, _, carry⟩ := measure_finish_add site pc image live f0
+  have taken : Cc.b.eval added.flags = true := by
+    change (addLength site base state).flags.cf = true
+    rw [carry, decide_eq_true_eq]
+    exact overflow
+  have jumpTarget : added.rip + BitVec.ofNat 64 2 + site.carryDelta = base + 0x357 := by
+    cases site <;> simp [added, addLength, HeaderSite.addOffset, HeaderSite.carryDelta, BitVec.add_assoc]
+  have safe : Cc.b.eval added.flags = true →
+      canonical (added.rip + BitVec.ofNat 64 2 + site.carryDelta) = true := by
+    rw [jumpTarget]
+    exact fun _ => branchTarget
+  have sem : X86.step ⟨branch.operation, 2⟩ added = destination := by
+    change X86.step ⟨.jcc .b site.carryDelta, 2⟩ added = _
+    rw [step_jcc .b site.carryDelta (by exact live) safe, taken, jumpTarget]
+    rfl
+  have decoded : imageDecode (site.addOffset + 3) = some (branch, 2) := by
+    cases site <;> decide +kernel
+  have second := stepLoaded_of_image (state := added) image rfl decoded live (allowed := allowed)
+    (by
+      change (allowed ⟨.fetch, base + BitVec.ofNat 64 (site.addOffset + 3), 2⟩ && true) = true
+      exact congrArg (fun b => b && true) f1)
+    (by rw [sem]; exact live)
+  rw [sem] at second
+  have rsp : destination.regs.get .rsp = state.regs.get .rsp :=
+    Regs.get_set_ne state.regs .rdi .rsp _ (by decide)
+  have link : canonical (destination.mem.readSize .q (destination.regs.get .rsp)) = true := by
+    rw [rsp]
+    exact returnTarget
+  have grants : allowed ⟨.read, destination.regs.get .rsp, 8⟩ = true := by
+    rwa [rsp]
+  obtain ⟨out, tail, actual, length, rip, rax, sp, mem, running⟩ :=
+    MeasureExit.returns .overflow (state := destination) (tick + 2)
+      rfl image live link statusGrant returnGrant grants
+  refine ⟨out, observation site.sumForm 3 state :: observation branch 2 added :: tail,
+    runUntilReturn_prepend first (.inl (by cases site <;> decide))
+      (runUntilReturn_prepend second (.inl (by cases site <;> decide)) actual),
+    rax, ?_, ?_, mem, running, by simp [length]⟩
+  · simpa only [rsp] using rip
+  · simpa only [rsp] using sp
 
 end Rlp.X86_64

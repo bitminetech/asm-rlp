@@ -30,3 +30,10 @@ audit_rlp_axioms Rlp.X86_64.measurePrefix_image
   Rlp.X86_64.measure_regular_leaf
   Rlp.X86_64.measure_reverse_success
   Rlp.X86_64.measure_success_entry
+  Rlp.X86_64.stepLoaded_replay
+  Rlp.X86_64.runUntilReturn_replay
+  Rlp.X86_64.measure_scheduled_fitting_or_insufficient
+  Rlp.X86_64.measure_child_sum_overflow
+  Rlp.X86_64.measure_regular_leaf_overflow
+  Rlp.X86_64.measure_finish_overflow
+  Rlp.X86_64.measure_scheduled

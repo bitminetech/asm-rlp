@@ -2,7 +2,7 @@ import RlpProofs.ARM64.MeasureChildOverflow
 import RlpProofs.ARM64.MeasureList
 import RlpProofs.ARM64.MeasureBytes
 import RlpProofs.ARM64.MeasureRecord
-import RlpProofs.ARM64.MeasureReturn
+import RlpProofs.ARM64.MeasureTraceReturn
 
 namespace Rlp.ARM64
 
@@ -33,15 +33,29 @@ theorem measure_overflow_record {base items dataBase scratch : Addr} {state : Ar
     (overflow : wordLimit ≤ subtreeLength records data index) :
     ∃ final, Arm64.Steps (program base) state final ∧ final.status = .Running ∧
       final.pc = state.readReg64 .x30 ∧ final.readReg64 .x0 = 7#64 ∧
-      final.mem = state.mem ∧ final.sp = state.sp := by
+      final.mem = state.mem ∧ final.sp = state.sp ∧
+      (∀ {P : Addr → Prop}, CodeProtected P base →
+        (∀ i, i < records.size → ∀ lane, lane < 32 → P (items + BitVec.ofNat 64 (itemsOffset + 32 * i + lane))) →
+        (∀ i, i < records.size → ∀ lane, lane < 8 → P (scratch + BitVec.ofNat 64 (8 + 8 * i + lane))) →
+        ((recordAt records index).kind = .bytes → (recordAt records index).length = 1 →
+          P (dataBase + BitVec.ofNat 64 (recordAt records index).offset)) →
+        ∃ trace, ProtectedPath P base (state.readReg64 .x30) state trace final ∧
+          trace.length ≤ 24 + 9 * (childrenOf records index).length) := by
   have read0 : state.mem.canRead (items + BitVec.ofNat 64 (itemsOffset + 32 * index)) 8 = true := by
     simpa using readRecord 0 (by decide)
-  obtain ⟨dispatched, head, mem, sp, live, next, x3, x5, x6, x7, x8, x10, x30, _⟩ :=
+  obtain ⟨dispatched, head, mem, sp, live, next, x3, x5, x6, x7, x8, x10, x30, headProof⟩ :=
     measure_record_dispatch pc loaded running table cursor indexFits record read0 (readRecord 8 (by decide))
   have detected :
       ∃ atExit, Arm64.Steps (program base) dispatched atExit ∧ atExit.mem = dispatched.mem ∧
         atExit.sp = dispatched.sp ∧ atExit.status = .Running ∧ atExit.pc = base + 0x340 ∧
-        KeepsRegs measureRegs dispatched atExit := by
+        KeepsRegs measureRegs dispatched atExit ∧
+        (∀ {P : Addr → Prop} {ret : Addr}, CodeProtected P base →
+          (∀ i, i < records.size → ∀ lane, lane < 32 → P (items + BitVec.ofNat 64 (itemsOffset + 32 * i + lane))) →
+          (∀ i, i < records.size → ∀ lane, lane < 8 → P (scratch + BitVec.ofNat 64 (8 + 8 * i + lane))) →
+          ((recordAt records index).kind = .bytes → (recordAt records index).length = 1 →
+            P (dataBase + BitVec.ofNat 64 (recordAt records index).offset)) →
+          ∃ trace, ProtectedPrefix P base ret dispatched trace atExit ∧
+            trace.length ≤ 16 + 9 * (childrenOf records index).length) := by
     cases kind : (recordAt records index).kind with
     | bytes =>
       rw [if_pos kind] at next
@@ -51,13 +65,18 @@ theorem measure_overflow_record {base items dataBase scratch : Addr} {state : Ar
               data[(recordAt records index).offset]!.toNat := by
         rw [mem, x5, dataPtr, x10]
         exact readByte kind one
-      obtain ⟨atExit, middle, same, still, stack, kept, _, branch⟩ :=
+      obtain ⟨atExit, middle, same, still, stack, kept, _, branch, bytePath⟩ :=
         measure_bytes_length next (mem.symm ▸ loaded) live x8
           (by simpa [machineMemory, mem] using record.2.2.1)
           (mem.symm ▸ readRecord 16 (by decide)) payload
       have length := leaf_subtree_length (data := data) inside kind
       rw [← length, if_pos overflow] at branch
-      exact ⟨atExit, middle, same, stack, still, branch, kept⟩
+      refine ⟨atExit, middle, same, stack, still, branch, kept, ?_⟩
+      intro P ret code recordGrant _ byteGrant
+      obtain ⟨trace, path, count, _⟩ := bytePath (ret := ret) code
+        (fun lane bound => by rw [Nat.add_assoc]; exact recordGrant index inside (16 + lane) (by omega))
+        (fun one => by rw [x5, dataPtr, x10]; exact byteGrant rfl one)
+      exact ⟨trace, path, by omega⟩
     | list =>
       rw [if_neg (by simp [kind])] at next
       have count : WordAt (machineMemory dispatched) items (itemsOffset + 32 * index + 24)
@@ -70,27 +89,56 @@ theorem measure_overflow_record {base items dataBase scratch : Addr} {state : Ar
           childSum records data (index + 1) (index + (recordAt records index).items)
       · have partition := (wf.record index inside).2.2
         rw [kind] at partition
-        obtain ⟨prepared, moves, memory, stack, ready, kept⟩ :=
+        obtain ⟨prepared, moves, memory, stack, ready, kept, listSetup⟩ :=
           measure_list_setup next (mem.symm ▸ loaded) live (x3.trans table) (x6.trans scratchPtr) x7 x8 count
             (mem.symm ▸ readRecord 24 (by decide))
         have reads : ChildInputs items scratch itemsOffset (index + 1)
             (index + (recordAt records index).items) records data prepared := by
           intro i lower upper
           simpa [machineMemory, memory] using childInput i lower upper
-        obtain ⟨atExit, tail, same, stack', live', pc', kept'⟩ :=
+        obtain ⟨atExit, tail, same, stack', live', pc', kept', childProof⟩ :=
           measure_child_sum_overflow partition (stopFits kind) ready reads (by decide) (by simpa using sumOverflow)
-        exact ⟨atExit, steps_then moves tail, same.trans memory, stack'.trans stack, live', pc',
-          kept.trans kept'⟩
-      · obtain ⟨atExit, middle, same, still, stack, kept, _, branch⟩ :=
+        refine ⟨atExit, steps_then moves tail, same.trans memory, stack'.trans stack, live', pc',
+          kept.trans kept', ?_⟩
+        intro P ret code recordGrant scratchGrant _
+        have bound := (wf.record index inside).2.1
+        obtain ⟨setup, setupPath, setupCount, _⟩ := listSetup (ret := ret) code
+          (fun lane fits => by rw [Nat.add_assoc]; exact recordGrant index inside (24 + lane) (by omega))
+        obtain ⟨childTrace, childPath, childCount⟩ := childProof (ret := ret) code
+          (fun i _ hi lane fits => by rw [Nat.add_assoc]; exact recordGrant i (by omega) (24 + lane) (by omega))
+          (fun i _ hi lane fits => scratchGrant i (by omega) lane fits)
+        exact ⟨setup ++ childTrace, setupPath.append childPath, by
+          simp only [List.length_append, setupCount, childrenOf]
+          omega⟩
+      · obtain ⟨atExit, middle, same, still, stack, kept, _, branch, listProof⟩ :=
           measure_list_length wf inside kind next (mem.symm ▸ loaded) live (x3.trans table)
             (x6.trans scratchPtr) x7 x8 count (mem.symm ▸ readRecord 24 (by decide)) childInput
             (stopFits kind) (Nat.lt_of_not_ge sumOverflow)
         rw [if_pos overflow] at branch
-        exact ⟨atExit, middle, same, stack, still, branch, kept⟩
-  obtain ⟨atExit, middle, same, stack, active, atExitPC, kept⟩ := detected
-  obtain ⟨final, tail, live', ret, code, memory, stack', _⟩ :=
-    MeasureExit.overflow.returns atExitPC ((same.trans mem).symm ▸ loaded) active
-  exact ⟨final, steps_then head (steps_then middle tail), live', ret.trans ((kept 30 (by decide)).trans x30),
-    code, memory.trans (same.trans mem), stack'.trans (stack.trans sp)⟩
+        refine ⟨atExit, middle, same, stack, still, branch, kept, ?_⟩
+        intro P ret code recordGrant scratchGrant _
+        have bound := (wf.record index inside).2.1
+        obtain ⟨trace, path, length, _⟩ := listProof (ret := ret) code
+          (fun i _ hi lane fits => by rw [Nat.add_assoc]; exact recordGrant i (by omega) (24 + lane) (by omega))
+          (fun i _ hi lane fits => scratchGrant i (by omega) lane fits)
+        exact ⟨trace, path, by omega⟩
+  obtain ⟨atExit, middle, same, stack, active, atExitPC, kept, middleProof⟩ := detected
+  have link : atExit.readReg64 .x30 = state.readReg64 .x30 := (kept 30 (by decide)).trans x30
+  have mapped : (program base).CodeLoaded atExit.mem := (same.trans mem).symm ▸ loaded
+  obtain ⟨final, tail, live', ret, status, memory, stack', _, endpoint⟩ :=
+    MeasureExit.overflow.returns atExitPC mapped active
+  refine ⟨final, steps_then head (steps_then middle tail), live', ret.trans link,
+    status, memory.trans (same.trans mem), stack'.trans (stack.trans sp), ?_⟩
+  intro P code recordGrant scratchGrant byteGrant
+  obtain ⟨first, initialPath, firstCount, _, _⟩ := headProof (ret := state.readReg64 .x30) code
+    (fun lane fits => recordGrant index inside lane (by omega))
+  obtain ⟨second, lengthPath, lengthCount⟩ := middleProof (ret := state.readReg64 .x30) code
+    recordGrant scratchGrant byteGrant
+  obtain ⟨out, last, exit⟩ := measure_return_trace .overflow atExitPC mapped active code
+  have tailPath := exit.path
+  rw [exit.endpoint, ← endpoint, link] at tailPath
+  exact ⟨(first ++ second) ++ last, (initialPath.append lengthPath).close tailPath, by
+    simp only [List.length_append, firstCount, exit.steps]
+    omega⟩
 
 end Rlp.ARM64

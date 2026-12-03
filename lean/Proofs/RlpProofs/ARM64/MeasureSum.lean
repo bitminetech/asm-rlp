@@ -25,23 +25,36 @@ theorem measure_child_sum {base items scratch : Addr} {state : Arm64.State}
     ∃ after, Arm64.Steps (program base) state after ∧ after.mem = state.mem ∧ after.sp = state.sp ∧
       after.status = .Running ∧ after.pc = base + 0x304 ∧
       after.readReg64 .x13 = BitVec.ofNat 64 (total + childSum records data cursor stop) ∧
-      KeepsRegs measureRegs state after := by
+      KeepsRegs measureRegs state after ∧
+      (∀ {P : Addr → Prop} {ret : Addr}, CodeProtected P base →
+        (∀ i, cursor ≤ i → i < stop → ∀ lane, lane < 8 →
+          P (items + BitVec.ofNat 64 (itemsOffset + 32 * i + 24 + lane))) →
+        (∀ i, cursor ≤ i → i < stop → ∀ lane, lane < 8 →
+          P (scratch + BitVec.ofNat 64 (8 + 8 * i + lane))) →
+        ∃ trace, ProtectedPrefix P base ret state trace after ∧
+          trace.length = 2 + 9 * (childIndices records cursor stop).length ∧
+          (∀ event ∈ trace, event.writes = [])) := by
   induction partition generalizing state total with
   | done stop =>
-    obtain ⟨after, ran, memory, running, stack, registers, next⟩ :=
+    obtain ⟨after, ran, memory, running, stack, registers, next, testedTrace⟩ :=
       measure_child_test entry.pc entry.loaded entry.running
     rw [entry.child, entry.limit, if_pos (Nat.le_refl _)] at next
     have sum : after.readReg64 .x13 = state.readReg64 .x13 := by
       simp [Arm64.State.readReg64, registers]
-    refine ⟨after, ran, memory, stack, running, next, ?_, KeepsRegs.of_regfile registers⟩
-    rw [sum, entry.sum, childSum_done, Nat.add_zero]
+    refine ⟨after, ran, memory, stack, running, next, ?_, KeepsRegs.of_regfile registers, ?_⟩
+    · rw [sum, entry.sum, childSum_done, Nat.add_zero]
+    · intro P ret code _ _
+      obtain ⟨trace, path, count, allowed⟩ := testedTrace (ret := ret) code
+      refine ⟨trace, path, ?_, fun e h => (allowed e h).2⟩
+      rw [count, childIndices, if_neg (Nat.lt_irrefl _)]
+      rfl
   | @next cursor limit inside positive rest ih =>
     have restOrdered := rest.ordered
     have more : cursor < limit := by omega
     have ⟨countWord, lengthWord, readRecord, readLength⟩ := reads cursor (Nat.le_refl _) more
     have ⟨oneFits, accounting⟩ :=
       child_add_fits (rs := records) (data := data) (acc := total) more positive rfl fits
-    obtain ⟨after, one, memory, stack, updated, kept⟩ := measure_child_iteration entry more
+    obtain ⟨after, one, memory, stack, updated, kept, oneTrace⟩ := measure_child_iteration entry more
       stopFits oneFits countWord lengthWord readRecord readLength
     have laterReads : ChildInputs items scratch itemsOffset (cursor + (recordAt records cursor).items)
         limit records data after := by
@@ -51,8 +64,22 @@ theorem measure_child_sum {base items scratch : Addr} {state : Arm64.State}
         childSum records data (cursor + (recordAt records cursor).items) limit < wordLimit := by
       rw [accounting]
       exact fits
-    obtain ⟨final, steps, frame, finalSP, running, next, result, retained⟩ := ih stopFits updated laterReads laterFits
+    obtain ⟨final, steps, frame, finalSP, running, next, result, retained, restTrace⟩ := ih stopFits updated laterReads laterFits
     rw [accounting] at result
-    exact ⟨final, steps_then one steps, frame.trans memory, finalSP.trans stack, running, next, result, kept.trans retained⟩
+    refine ⟨final, steps_then one steps, frame.trans memory, finalSP.trans stack, running, next, result,
+      kept.trans retained, ?_⟩
+    intro P ret code itemGrant scratchGrant
+    obtain ⟨first, head, firstCount, _, firstWrites⟩ :=
+      oneTrace (ret := ret) code (itemGrant cursor (Nat.le_refl _) more)
+        (scratchGrant cursor (Nat.le_refl _) more)
+    obtain ⟨tail, rest, tailCount, tailWrites⟩ :=
+      restTrace (ret := ret) code (fun i lower upper => itemGrant i (by omega) upper)
+        (fun i lower upper => scratchGrant i (by omega) upper)
+    refine ⟨first ++ tail, head.append rest, ?_, ?_⟩
+    · rw [List.length_append, firstCount, tailCount]
+      conv_rhs => rw [childIndices, if_pos more, Nat.max_eq_right positive, List.length_cons]
+      omega
+    · intro event member
+      exact (List.mem_append.mp member).elim (firstWrites event) (tailWrites event)
 
 end Rlp.ARM64

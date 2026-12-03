@@ -44,7 +44,7 @@ theorem measure_insufficient_scratch
   have exitPC : checked.pc = placement.code.base + BitVec.ofNat 64 MeasureExit.insufficientScratch.offset := by
     rw [branch, if_pos comparedShort]
     rfl
-  obtain ⟨final, returned, status, returnPC, code, finalMemory, finalSP, finalRegs⟩ :=
+  obtain ⟨final, returned, status, returnPC, code, finalMemory, finalSP, finalRegs, _⟩ :=
     MeasureExit.insufficientScratch.returns exitPC
       ((memory.trans head.memory).symm ▸ native.loaded) running
   have link : checked.readReg64 .x30 = state.readReg64 .x30 :=
@@ -75,7 +75,7 @@ theorem measure_return_when_done {base : Addr} {state : Arm64.State}
   have first : Arm64.Step (program base) state atExit := by
     simpa [atExit, Arm64.Program.evalInst, Arm64.execInstWithSvc, Arm64.State.readReg,
       done, destination] using actual
-  obtain ⟨final, rest, status, ret, code, mem, stack, kept⟩ :=
+  obtain ⟨final, rest, status, ret, code, mem, stack, kept, _⟩ :=
     MeasureExit.success.returns (state := atExit) (base := base) rfl loaded running
   exact ⟨final, .step first rest, status, by exact ret, by exact code, by exact mem,
     by exact stack, by exact kept⟩

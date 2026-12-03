@@ -23,6 +23,10 @@ theorem scratch_slot {state : Arm64.State} {scratch : Addr} {index : Nat}
   change scratch + BitVec.ofNat 64 8 + (BitVec.ofNat 64 index * BitVec.ofNat 64 8) = _
   rw [← BitVec.ofNat_mul, BitVec.add_assoc, ← BitVec.ofNat_add, Nat.mul_comm index]
 
+def storedMeasure (base scratch : Addr) (state : Arm64.State) (index value : Nat) : Arm64.State :=
+  let addr := scratch + BitVec.ofNat 64 (8 + 8 * index)
+  ((state.setMem (state.mem.write64 addr (BitVec.ofNat 64 value))).advancePC).setPC (base + 0x270)
+
 set_option maxRecDepth 16384 in
 /-- Store one computed length in its scratch slot, then return to the reverse
 record loop. The asserted layout is a consequence of the two recorded steps. -/
@@ -35,7 +39,8 @@ theorem measure_store {base scratch : Addr} {state : Arm64.State} {index value :
     ∃ after, Arm64.Steps (program base) state after ∧ after.pc = base + 0x270 ∧
       after.status = .Running ∧ after.sp = state.sp ∧ after.regs = state.regs ∧
       after.mem = state.mem.write64 (scratch + BitVec.ofNat 64 (8 + 8 * index)) (BitVec.ofNat 64 value) ∧
-      Rlp.Layout.WordAt (machineMemory after) scratch (8 + 8 * index) value := by
+      Rlp.Layout.WordAt (machineMemory after) scratch (8 + 8 * index) value ∧
+      after = storedMeasure base scratch state index value := by
   let addr := scratch + BitVec.ofNat 64 (8 + 8 * index)
   let stored := (state.setMem (state.mem.write64 addr (BitVec.ofNat 64 value))).advancePC
   let after := stored.setPC (base + 0x270)
@@ -52,7 +57,7 @@ theorem measure_store {base scratch : Addr} {state : Arm64.State} {index value :
     have actual := step_loaded (offset := 0x32c) (by decide) restart_decoded storedPC storedLoaded
       (by exact running)
     simpa [after, Arm64.Program.evalInst, Arm64.execInstWithSvc, storedPC, BitVec.add_assoc] using actual
-  refine ⟨after, .step storedStep (.step branchStep (.refl _)), rfl, running, rfl, rfl, rfl, ?_⟩
+  refine ⟨after, .step storedStep (.step branchStep (.refl _)), rfl, running, rfl, rfl, rfl, ?_, rfl⟩
   exact write_word_at state scratch (8 + 8 * index) value fits
 
 end Rlp.ARM64

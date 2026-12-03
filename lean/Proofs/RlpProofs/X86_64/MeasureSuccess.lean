@@ -110,7 +110,7 @@ theorem measure_access_of_entry
   · intro i small scratchContains
     exact stackSeparate _ ⟨linkInStack _ (linkContains i small), scratchContains⟩
 
-private theorem prelude_fetch_bounds : measurePrefixForms.all
+theorem prelude_fetch_bounds : measurePrefixForms.all
     (fun row => decide (row.1 + row.2.2 ≤ image.size)) = true := by decide +kernel
 
 set_option maxRecDepth 12000 in

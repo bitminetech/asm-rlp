@@ -18,3 +18,6 @@ import RlpProofs.RISCV64.MeasureReverse
 import RlpProofs.RISCV64.MeasureTrace
 import RlpProofs.RISCV64.CompleteSail
 import RlpProofs.RISCV64.DataGrants
+import RlpProofs.RISCV64.MeasureNative
+import RlpProofs.RISCV64.MeasureOperands
+import RlpProofs.RISCV64.MeasureBodyMemory

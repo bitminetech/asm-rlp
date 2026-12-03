@@ -127,7 +127,7 @@ theorem measure_loop_success {base items dataBase link : Addr} {scratch : Region
       exact ⟨(layout.record i inBounds).2.2.2, suffix i lower inBounds,
         layout.readRecord i inBounds 24 (by decide), layout.readSlot i inBounds⟩
     obtain ⟨next, steps, loopPC, still, stack, loadedNext, nextTable, nextData,
-      nextScratch, nextCursor, nextLink, nextSuffix, unchanged, memory⟩ :=
+      nextScratch, nextCursor, nextLink, nextSuffix, unchanged, memory, _⟩ :=
       measure_iteration wf inside here code live atTable atData atScratch atCursor
         (Nat.lt_of_le_of_lt bound countFits) (layout.record n inside) (layout.readRecord n inside)
         (layout.readLeaf n inside) children (fun kind => Nat.lt_of_le_of_lt (endBound kind) countFits)

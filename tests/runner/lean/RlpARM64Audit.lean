@@ -18,3 +18,19 @@ audit_rlp_axioms Rlp.ARM64.HeaderSite.execute
   Rlp.ARM64.DecodeExit.returns
   Rlp.ARM64.decode_empty_scheduled
   Rlp.ARM64.ProtectedPath.scheduled
+  Rlp.ARM64.measure_success_scheduled
+  Rlp.ARM64.measure_overflow_scheduled
+  Rlp.ARM64.measure_short_execution
+  Rlp.ARM64.measure_short_public_trace
+  Rlp.ARM64.measure_short_public_output
+  Rlp.ARM64.decode_nonempty_entry
+  Rlp.ARM64.decode_length_loop
+  Rlp.ARM64.decode_dispatch
+  Rlp.ARM64.literal_guard
+  Rlp.ARM64.literal_payload
+  Rlp.ARM64.measure_scheduled_result
+  Rlp.ARM64.decode_root_literal_error
+  Rlp.ARM64.decode_record_stores
+  Rlp.ARM64.StoredRecords.close
+  Rlp.ARM64.decode_publish_header
+  Rlp.ARM64.decode_slot_guard

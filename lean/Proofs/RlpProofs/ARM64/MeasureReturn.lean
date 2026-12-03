@@ -28,6 +28,9 @@ private theorem MeasureExit.decoded (exit : MeasureExit) :
       imageInstruction (exit.offset + 4) = some (.ret .x30) := by
   cases exit <;> decide +kernel
 
+def measureExitState (exit : MeasureExit) (s : Arm64.State) : Arm64.State :=
+  ((s.writeReg64 .x0 (exit.statusCode.zeroExtend 64)).advancePC).setPC (s.readReg64 .x30)
+
 set_option maxRecDepth 16384 in
 /-- All three measure exits write the recorded status to X0 and return through
 X30 without touching memory or the stack. -/
@@ -36,7 +39,8 @@ theorem MeasureExit.returns (exit : MeasureExit) {base : Addr} {state : Arm64.St
     (running : state.status = .Running) :
     ∃ final, Arm64.Steps (program base) state final ∧ final.status = .Running ∧
       final.pc = state.readReg64 .x30 ∧ final.readReg64 .x0 = exit.statusCode.zeroExtend 64 ∧
-      final.mem = state.mem ∧ final.sp = state.sp ∧ nonvolatile final = nonvolatile state := by
+      final.mem = state.mem ∧ final.sp = state.sp ∧ nonvolatile final = nonvolatile state ∧
+      final = measureExitState exit state := by
   let withStatus := (state.writeReg64 .x0 (exit.statusCode.zeroExtend 64)).advancePC
   let final := withStatus.setPC (state.readReg64 .x30)
   have one : Arm64.Step (program base) state withStatus := by
@@ -51,7 +55,7 @@ theorem MeasureExit.returns (exit : MeasureExit) {base : Addr} {state : Arm64.St
       (by cases exit <;> decide) exit.decoded.2 next (by exact loaded) (by exact running)
     simpa (config := {decide := true}) [withStatus, final, Arm64.Program.evalInst,
       Arm64.execInstWithSvc] using actual
-  refine ⟨final, .step one (.step two (.refl _)), running, rfl, ?_, rfl, rfl, ?_⟩
+  refine ⟨final, .step one (.step two (.refl _)), running, rfl, ?_, rfl, rfl, ?_, rfl⟩
   · have result : final.readReg64 .x0 = withStatus.readReg64 .x0 := by cases state; rfl
     rw [result]
     simp (config := {decide := true}) [withStatus, Arm64.Reg.x0]

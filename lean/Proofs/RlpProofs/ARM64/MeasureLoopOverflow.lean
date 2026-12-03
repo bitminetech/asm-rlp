@@ -55,14 +55,14 @@ theorem measure_loop_overflow {base items dataBase link : Addr} {scratch : Regio
         exact ⟨(layout.record i inBounds).2.2.2, suffix i lower inBounds,
           layout.readRecord i inBounds 24 (by decide), layout.readSlot i inBounds⟩
       by_cases overflow : wordLimit ≤ subtreeLength records data n
-      · obtain ⟨final, steps, status, ret, result, memory, stack⟩ :=
+      · obtain ⟨final, steps, status, ret, result, memory, stack, _⟩ :=
           measure_overflow_record wf inside here code live atTable atData atScratch atCursor
             (Nat.lt_of_le_of_lt bound countFits) (layout.record n inside) (layout.readRecord n inside)
             (layout.readLeaf n inside) children (fun _ => Nat.lt_of_le_of_lt endBound countFits) overflow
         exact ⟨final, steps, status, ret.trans atLink, result, stack.trans atSP,
           fun addr outside => by rw [memory]; exact frame addr outside⟩
       · obtain ⟨next, steps, loopPC, still, stack, loadedNext, nextTable, nextData,
-          nextScratch, nextCursor, nextLink, nextSuffix, unchanged, memory⟩ :=
+          nextScratch, nextCursor, nextLink, nextSuffix, unchanged, memory, _⟩ :=
           measure_iteration wf inside here code live atTable atData atScratch atCursor
             (Nat.lt_of_le_of_lt bound countFits) (layout.record n inside) (layout.readRecord n inside)
             (layout.readLeaf n inside) children (fun _ => Nat.lt_of_le_of_lt endBound countFits)

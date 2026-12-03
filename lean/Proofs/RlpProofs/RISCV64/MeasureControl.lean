@@ -131,6 +131,13 @@ theorem measure_child_carry_control {base : Addr} (s : CPU)
       Crypto.HMACSHA256.RISCV64.Op.step, Instruction.step, Crypto.RISCV64.Branch.taken,
       forward, pc, BitVec.add_assoc])
 
+theorem measure_child_iteration_control {base : Addr} (s : CPU)
+    (pc : s.pc = Routine.measure.address base + 0x78#64)
+    (back : (runMeasureChild s).pc = s.pc) :
+    ControlPath .measure base s (positionRows s measureChild) (runMeasureChild s) := by
+  obtain ⟨forward, notCarry⟩ := child_back_guards s back
+  exact measure_child_rows_control s pc forward notCarry
+
 theorem ChildScan.control {base : Addr} {s out : CPU} {count : Nat} {over : Bool}
     (path : ChildScan base s count over out) :
     ∃ rows, ControlPath .measure base s rows out ∧ rows.length = count := by

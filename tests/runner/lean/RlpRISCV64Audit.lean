@@ -29,3 +29,7 @@ audit_rlp_axioms Rlp.RISCV64.Routine.certified
   Rlp.RISCV64.measure_abi_trace
   Rlp.RISCV64.Entry.data_grants
   Rlp.RISCV64.ControlPath.runArchSail
+  Rlp.RISCV64.measure_native_of_operand_scope
+  Rlp.RISCV64.measure_prelude_operands
+  Rlp.RISCV64.measure_store_operands
+  Rlp.RISCV64.MeasureRecordBody.memory

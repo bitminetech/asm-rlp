@@ -101,6 +101,68 @@ theorem measure_regular_leaf {base : Val} {state : Cpu} {allowed : Access → Bo
   omega
 
 set_option maxRecDepth 12000 in
+/-- The header and payload additions for an oversized leaf reach the common
+overflow return and leave scratch memory untouched. -/
+theorem measure_regular_leaf_overflow {base : Val} {state : Cpu} {allowed : Access → Bool}
+    {tick length : Nat}
+    (pc : state.rip = base + 0x2de) (image : ImageLoaded base state.mem) (live : state.ms = none)
+    (payload : (state.regs.get .r11).toNat = length)
+    (overflow : 2 ^ 64 ≤ prefixSize length + length)
+    (lengthPC : canonical (base + 0x2f7) = true) (overflowPC : canonical (base + 0x357) = true)
+    (returnTarget : canonical (state.mem.readSize .q (state.regs.get .rsp)) = true)
+    (linkGrant : allowed ⟨.read, state.regs.get .rsp, 8⟩ = true)
+    (fetch : ∀ site ∈ [(0x2de, 7), (0x2e5, 4), (0x2e9, 2), (0x2eb, 4),
+      (0x2ef, 4), (0x2f3, 4), (0x2f7, 3), (0x2fa, 3), (0x2fd, 2), (0x357, 5), (0x35c, 1)],
+      allowed ⟨.fetch, base + BitVec.ofNat 64 site.1, site.2⟩ = true) :
+    ∃ out trace, runUntilReturn base allowed sequential 11 0 tick state = some (out, trace) ∧
+      out.regs.get .rax = 7 ∧ out.rip = state.mem.readSize .q (state.regs.get .rsp) ∧
+      out.regs.get .rsp = state.regs.get .rsp + 8 ∧ out.mem = state.mem ∧
+      out.ms = none ∧ trace.length ≤ 11 := by
+  let ends (out : Cpu) (events : List Event) :=
+    out.regs.get .rax = 7 ∧ out.rip = state.mem.readSize .q (state.regs.get .rsp) ∧
+    out.regs.get .rsp = state.regs.get .rsp + 8 ∧ out.mem = state.mem ∧
+    out.ms = none ∧ events.length = 5
+  have finish (count : Nat) (_ : count ∈ [3, 6]) (ready : Cpu)
+      (readyPC : ready.rip = base + 0x2f7) (memReady : ready.mem = state.mem) (liveReady : ready.ms = none)
+      (kept : ∀ r, r ≠ .rax → ready.regs.get r = state.regs.get r)
+      (value : (ready.regs.get .rax).toNat = prefixSize (state.regs.get .r11).toNat) :
+      ∃ out events, runUntilReturn base allowed sequential 5 0 (tick + count) ready =
+        some (out, events) ∧ ends out events := by
+    let moved : Cpu := { ready with regs := ready.regs.set .rdi (ready.regs.get .rax), rip := base + 0x2fa }
+    have move := measure_leaf_header_move readyPC (by rwa [memReady]) liveReady (fetch (0x2f7, 3) (by simp))
+    have left : (moved.regs.get .rdi).toNat = prefixSize length := by
+      change ((ready.regs.set .rdi (ready.regs.get .rax)).get .rdi).toNat = _
+      rw [Regs.get_set_same, value, payload]
+    have right : (moved.regs.get .r11).toNat = length := by
+      change ((ready.regs.set .rdi (ready.regs.get .rax)).get .r11).toNat = _
+      rw [Regs.get_set_ne _ _ _ _ (by decide), kept .r11 (by decide), payload]
+    have over : 2 ^ 64 ≤ (moved.regs.get .rdi).toNat +
+        (moved.regs.get HeaderSite.leaf.addSource).toNat := by
+      rwa [HeaderSite.addSource, left, right]
+    have stack : moved.regs.get .rsp = state.regs.get .rsp :=
+      (Regs.get_set_ne ready.regs .rdi .rsp _ (by decide)).trans (kept .rsp (by decide))
+    have memory : moved.mem = state.mem := memReady
+    obtain ⟨out, tail, actual, status, rip, sp, mem, running, len⟩ :=
+      measure_finish_overflow .leaf (state := moved) (tick + count + 1) rfl
+        (by rwa [memory]) liveReady overflowPC (by rwa [memory, stack])
+        (fetch (0x2fa, 3) (by simp)) (fetch (0x2fd, 2) (by simp))
+        (fetch (0x357, 5) (by simp)) (fetch (0x35c, 1) (by simp)) (by rwa [stack]) over
+    refine ⟨out, observation moveLeafHeader 3 ready :: tail,
+      runUntilReturn_prepend move (.inl (by decide)) actual, status, ?_, ?_,
+      mem.trans memory, running, by simp [len]⟩
+    · simpa only [memory, stack] using rip
+    · simpa only [stack] using sp
+  obtain ⟨out, head, tail, count, run, status, rip, sp, same, running, len⟩ :=
+    measure_header_loaded .leaf (fuel := 5) (tick := tick) (post := ends) pc image live lengthPC
+      (fetch (0x2de, 7) (by simp)) (fetch (0x2e5, 4) (by simp)) (fetch (0x2e9, 2) (by simp))
+      (fetch (0x2eb, 4) (by simp)) (fetch (0x2ef, 4) (by simp)) (fetch (0x2f3, 4) (by simp)) finish
+  simp only [List.mem_cons, List.mem_nil_iff, or_false] at count
+  have enough : head.length ≤ 6 := by omega
+  have padded := runUntilReturn_moreFuel base allowed sequential run (6 - head.length)
+  rw [show 5 + head.length + (6 - head.length) = 11 by omega] at padded
+  exact ⟨out, head ++ tail, padded, status, rip, sp, same, running, by simp [len]; omega⟩
+
+set_option maxRecDepth 12000 in
 set_option maxHeartbeats 3000000 in
 /-- Computes any fitting byte-string record length, including the
 single-byte probe, through the actual scratch-store boundary. -/

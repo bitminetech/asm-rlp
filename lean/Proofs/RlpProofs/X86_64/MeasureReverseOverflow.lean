@@ -1,0 +1,277 @@
+import RlpProofs.X86_64.MeasureReverse
+import RlpProofs.X86_64.MeasureRecordOverflow
+
+namespace Rlp.X86_64
+
+open X86 Rlp.Layout Rlp.Reference Crypto.Baseline
+
+private theorem indexNat {v : Val} {n : Nat} (value : v.toNat = n) : v = BitVec.ofNat 64 n := by
+  rw [← value, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+
+private theorem spanAddress (base : Val) (i j : Nat) :
+    base + BitVec.ofNat 64 i + BitVec.ofNat 64 j = base + BitVec.ofNat 64 (i + j) := by
+  rw [BitVec.add_assoc, ← BitVec.ofNat_add]
+
+set_option maxRecDepth 12000 in
+set_option maxHeartbeats 5000000 in
+/-- The reverse pass writes each fitting suffix and returns on the first
+oversized record, preserving every byte outside scratch. -/
+theorem measure_reverse_overflow {allowed : Access → Bool} {code items data scratch : Region}
+    {itemOffset dataOffset : Nat} {records : Array Record} {bytes : ByteArray}
+    {state : Cpu} {stack link : Val} (cursor tick : Nat)
+    (wf : WellFormed records bytes) (overflow : ∃ i < cursor, wordLimit ≤ subtreeLength records bytes i)
+    (bound : cursor ≤ records.size)
+    (grants : MeasureAccess allowed code items data scratch itemOffset dataOffset records.size bytes.size stack)
+    (pc : state.rip = code.base + 0x2a7) (imageLoaded : ImageLoaded code.base state.mem)
+    (live : state.ms = none)
+    (pos : (state.regs.get .r9).toNat = cursor)
+    (itemBase : state.regs.get .r8 = items.base + BitVec.ofNat 64 itemOffset)
+    (dataBase : state.regs.get .rsi = data.base + BitVec.ofNat 64 dataOffset)
+    (scratchBase : state.regs.get .rdx = scratch.base + 8)
+    (stackReg : state.regs.get .rsp = stack)
+    (returnWord : state.mem.readSize .q stack = link) (returnPC : canonical link = true)
+    (table : ItemsAt state.mem.read items itemOffset records)
+    (dataLayout : ByteListAt state.mem.read data dataOffset bytes)
+    (sized : Sized state.mem.read scratch) (enough : scratchSize records.size ≤ scratch.bytes)
+    (suffix : MeasuredSuffix state.mem scratch (lengths records bytes) cursor) :
+    ∃ out trace, runUntilReturn code.base allowed sequential (measureReverseBudget records cursor) 0 tick state =
+      some (out, trace) ∧ trace.length ≤ measureReverseBudget records cursor ∧
+      out.regs.get .rax = 7 ∧ out.rip = link ∧ out.regs.get .rsp = stack + 8 ∧ out.ms = none ∧
+      (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) := by
+  let Result : Nat → Cpu → List Event → Prop := fun budget out trace =>
+    trace.length ≤ budget ∧ out.regs.get .rax = 7 ∧ out.rip = link ∧ out.regs.get .rsp = stack + 8 ∧
+      out.ms = none ∧
+      (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address)
+  cases cursor with
+  | zero => obtain ⟨_, impossible, _⟩ := overflow; omega
+  | succ index =>
+    let work := measureReverseBudget records index
+    let recordCost := measureRecordBudget records index
+    let limit := work + recordCost
+    have indexInside : index < records.size := by omega
+    have rep : state.regs.get .r9 = BitVec.ofNat 64 (index + 1) := indexNat pos
+    have nonzero : state.regs.get .r9 ≠ 0 := by
+      intro impossible
+      rw [impossible] at pos
+      change 0 = index + 1 at pos
+      omega
+    have indexCorrect : state.regs.get .r9 - 1 = BitVec.ofNat 64 index := by
+      rw [rep, BitVec.ofNat_add]
+      exact BitVec.add_sub_cancel _ _
+    have stepBudget : work + recordCost + 8 = measureReverseBudget records (index + 1) := by
+      unfold work recordCost
+      simp only [measureReverseBudget, measureRecordBudget, childIterations]
+      omega
+    have itemFit := table.1.2.2.2.1
+    have itemSize : items.bytes < 2 ^ 64 := table.1.1.2.2.2.1
+    have spanFits : index + (recordAt records index).items < 2 ^ 64 := by
+      have span := (wf.record index indexInside).2.1
+      omega
+    have literal (i : Nat) : items.base + BitVec.ofNat 64 itemOffset + BitVec.ofNat 64 (32 * i) =
+        items.base + BitVec.ofNat 64 (itemOffset + 32 * i) := spanAddress _ _ _
+    have dataPtr (i : Nat) : data.base + BitVec.ofNat 64 dataOffset + BitVec.ofNat 64 i =
+        data.base + BitVec.ofNat 64 (dataOffset + i) := spanAddress _ _ _
+    have scratchPtr (i : Nat) : scratch.base + (8 : Val) + BitVec.ofNat 64 (8 * i) =
+        scratch.base + BitVec.ofNat 64 (8 + 8 * i) := spanAddress _ _ _
+    have afterGuard (guarded : Cpu)
+        (guardPC : guarded.rip = if state.regs.get .r9 = 0 then code.base + 0x34e else code.base + 0x2b0)
+        (guardMem : guarded.mem = state.mem) (guardLive : guarded.ms = none)
+        (guardRegs : guarded.regs = state.regs) :
+        ∃ out events, runUntilReturn code.base allowed sequential (limit + 6) 0 (tick + 2) guarded =
+          some (out, events) ∧ Result (limit + 6) out events := by
+      have nonemptyPC : guarded.rip = code.base + 0x2b0 := by simpa only [if_neg nonzero] using guardPC
+      have afterIndex (addressed : Cpu) (recordPC : addressed.rip = code.base + 0x2bd)
+          (indexMem : addressed.mem = guarded.mem) (indexLive : addressed.ms = none)
+          (lower : addressed.regs.get .r9 = guarded.regs.get .r9 - 1)
+          (pointer : addressed.regs.get .r10 = (guarded.regs.get .r9 - 1) * 32 + guarded.regs.get .r8)
+          (keptIndex : ∀ r, r ≠ .r9 → r ≠ .r10 → addressed.regs.get r = guarded.regs.get r) :
+          ∃ out events, runUntilReturn code.base allowed sequential (limit + 2) 0 ((tick + 2) + 4) addressed =
+            some (out, events) ∧ Result (limit + 2) out events := by
+        have oldMem : addressed.mem = state.mem := indexMem.trans guardMem
+        have lowerIndex : addressed.regs.get .r9 = BitVec.ofNat 64 index := by rwa [guardRegs, indexCorrect] at lower
+        have address : addressed.regs.get .r10 = items.base + BitVec.ofNat 64 (itemOffset + 32 * index) := by
+          rw [pointer, guardRegs, indexCorrect, itemBase, BitVec.add_comm
+            ((BitVec.ofNat 64 index) * 32) _, ← literal, BitVec.ofNat_mul]
+          exact congrArg (fun term => items.base + BitVec.ofNat 64 itemOffset + term) (BitVec.mul_comm _ _)
+        have retained (r : GPR) (nr : r ≠ .r9) (na : r ≠ .r10) :
+            addressed.regs.get r = state.regs.get r := by rw [keptIndex r nr na, guardRegs]
+        have recordInputs (i : Nat) (present : i < records.size) :
+            RecordAt addressed.mem.read (items.base + BitVec.ofNat 64 (itemOffset + 32 * i)) 0 (recordAt records i) := by
+          have old := table.2 ⟨i, present⟩
+          rw [oldMem, recordAt, Array.getElem?_eq_getElem present]
+          exact recordAt_rebase old
+        have record : RecordAt addressed.mem.read (addressed.regs.get .r10) 0 (recordAt records index) := by
+          rw [address]
+          exact recordInputs index indexInside
+        have physicalRead (field : Nat) (inside : field + 8 ≤ 32) :
+            allowed ⟨.read, addressed.regs.get .r10 + BitVec.ofNat 64 field, 8⟩ = true := by
+          rw [address, spanAddress]
+          exact grants.itemRead index indexInside field inside
+        have childReads (_ : (recordAt records index).kind = .list) :
+            ChildTables addressed (items.base + BitVec.ofNat 64 itemOffset) (scratch.base + 8) records bytes
+              (index + 1) (index + (recordAt records index).items) allowed := by
+          have maxChild := (wf.record index indexInside).2.1
+          refine ⟨?_, ?_, ?_, ?_⟩
+          · intro i lower upper
+            have present : i < (lengths records bytes).size := by rw [lengths_size]; omega
+            have measured := suffix ⟨i, present⟩ lower
+            rw [scratchPtr, oldMem, subtreeLength, Array.getElem?_eq_getElem present]
+            exact wordAt_rebase (field := 0) (by simpa only [Nat.add_zero] using measured)
+          · intro i _ upper
+            rw [literal]
+            exact (recordInputs i (by omega)).2.2.2
+          · intro i _ upper
+            rw [scratchPtr]
+            exact grants.scratchRead i (by omega)
+          · intro i _ upper
+            rw [literal]
+            change allowed ⟨.read, items.base + BitVec.ofNat 64 (itemOffset + 32 * i) + BitVec.ofNat 64 24, 8⟩ = true
+            rw [spanAddress]
+            exact grants.itemRead i (by omega) 24 (by decide)
+        have startIndex : (addressed.regs.get .r9).toNat = index := by
+          rw [lowerIndex, BitVec.toNat_ofNat]
+          have enough := (state.regs.get .r9).isLt
+          rw [pos] at enough
+          exact Nat.mod_eq_of_lt (by omega)
+        by_cases fitRecord : subtreeLength records bytes index < wordLimit
+        · have earlier : ∃ i < index, wordLimit ≤ subtreeLength records bytes i := by
+            obtain ⟨i, before, over⟩ := overflow
+            have distinct : i ≠ index := by
+              intro eq
+              exact (Nat.not_le_of_gt fitRecord) (eq ▸ over)
+            exact ⟨i, by omega, over⟩
+          have sample (kind : (recordAt records index).kind = .bytes) (single : (recordAt records index).length = 1) :
+              addressed.mem.read (addressed.regs.get .rsi + BitVec.ofNat 64 (recordAt records index).offset) =
+                bytes[(recordAt records index).offset]!.toBitVec := by
+            have mapped := (wf.record index indexInside).2.2
+            rw [kind] at mapped
+            have byteInside : (recordAt records index).offset < bytes.size := by have := mapped.2; omega
+            rw [oldMem, retained .rsi (by decide) (by decide), dataBase, dataPtr, getElem!_pos bytes (recordAt records index).offset byteInside]
+            exact dataLayout.2 ⟨_, byteInside⟩
+          have byteRead (kind : (recordAt records index).kind = .bytes) (single : (recordAt records index).length = 1) :
+              allowed ⟨.read, addressed.regs.get .rsi + BitVec.ofNat 64 (recordAt records index).offset, 1⟩ = true := by
+            have mapped := (wf.record index indexInside).2.2
+            rw [kind] at mapped
+            have byteInside : (recordAt records index).offset < bytes.size := by have := mapped.2; omega
+            rw [retained .rsi (by decide) (by decide), dataBase, dataPtr]
+            exact grants.dataRead _ byteInside
+          have prior : MeasuredSuffix addressed.mem scratch (lengths records bytes) (index + 1) := by rwa [oldMem]
+          have store (computed : Cpu) (storeTick : Nat) (storePC : computed.rip = code.base + 0x345)
+              (computeMem : computed.mem = addressed.mem) (computeLive : computed.ms = none)
+              (result : (computed.regs.get .rdi).toNat = subtreeLength records bytes index)
+              (keptCompute : ∀ r, r ≠ .rax → r ≠ .rcx → r ≠ .rdi → r ≠ .r11 →
+                computed.regs.get r = addressed.regs.get r) :
+              ∃ out tail, runUntilReturn code.base allowed sequential (work + 2) 0 storeTick computed =
+                some (out, tail) ∧ Result (work + 2) out tail := by
+            have sourceMem := computeMem.trans oldMem
+            have sourceIndex : computed.regs.get .r9 = BitVec.ofNat 64 index := by
+              rwa [keptCompute .r9 (by decide) (by decide) (by decide) (by decide)]
+            have src (r : GPR) (a : r ≠ .rax) (c : r ≠ .rcx) (d : r ≠ .rdi) (l : r ≠ .r11)
+                (n : r ≠ .r9) (h : r ≠ .r10) : computed.regs.get r = state.regs.get r :=
+              (keptCompute r a c d l).trans (retained r n h)
+            have present : index < (lengths records bytes).size := by simpa
+            have sourceValue : (computed.regs.get .rdi).toNat = (lengths records bytes)[index] := by
+              rwa [subtreeLength, Array.getElem?_eq_getElem present] at result
+            have recur (next : Cpu) (nextPC : next.rip = code.base + 0x2a7)
+                (nextLive : next.ms = none) (nextRegs : next.regs = computed.regs)
+                (nextCode : ImageLoaded code.base next.mem) (nextScratch : Sized next.mem.read scratch)
+                (nextSuffix : MeasuredSuffix next.mem scratch (lengths records bytes) index)
+                (writes : ∀ address, ¬ scratch.Contains address → next.mem.read address = computed.mem.read address) :
+                ∃ out tail, runUntilReturn code.base allowed sequential work 0 (storeTick + 2) next =
+                  some (out, tail) ∧ Result work out tail := by
+              have frame (address : Val) (outside : ¬ scratch.Contains address) :
+                  next.mem.read address = state.mem.read address := by rw [writes address outside, sourceMem]
+              have itemsFrame : RegionAgrees items state.mem.read next.mem.read := by
+                intro a h
+                exact (frame a (fun s => grants.itemsSeparate a ⟨s, h⟩)).symm
+              have bytesFrame : RegionAgrees data state.mem.read next.mem.read := by
+                intro a h
+                exact (frame a (fun s => grants.dataSeparate a ⟨s, h⟩)).symm
+              have linkFrame : next.mem.readSize .q stack = link := by
+                rw [← returnWord]
+                apply Mem.readN_congr
+                intro i small
+                exact frame _ (grants.linkSeparate i small)
+              have nextIndex : (next.regs.get .r9).toNat = index := by
+                rw [nextRegs, sourceIndex, BitVec.toNat_ofNat]
+                have limit := (state.regs.get .r9).isLt
+                rw [pos] at limit
+                exact Nat.mod_eq_of_lt (by omega)
+              have nextItems : next.regs.get .r8 = items.base + BitVec.ofNat 64 itemOffset := by
+                rwa [nextRegs, src .r8 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)]
+              have nextData : next.regs.get .rsi = data.base + BitVec.ofNat 64 dataOffset := by
+                rwa [nextRegs, src .rsi (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)]
+              have nextScratchBase : next.regs.get .rdx = scratch.base + 8 := by
+                rwa [nextRegs, src .rdx (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)]
+              have nextStack : next.regs.get .rsp = stack := by
+                rwa [nextRegs, src .rsp (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)]
+              obtain ⟨out, trace, actual, len, status, rip, sp, running, frameAgain⟩ :=
+                measure_reverse_overflow index (storeTick + 2) wf earlier (by omega) grants nextPC nextCode nextLive
+                  nextIndex nextItems nextData nextScratchBase nextStack linkFrame returnPC
+                  (table.transport itemsFrame) (dataLayout.transport bytesFrame) nextScratch enough nextSuffix
+              exact ⟨out, trace, actual, len, status, rip, sp, running,
+                fun a outside => (frameAgain a outside).trans (frame a outside)⟩
+            obtain ⟨out, lead, tail, n, actual, done⟩ :=
+              measure_store_suffix (fuel := work) (tick := storeTick) present storePC (by rwa [sourceMem])
+                grants.codeValid grants.imageFits grants.codeSeparate (by rwa [sourceMem]) (by simpa using enough)
+                (by rwa [computeMem]) computeLive (grants.canonicalCode 0x2a7 (by decide))
+                (by rwa [src .rdx (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)])
+                sourceIndex sourceValue (grants.fetch 0x345 4 (by decide)) (grants.fetch 0x349 5 (by decide))
+                (grants.scratchWrite index indexInside) recur
+            obtain ⟨len, remaining⟩ := done
+            refine ⟨out, lead ++ tail, actual, ?_, remaining⟩
+            rw [List.length_append, n]
+            omega
+          obtain ⟨out, lead, tail, n, actual, done⟩ :=
+            measure_record_fitting (fuel := work + 2) (tick := (tick + 2) + 4) wf indexInside recordPC
+              (by rwa [oldMem]) indexLive startIndex
+              (by rwa [retained .r8 (by decide) (by decide)]) (by rwa [retained .rdx (by decide) (by decide)])
+              record spanFits fitRecord sample childReads grants.fetch grants.canonicalCode
+              (by simpa only [BitVec.add_zero] using physicalRead 0 (by decide))
+              (physicalRead 8 (by decide)) (physicalRead 16 (by decide)) (physicalRead 24 (by decide)) byteRead store
+          have fuelOrder : work + 2 + recordCost = limit + 2 := by unfold limit; omega
+          rw [fuelOrder] at actual
+          obtain ⟨len, remaining⟩ := done
+          refine ⟨out, lead ++ tail, actual, ?_, remaining⟩
+          rw [List.length_append]
+          unfold limit
+          omega
+        · have currentStack : addressed.regs.get .rsp = stack := by
+            rwa [retained .rsp (by decide) (by decide)]
+          obtain ⟨out, trace, run, status, rip, sp, mem, live, len⟩ :=
+            measure_record_overflow (tick := (tick + 2) + 4) wf indexInside recordPC
+              (by rwa [oldMem]) indexLive startIndex
+              (by rwa [retained .r8 (by decide) (by decide)]) (by rwa [retained .rdx (by decide) (by decide)])
+              record spanFits (Nat.le_of_not_gt fitRecord) childReads grants.fetch grants.canonicalCode
+              (by simpa only [BitVec.add_zero] using physicalRead 0 (by decide))
+              (physicalRead 16 (by decide)) (physicalRead 24 (by decide))
+              (by rwa [oldMem, currentStack, returnWord]) (by rw [currentStack]; exact grants.linkRead)
+          have padded := runUntilReturn_moreFuel code.base allowed sequential run (work + 2)
+          rw [show recordCost + (work + 2) = limit + 2 by unfold limit; omega] at padded
+          exact ⟨out, trace, padded, by unfold limit; omega, status,
+            by simpa only [oldMem, currentStack, returnWord] using rip,
+            by simpa only [currentStack] using sp, live,
+            fun address _ => congrArg (fun memory => Mem.read memory address) (mem.trans oldMem)⟩
+      obtain ⟨out, lead, tail, n, actual, done⟩ :=
+        measure_index_record (fuel := limit + 2) (tick := tick + 2) nonemptyPC
+          (by rwa [guardMem]) guardLive (grants.fetch 0x2b0 3 (by decide)) (grants.fetch 0x2b3 3 (by decide))
+          (grants.fetch 0x2b6 4 (by decide)) (grants.fetch 0x2ba 3 (by decide)) afterIndex
+      obtain ⟨len, remaining⟩ := done
+      refine ⟨out, lead ++ tail, actual, ?_, remaining⟩
+      rw [List.length_append, n]
+      omega
+    obtain ⟨out, lead, tail, n, actual, done⟩ :=
+      measure_loop_guard (fuel := limit + 6) (tick := tick) pc imageLoaded live
+        (grants.canonicalCode 0x34e (by decide)) (grants.fetch 0x2a7 3 (by decide))
+        (grants.fetch 0x2aa 6 (by decide)) afterGuard
+    have fuelEq : limit + 6 + 2 = measureReverseBudget records (index + 1) := by
+      unfold limit
+      omega
+    rw [fuelEq] at actual
+    obtain ⟨len, remaining⟩ := done
+    refine ⟨out, lead ++ tail, actual, ?_, remaining⟩
+    rw [List.length_append, n]
+    omega
+termination_by cursor
+
+end Rlp.X86_64

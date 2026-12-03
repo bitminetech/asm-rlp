@@ -1,5 +1,5 @@
 import RlpProofs.Word
-import RlpProofs.ARM64.MeasureStore
+import RlpProofs.ARM64.MeasureTraceStore
 import RlpProofs.ChildSum
 import Proofs.ARM64.ImportedPaddingSuffix
 import Proofs.ARM64.ImportedCallerEntry
@@ -100,10 +100,15 @@ theorem measure_store_suffix {base : Addr} {state : Arm64.State} {scratch : Regi
       (program base).CodeLoaded after.mem ∧ ScratchSuffix after.mem scratch records data index ∧
       (∀ addr, ¬scratch.Contains addr → after.mem.read8 addr = state.mem.read8 addr) ∧
       after.mem = state.mem.write64 (scratch.base + BitVec.ofNat 64 (8 + 8 * index))
-        (BitVec.ofNat 64 (subtreeLength records data index)) := by
-  obtain ⟨after, steps, next, still, stack, regs, memory, _⟩ :=
+        (BitVec.ofNat 64 (subtreeLength records data index)) ∧
+      (∀ {P : Addr → Prop} {ret : Addr}, CodeProtected P base →
+        (∀ lane, lane < 8 → P (scratch.base + BitVec.ofNat 64 (8 + 8 * index + lane))) →
+        ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 2 ∧
+          trace.flatMap (·.writes) = (List.range 8).map
+            (fun lane => scratch.base + BitVec.ofNat 64 (8 + 8 * index + lane))) := by
+  obtain ⟨after, steps, next, still, stack, regs, memory, _, expected⟩ :=
     measure_store pc loaded running table position length fits canWrite
-  refine ⟨after, steps, next, still, stack, regs, ?_, ?_, ?_, memory⟩
+  refine ⟨after, steps, next, still, stack, regs, ?_, ?_, ?_, memory, ?_⟩
   · rw [memory]
     exact codeLoaded_writeSized loaded .X64 _ _ canWrite
   · rw [memory]
@@ -111,5 +116,11 @@ theorem measure_store_suffix {base : Addr} {state : Arm64.State} {scratch : Regi
   · intro addr outside
     rw [memory]
     exact scratch_store_outside index _ valid (by unfold scratchSize at capacity; omega) outside
+
+  · intro P ret code grant
+    obtain ⟨checked, trace, path, count, _, _, _, _, _, _, _, _, writes, endpoint⟩ :=
+      measure_store_trace (ret := ret) pc loaded running code table position length fits canWrite grant
+    rw [endpoint, ← expected] at path
+    exact ⟨trace, path, count, writes⟩
 
 end Rlp.ARM64
