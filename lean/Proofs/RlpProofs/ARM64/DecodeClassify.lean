@@ -1,5 +1,7 @@
 import RlpProofs.ARM64.DecodeCompare
 
+import RlpProofs.ARM64.DecodeEvents
+
 namespace Rlp.ARM64
 open Rlp.Reference
 
@@ -45,13 +47,13 @@ The classifier touches no data and leaves every general register unchanged. -/
 theorem decode_classify {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     (pc : s.pc = base+0x64) (mapped : (program base).CodeLoaded s.mem)
     (live : s.status = .Running) (code : CodeProtected P base) :
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 6 ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 6 ∧ trace = classifyEvents base s.sp (s.readReg64 .x12).toNat ∧
       t.pc = base+BitVec.ofNat 64 (prefixedPC (s.readReg64 .x12).toNat) ∧
       t.regs = s.regs ∧ t.mem = s.mem ∧ t.sp = s.sp ∧ t.vregs = s.vregs ∧ t.status = s.status := by
   obtain ⟨a,first,ac,ar,am,as',al,av⟩ := prefix_boundary (ret := ret) .shortString pc mapped live code
   have firstPC : a.pc = if 0xb7 < (s.readReg64 .x12).toNat then base+0xac else base+0x6c := ac
   by_cases short : (s.readReg64 .x12).toNat ≤ 0xb7
-  · exact ⟨a,_,first,by change (2:Nat) ≤ 6; decide,by simpa [prefixedPC,short,Nat.not_lt_of_ge short] using firstPC,
+  · exact ⟨a,_,first,by change (2:Nat) ≤ 6; decide,by simp [classifyEvents,short,pc,decodeStraight,BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl,by simpa [prefixedPC,short,Nat.not_lt_of_ge short] using firstPC,
       ar,am,as',av,al⟩
   rw [if_pos (Nat.lt_of_not_ge short)] at firstPC
   obtain ⟨b,second,bc,br,bm,bs,bl,bv⟩ := prefix_boundary (ret := ret) .longString firstPC
@@ -60,7 +62,7 @@ theorem decode_classify {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
   have pastBytes : b.pc = if 0xbf < (s.readReg64 .x12).toNat then base+0xc0 else base+0xb4 := by
     rw [←a12]; exact bc
   by_cases string : (s.readReg64 .x12).toNat ≤ 0xbf
-  · exact ⟨b,_,first.append second,by change (4:Nat) ≤ 6; decide,
+  · exact ⟨b,_,first.append second,by change (4:Nat) ≤ 6; decide,by simp [classifyEvents,short,string,pc,firstPC,as',decodeStraight,BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl,
       by simpa [prefixedPC,short,string,Nat.not_lt_of_ge string] using pastBytes,
       br.trans ar,bm.trans am,bs.trans as',bv.trans av,bl.trans al⟩
   rw [if_pos (Nat.lt_of_not_ge string)] at pastBytes
@@ -69,7 +71,7 @@ theorem decode_classify {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
   have b12 : b.readReg64 .x12 = s.readReg64 .x12 := by simp [Arm64.State.readReg64,br,ar]
   have lists : c.pc = if 0xf7 < (s.readReg64 .x12).toNat then base+0xec else base+0xc8 := by
     rw [←b12]; exact cc
-  refine ⟨c,_,(first.append second).append third,by change (6:Nat) ≤ 6; decide,?_,cr.trans (br.trans ar),
+  refine ⟨c,_,(first.append second).append third,by change (6:Nat) ≤ 6; decide,by simp [classifyEvents,short,string,pc,firstPC,pastBytes,as',bs,decodeStraight,BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl,?_,cr.trans (br.trans ar),
     cm.trans (bm.trans am),cs.trans (bs.trans as'),cv.trans (bv.trans av),cl.trans (bl.trans al)⟩
   by_cases smallList : (s.readReg64 .x12).toNat ≤ 0xf7
   · simpa [prefixedPC,short,string,smallList,Nat.not_lt_of_ge smallList] using lists

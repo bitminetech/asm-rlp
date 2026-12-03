@@ -1,6 +1,8 @@
 import RlpProofs.ARM64.MeasurePath
 import RlpProofs.WireLength
 
+import RlpProofs.ARM64.DecodeEvents
+
 namespace Rlp.ARM64
 open Rlp.Reference Crypto.ARM64.Imported
 open Rlp.Baseline (Event)
@@ -31,6 +33,7 @@ structure LengthIteration (P : Addr → Prop) (base ret : Addr) (s t : Arm64.Sta
   sp : t.sp = s.sp
   saved : ∀ r : BitVec 5, r ∉ [0,12,13,16] → t.readReg64 (.gpr r) = s.readReg64 (.gpr r)
   vectors : t.vregs = s.vregs
+  events : trace = digitEvents base s.sp (s.readReg64 .x16)
 
 /-- One pass of the linked big-endian length loop, including the post-indexed
 byte load, flag-setting subtraction and back edge. -/
@@ -115,7 +118,7 @@ theorem decode_length_iteration {P : Addr → Prop} {base ret : Addr} {s : Arm64
     back (by rfl) (fetch_protected code (by decide) pd) (by simp [ProtectedAccesses,again,dataAccesses])
   have path := ProtectedPrefix.next (ret := ret) ra (by rfl) (.next rb (by rfl)
     (.next rc (by rfl) (.next rd (by rfl) (.next re (by rfl) (.empty _)))))
-  refine ⟨t,_,⟨path,rfl,rfl,?_,?_,?_,rfl,rfl,rfl,?_,rfl⟩⟩
+  refine ⟨t,_,⟨path,rfl,rfl,?_,?_,?_,rfl,rfl,rfl,?_,rfl,?_⟩⟩
   · simp (config := {decide := true}) [t,d,c,Arm64.Reg.x12,Arm64.Reg.x13]
   · simp (config := {decide := true}) [t,d,Arm64.Reg.x12]
   · simp (config := {decide := true}) [t,d,c,b,Arm64.Reg.x12,Arm64.Reg.x13,Arm64.Reg.x16,Arm64.Reg.x0]
@@ -125,5 +128,17 @@ theorem decode_length_iteration {P : Addr → Prop} {base ret : Addr} {s : Arm64
     · subst r; simp [Arm64.State.readReg64]
     simp [zero,t,d,c,b,a,Arm64.Reg.x12,Arm64.Reg.x13,Arm64.Reg.x16,Arm64.Reg.x0,
       reg_write_gpr,notUsed.1,notUsed.2.1,notUsed.2.2.1,notUsed.2.2.2]
+
+  · have observed : observation readDigit a = measureEvent a.pc a.sp [s.readReg64 .x16] := by
+      have reads : (observation readDigit a).reads = [s.readReg64 .x16] := by
+        simp [observation,readDigit,dataAccesses,Arm64.evalAddrMode,Arm64.MemWidth.bytes,ptr]
+        change [s.readReg64 .x16+0] = [s.readReg64 .x16]
+        simp
+      change measureEvent a.pc a.sp (observation readDigit a).reads = _
+      rw [reads]
+    rw [observed]
+    change [measureEvent s.pc s.sp,measureEvent a.pc s.sp [s.readReg64 .x16],measureEvent b.pc s.sp,
+      measureEvent c.pc s.sp,measureEvent d.pc s.sp] = _
+    simp [digitEvents,decodeStraight,pc,pa,pb,pc',pd,BitVec.add_assoc]
 
 end Rlp.ARM64

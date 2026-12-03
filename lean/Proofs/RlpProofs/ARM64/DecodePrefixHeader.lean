@@ -29,6 +29,12 @@ private theorem prefix_geometry (b : UInt8) (tagged : ¬b < 0x80) :
     · simp [short,prefixedPC,longEntry,longBias,show ¬b.toNat ≤ 0xb7 by omega,show ¬b.toNat ≤ 0xbf by omega,
         show ¬b.toNat ≤ 0xf7 by omega]; omega
 
+def prefixEvents (base sp source : Addr) (input : ByteArray) (pos limit : Nat) (root : Bool)
+    (tag : UInt8) (bound : limit ≤ input.size) :=
+  classifyEvents base sp tag.toNat ++ (if prefixTag tag ≤ 55 then
+    shortHeaderEvents base sp source input pos limit (prefixKind tag) (prefixTag tag) root
+  else longHeaderEvents base sp source input pos limit (prefixKind tag) (prefixTag tag-55) root bound)
+
 /-- Every nonliteral byte selects a real header path whose exit and record
 fields agree with the reference, at the root or within a list. -/
 theorem decode_prefix_header {P : Addr → Prop} {base ret source : Addr} {s : Arm64.State}
@@ -39,16 +45,17 @@ theorem decode_prefix_header {P : Addr → Prop} {base ret source : Addr} {s : A
     (remain : (s.readReg64 .x11).toNat = limit-pos) (isRoot : s.readReg64 .x10 ≠ 0 ↔ root = true)
     (byte : s.readReg64 .x12 = BitVec.ofNat 64 input[pos].toNat) :
     ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 72 ∧
+      trace = prefixEvents base s.sp source input pos limit root input[pos] bound ∧
       DecodedHead base t (headerResult (readHeader input pos limit here bound root)) ∧ HeaderPreserved s t := by
   let first := input[pos]'(by omega)
-  obtain ⟨a,tr1,p1,l1,pc1,ar,am,asp,av,al⟩ := decode_classify (ret := ret) pc mapped live code
+  obtain ⟨a,tr1,p1,l1,classification,pc1,ar,am,asp,av,al⟩ := decode_classify (ret := ret) pc mapped live code
   have readA (r : BitVec 5) : a.readReg64 (.gpr r) = s.readReg64 (.gpr r) := by simp [Arm64.State.readReg64,ar]
   have A := HeaderPreserved.of_regs ar am al asp av
   have byteA : a.readReg64 .x12 = BitVec.ofNat 64 first.toNat := (readA 12).trans byte
   have s12 : (s.readReg64 .x12).toNat = first.toNat := by
     have same : s.readReg64 .x12 = BitVec.ofNat 64 first.toNat := byte
     rw [same]; exact Nat.mod_eq_of_lt (by have h : first.toNat < 256 := first.toBitVec.isLt; omega)
-  rw [s12] at pc1
+  rw [s12] at pc1 classification
   have geometry := prefix_geometry first tagged
   have rest : (a.readReg64 .x11).toNat = limit-pos := (congrArg BitVec.toNat (readA 11)).trans remain
   have aRoot : a.readReg64 .x10 ≠ 0 ↔ root = true := by
@@ -58,17 +65,17 @@ theorem decode_prefix_header {P : Addr → Prop} {base ret source : Addr} {s : A
     have tag : a.readReg64 .x12 = BitVec.ofNat 64 (shortBias (prefixKind first)+prefixTag first) :=
       byteA.trans (congrArg (BitVec.ofNat 64) geometry.2)
     rw [geometry.1] at pc1
-    obtain ⟨t,body,path,n,head,T⟩ := decode_short_header (ret := ret) here bound (prefixKind first)
+    obtain ⟨t,body,path,n,shape,head,T⟩ := decode_short_header (ret := ret) here bound (prefixKind first)
       (prefixTag first) root short tagged rfl rfl (am.symm ▸ arena) pc1 (am.symm ▸ mapped) (al.trans live) code
       ((readA 2).trans wire) ((readA 7).trans cursor) rest aRoot tag
-    exact ⟨t,_,p1.append path,by simp; omega,head,A.trans T⟩
+    exact ⟨t,_,p1.append path,by simp; omega,by change _ = prefixEvents _ _ _ _ _ _ _ first _; simp [prefixEvents,short,classification,shape,asp],head,A.trans T⟩
   · rw [if_neg short] at geometry
     have tag : a.readReg64 .x12 = BitVec.ofNat 64 (longBias (prefixKind first)+(prefixTag first-55)) :=
       byteA.trans (congrArg (BitVec.ofNat 64) geometry.2.1)
     rw [geometry.1] at pc1
-    obtain ⟨t,body,path,n,head,T⟩ := decode_long_header (ret := ret) here bound (prefixKind first)
+    obtain ⟨t,body,path,n,shape,head,T⟩ := decode_long_header (ret := ret) here bound (prefixKind first)
       (prefixTag first-55) root geometry.2.2.1 geometry.2.2.2 tagged rfl rfl (am.symm ▸ arena) pc1 (am.symm ▸ mapped)
       (al.trans live) code ((readA 2).trans wire) ((readA 7).trans cursor) rest aRoot tag
-    exact ⟨t,_,p1.append path,by simp; omega,head,A.trans T⟩
+    exact ⟨t,_,p1.append path,by simp; omega,by change _ = prefixEvents _ _ _ _ _ _ _ first _; simp [prefixEvents,short,classification,shape,asp],head,A.trans T⟩
 
 end Rlp.ARM64

@@ -1,6 +1,8 @@
 import RlpProofs.ARM64.DecodeScalar
 import RlpReference.Decode
 
+import RlpProofs.ARM64.DecodeEvents
+
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
 open Rlp.Reference
@@ -20,6 +22,7 @@ theorem decode_short_extent {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     (pc : s.pc = base+BitVec.ofNat 64 (shortEntry k)) (mapped : (program base).CodeLoaded s.mem)
     (live : s.status = .Running) (code : CodeProtected P base) :
     ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 7 ∧
+      trace = shortGuardEvents s.pc s.sp (s.readReg64 .x10 != 0) n (s.readReg64 .x11).toNat ∧
       t.pc = (if (s.readReg64 .x11).toNat ≤ n then base+0x214
         else if s.readReg64 .x10 ≠ 0 ∧ n+1 < (s.readReg64 .x11).toNat then base+0x21c
         else base+BitVec.ofNat 64 (shortEntry k+28)) ∧
@@ -60,7 +63,7 @@ theorem decode_short_extent {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     rw [ve]
     exact b
   by_cases trunc : (s.readReg64 .x11).toNat ≤ n
-  · exact ⟨v,_,a.append vb,by change (3:Nat) ≤ 7; decide,by simp [v,vpc,trunc], val,
+  · exact ⟨v,_,a.append vb,by change (3:Nat) ≤ 7; decide,by simp [shortGuardEvents,trunc,decodeStraight,u],by simp [v,vpc,trunc], val,
       fun r h _ => unchanged r h,rfl,rfl,rfl,rfl⟩
   have vPC : v.pc = base+BitVec.ofNat 64 (shortEntry k+12) := by simp [v,vpc,trunc]
   have c := zero_branch (s := v) (ret := ret) (off := shortEntry k+12) 10 16
@@ -69,7 +72,7 @@ theorem decode_short_extent {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
   rw [rootVal] at c
   by_cases nested : s.readReg64 .x10 = 0#64
   · rw [if_pos (show s.readReg64 .x10 = 0 from nested)] at c
-    refine ⟨_,_,(a.append vb).append c,by change (4:Nat) ≤ 7; decide,?_,val,fun r h _ => unchanged r h,rfl,rfl,rfl,rfl⟩
+    refine ⟨_,_,(a.append vb).append c,by change (4:Nat) ≤ 7; decide,by cases k <;> simp [shortGuardEvents,trunc,nested,decodeStraight,pc,u,vPC,shortEntry,BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl,?_,val,fun r h _ => unchanged r h,rfl,rfl,rfl,rfl⟩
     change v.pc+16 = _
     cases k <;> simp [vPC,shortEntry,trunc,nested,BitVec.ofNat_add,BitVec.add_assoc]
   rw [if_neg (show s.readReg64 .x10 ≠ 0 from nested)] at c
@@ -94,7 +97,7 @@ theorem decode_short_extent {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     · subst r; rfl
     simp [reg_write_gpr,zr,h]
   have remain : x.readReg64 .x11 = s.readReg64 .x11 := (kept 11 (by decide)).trans (unchanged 11 (by decide))
-  refine ⟨_,_,((((a.append vb).append c).append d).append e),by change (7:Nat) ≤ 7; decide,?_,(kept 13 (by decide)).trans len,
+  refine ⟨_,_,((((a.append vb).append c).append d).append e),by change (7:Nat) ≤ 7; decide,by cases k <;> simp [shortGuardEvents,trunc,nested,decodeStraight,u,uPC,vPC,wPC,xPC,pc,shortEntry,BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl,?_,(kept 13 (by decide)).trans len,
     fun r h h' => (kept r h').trans (unchanged r h),rfl,rfl,rfl,rfl⟩
   change (if decide ((x.readReg64 .x14).toNat < (x.readReg64 .x11).toNat) then
     x.pc+4+trailingDelta k else x.pc+8) = _

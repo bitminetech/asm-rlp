@@ -45,12 +45,12 @@ theorem DecodeExit.effect (e : DecodeExit) (s : CPU) :
     · simp [zero,CPU.reg]
     · simp [t,zero,ne]
 
-theorem DecodeExit.control (e : DecodeExit) {base : Addr} (s : CPU) (pc : s.pc = base+BitVec.ofNat 64 e.offset) :
+theorem DecodeExit.control (e : DecodeExit) {base : Addr} (s : CPU) (pc : s.pc = Routine.decode.address base+BitVec.ofNat 64 e.offset) :
     let mid := e.resultInstruction.step s
     ControlPath .decode base s [(s,e.resultInstruction),(mid,measureRet)] (measureRet.step mid) := by
   dsimp only
   refine .cons (by exact pc) e.sites.1 (.cons ?_ e.sites.2 (.nil _))
-  change s.pc+2 = base+BitVec.ofNat 64 (e.offset+2)
-  rw [pc,BitVec.ofNat_add,BitVec.add_assoc]; rfl
+  change s.pc+2#64 = Routine.decode.address base+BitVec.ofNat 64 (e.offset+2)
+  rw [pc,BitVec.ofNat_add,BitVec.add_assoc]
 
 end Rlp.RISCV64

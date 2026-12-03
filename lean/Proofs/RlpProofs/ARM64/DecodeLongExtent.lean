@@ -1,5 +1,7 @@
 import RlpProofs.ARM64.DecodeBranch
 
+import RlpProofs.ARM64.DecodeEvents
+
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
 
@@ -31,7 +33,7 @@ theorem decode_long_extent {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
     (live : s.status = .Running) (code : CodeProtected P base) :
     let length := (s.readReg64 .x13).toNat
     let capacity := (s.readReg64 .x16).toNat
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 4 ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 4 ∧ trace = longExtentEvents base s.sp (s.readReg64 .x10 != 0) length capacity ∧
       t.pc = (if capacity < length then base+0x214
               else if s.readReg64 .x10 ≠ 0 ∧ length < capacity then base+0x21c else base+0x150) ∧
       t.regs = s.regs ∧ t.mem = s.mem ∧ t.sp = s.sp ∧ t.vregs = s.vregs ∧ t.status = s.status := by
@@ -41,16 +43,16 @@ theorem decode_long_extent {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
     (by decide) (by decide +kernel) (by decide +kernel) pc mapped live code
   let u := (comparedState s 13 (.reg 16)).setPC (if decide (cap < len) then s.pc+4+0xd0 else s.pc+8)
   change ProtectedPrefix P base ret s _ u at a
-  change ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 4 ∧
+  change ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 4 ∧ trace = longExtentEvents base s.sp (s.readReg64 .x10 != 0) len cap ∧
     t.pc = (if cap < len then base+0x214 else if s.readReg64 .x10 ≠ 0 ∧ len < cap then base+0x21c else base+0x150) ∧ _
   by_cases chopped : cap < len
-  · exact ⟨u,_,a,by change (2:Nat) ≤ 4; decide,by simp [u,chopped,pc,BitVec.add_assoc],rfl,rfl,rfl,rfl,rfl⟩
+  · exact ⟨u,_,a,by change (2:Nat) ≤ 4; decide,by simp [longExtentEvents,chopped,pc,decodeStraight,BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl,by simp [u,chopped,pc,BitVec.add_assoc],rfl,rfl,rfl,rfl,rfl⟩
   have uPC : u.pc = base+0x148 := by simp [u,chopped,pc,BitVec.add_assoc]
   have b := zero_branch (s := u) (ret := ret) (off := 0x148) 10 8 (by decide)
     (by decide +kernel) uPC mapped live code
   by_cases nested : s.readReg64 .x10 = 0
   · rw [if_pos (show u.readReg64 (.gpr 10) = 0 from nested)] at b
-    refine ⟨_,_,a.append b,by change (3:Nat) ≤ 4; decide,?_,rfl,rfl,rfl,rfl,rfl⟩
+    refine ⟨_,_,a.append b,by change (3:Nat) ≤ 4; decide,by simp [longExtentEvents,chopped,show s.readReg64 .x10 = 0#64 from nested,pc,uPC,decodeStraight,BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl,?_,rfl,rfl,rfl,rfl,rfl⟩
     change u.pc+8 = _
     simp [uPC,chopped,show s.readReg64 .x10 = 0#64 from nested,BitVec.add_assoc]
   rw [if_neg (show u.readReg64 (.gpr 10) ≠ 0 from nested)] at b
@@ -60,7 +62,7 @@ theorem decode_long_extent {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
     (by decide +kernel) vPC mapped live code
   have flags : Arm64.ConditionHolds .CC v.pstate = decide (len < cap) :=
     UnsignedTest.flags .lt (s.readReg64 .x13) (s.readReg64 .x16)
-  refine ⟨_,_,(a.append b).append c,by change (4:Nat) ≤ 4; decide,?_,rfl,rfl,rfl,rfl,rfl⟩
+  refine ⟨_,_,(a.append b).append c,by change (4:Nat) ≤ 4; decide,by simp [longExtentEvents,chopped,show s.readReg64 .x10 ≠ 0#64 from nested,pc,uPC,vPC,decodeStraight,BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl,?_,rfl,rfl,rfl,rfl,rfl⟩
   change (if Arm64.ConditionHolds .CC v.pstate then v.pc+0xd0 else v.pc+4) = _
   rw [flags,vPC]
   by_cases trailing : len < cap

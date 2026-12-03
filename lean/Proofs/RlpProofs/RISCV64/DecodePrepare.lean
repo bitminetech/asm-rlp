@@ -4,6 +4,9 @@ import RlpProofs.Word
 
 namespace Rlp.RISCV64
 
+set_option maxRecDepth 32768
+set_option maxHeartbeats 4000000
+
 open Crypto.RISCV64 (CPU Addr Reg Instruction)
 open Rlp.Layout Rlp.Reference
 
@@ -17,7 +20,7 @@ def decodeBufferTest : List (Nat × Op) :=
     (0x18, scalar ⟨.branch .ltu 30 29 0xc,4⟩)]
 
 def decodeBufferCount : List (Nat × Op) :=
-  [(0x1c, scalar ⟨.sub 30 30 29,4⟩), (0x20, scalar ⟨.srli 15 30 5,4⟩)]
+  [(0x1c, .core (.core (.core (.sub 30 30 29)))), (0x20, scalar ⟨.srli 15 30 5,4⟩)]
 
 def decodeInitialize : List (Nat × Op) :=
   [(0x24, scalar ⟨.addi 16 0 0,2⟩), (0x26, scalar ⟨.addi 17 0 0,2⟩),
@@ -53,14 +56,13 @@ theorem decode_nonempty_open (s : CPU) {offset count : Nat}
     intro impossible
     have value := congrArg BitVec.toNat impossible
     change count % 2^64 = 0 at value
-    rw [Nat.mod_eq_of_lt inputCount.1] at value
+    rw [Nat.mod_eq_of_lt (show count < 2^64 from inputCount.1)] at value
     omega
   have zero : s.reg 0#5 = 0#64 := by simp [CPU.reg]
   simp [decodeOpen, decodeEmptyPrefix, applySites, Op.step, Crypto.Poly1305.RISCV64.Op.step,
     Crypto.ChaCha20.RISCV64.Op.step, Crypto.HMACSHA256.RISCV64.Op.step, Instruction.step,
     Crypto.RISCV64.Width.load, Crypto.RISCV64.Branch.taken, BitVec.add_assoc, BitVec.add_comm
       (BitVec.ofNat 64 offset), address, extent, nz, zero]
-  simp [CPU.reg, CPU.put, CPU.advance]
 
 set_option maxRecDepth 32768 in
 theorem decode_buffer_test_effect (s : CPU) {bytes : Nat}
@@ -70,16 +72,18 @@ theorem decode_buffer_test_effect (s : CPU) {bytes : Nat}
       out.reg 14#5 = s.reg 11#5 + 24#64 ∧ out.reg 30#5 = BitVec.ofNat 64 bytes ∧
       out.reg 29#5 = 24#64 ∧ out.reg 15#5 = 0#64 ∧ out.mem = s.mem := by
   have read := read_word_at capacity
+  simp only [BitVec.add_zero] at read
   have unsigned : (BitVec.ofNat 64 bytes).ult 24#64 = decide (bytes < 24) := by
     change decide (bytes % (2^64) < 24) = _
-    rw [Nat.mod_eq_of_lt capacity.1]
+    rw [Nat.mod_eq_of_lt (show bytes < 2^64 from capacity.1)]
   have zero : s.reg 0#5 = 0#64 := by simp [CPU.reg]
   simp only [decodeBufferTest, applySites, List.foldl_cons, List.foldl_nil,
     Op.step, Crypto.Poly1305.RISCV64.Op.step, Crypto.ChaCha20.RISCV64.Op.step,
     Crypto.HMACSHA256.RISCV64.Op.step, Instruction.step]
   by_cases short : bytes < 24 <;>
     simp [Crypto.RISCV64.Width.load, Crypto.RISCV64.Branch.taken, BitVec.add_assoc, read,
-      unsigned, short, zero, CPU.reg, CPU.put, CPU.advance]
+      unsigned, short, zero]
+  all_goals simp [CPU.reg,CPU.put,CPU.advance]
 
 theorem decode_buffer_count_effect (s : CPU) {bytes : Nat}
     (capacity : s.reg 30#5 = BitVec.ofNat 64 bytes) (header : s.reg 29#5 = 24#64)
@@ -96,7 +100,9 @@ theorem decode_buffer_count_effect (s : CPU) {bytes : Nat}
     apply BitVec.eq_of_toNat_eq
     have lower : bytes - 24 < 2^64 := by omega
     have limit : (bytes - 24) / 32 < 2^64 := by have := Nat.div_le_self (bytes-24) 32; omega
-    simp [recordsThatFit, Nat.shiftRight_eq_div_pow, Nat.mod_eq_of_lt lower, Nat.mod_eq_of_lt limit]
+    simp only [BitVec.toNat_ushiftRight,BitVec.toNat_ofNat,Nat.shiftRight_eq_div_pow,recordsThatFit]
+    change (bytes-24) % (2^64) / 32 = ((bytes-24)/32) % (2^64)
+    rw [Nat.mod_eq_of_lt lower,Nat.mod_eq_of_lt limit]
   simp [decodeBufferCount, applySites, Op.step,
     Crypto.Poly1305.RISCV64.Op.step, Crypto.ChaCha20.RISCV64.Op.step,
     Crypto.HMACSHA256.RISCV64.Op.step, Instruction.step, capacity, header, result, BitVec.add_assoc]

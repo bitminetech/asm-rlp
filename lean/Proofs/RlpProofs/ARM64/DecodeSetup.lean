@@ -78,15 +78,15 @@ private theorem init_values (base : Addr) (s : Arm64.State) :
 theorem decode_initialize {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     (pc : s.pc = base+0x18) (mapped : (program base).CodeLoaded s.mem) (live : s.status = .Running)
     (code : CodeProtected P base) :
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 8 ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 8 ∧ trace = decodeStraight (base+0x18) s.sp 8 ∧
       t.mem = s.mem ∧ t.status = .Running ∧ t.pc = base+0x38 ∧ DecodeInitialized s t := by
   have permitted : ∀ inst ∈ initOps, instructionClass inst = true ∧
       (∀ q, dataAccesses inst q = []) ∧ (∀ q, returnsTo inst q ret = false) := by
     intro inst member
     simp only [initOps,List.mem_cons,List.not_mem_nil,or_false] at member
     rcases member with rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl <;> exact ⟨rfl,fun _ => rfl,fun _ => rfl⟩
-  obtain ⟨trace,path,length,_,_⟩ := init_checked.trace (by decide +kernel) permitted pc mapped live code
+  obtain ⟨trace,path,length,_,shape⟩ := init_checked.trace (by decide +kernel) permitted pc mapped live code
   obtain ⟨_,mem,status,exit⟩ := init_checked.executes pc mapped live
-  exact ⟨_,trace,path,length,mem,status,exit,init_values base s⟩
+  exact ⟨_,trace,path,length,by rw [shape,←pc]; rfl,mem,status,exit,init_values base s⟩
 
 end Rlp.ARM64

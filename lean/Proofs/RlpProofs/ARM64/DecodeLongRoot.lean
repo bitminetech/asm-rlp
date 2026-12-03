@@ -1,5 +1,7 @@
 import RlpProofs.ARM64.DecodeScalar
 
+import RlpProofs.ARM64.DecodeEvents
+
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
 
@@ -10,7 +12,7 @@ declared extent. Nested items continue to the extent check first. -/
 theorem decode_long_root {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     (pc : s.pc = base+0x128) (mapped : (program base).CodeLoaded s.mem) (live : s.status = .Running)
     (code : CodeProtected P base) :
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 4 ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 4 ∧ trace = decodeStraight (base+0x128) s.sp (if s.readReg64 .x10 = 0#64 then 2 else 4) ∧
       t.pc = (if s.readReg64 .x10 ≠ 0 ∧ (s.readReg64 .x13).toNat < 56 then base+0x22c else base+0x138) ∧
       t.readReg64 .x15 = s.readReg64 .x15+s.readReg64 .x14 ∧
       (∀ r : BitVec 5, r ≠ 15#5 → t.readReg64 (.gpr r) = s.readReg64 (.gpr r)) ∧
@@ -28,7 +30,7 @@ theorem decode_long_root {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
   rw [saved 10 (by decide)] at b
   by_cases nested : s.readReg64 .x10 = 0
   · rw [if_pos (show s.readReg64 (.gpr 10) = 0 from nested)] at b
-    refine ⟨_,_,a.append b,by change (2:Nat) ≤ 4; decide,?_,value,saved,rfl,rfl,rfl,rfl⟩
+    refine ⟨_,_,a.append b,by change (2:Nat) ≤ 4; decide,by simp [show s.readReg64 .x10 = 0#64 from nested,pc,uPC,decodeStraight,BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl,?_,value,saved,rfl,rfl,rfl,rfl⟩
     change u.pc+12 = _
     have h : s.readReg64 .x10 = 0#64 := nested
     simp [uPC,h,BitVec.add_assoc]
@@ -37,7 +39,7 @@ theorem decode_long_root {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
   have vPC : v.pc = base+0x130 := by simp [v,uPC,BitVec.add_assoc]
   have c := compare_branch (s := v) (ret := ret) (off := 0x130) 13 (.imm 56) .lt 0xf8
     (by decide) (by decide +kernel) (by decide +kernel) vPC mapped live code
-  refine ⟨_,_,(a.append b).append c,by change (4:Nat) ≤ 4; decide,?_,value,saved,rfl,rfl,rfl,rfl⟩
+  refine ⟨_,_,(a.append b).append c,by change (4:Nat) ≤ 4; decide,by simp [show s.readReg64 .x10 ≠ 0#64 from nested,pc,uPC,vPC,decodeStraight,BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl,?_,value,saved,rfl,rfl,rfl,rfl⟩
   change (if decide ((v.readReg64 .x13).toNat < 56) then v.pc+4+0xf8 else v.pc+8) = _
   have v13 : v.readReg64 .x13 = s.readReg64 .x13 := saved 13 (by decide)
   rw [v13,vPC]
