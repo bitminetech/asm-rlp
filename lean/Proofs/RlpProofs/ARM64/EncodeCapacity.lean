@@ -61,9 +61,13 @@ theorem encode_capacity_branch {P : Addr → Prop} {base ret : Addr} {s : Arm64.
   · have preserved : nonvolatile found = nonvolatile s := by
       simp [found, readWordResult]
     exact preserved
-  · change [measureEvent s.pc s.sp (measureByteRange (s.readReg64 .x22) 8),
-      measureEvent found.pc s.sp, measureEvent (found.pc + 4) s.sp] = _
-    rw [buffer, pc, next]
+  · have event : observation inst s =
+        measureEvent s.pc s.sp (measureByteRange (s.readReg64 .x22) 8) := by
+      simp [inst, observation, dataAccesses, Arm64.evalAddrMode, Arm64.MemWidth.bytes,
+        timingInputs, measureEvent, BitVec.add_zero]
+      exact ⟨rfl, rfl⟩
+    have sameSP : found.sp = s.sp := rfl
+    rw [event, sameSP, buffer, pc, next]
     rfl
 
 end Rlp.ARM64

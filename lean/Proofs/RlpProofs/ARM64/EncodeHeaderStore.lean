@@ -50,9 +50,12 @@ theorem encode_output_header_store {P : Addr → Prop} {base ret out : Addr} {s 
     rw [output]
     simp only [List.mem_cons, List.not_mem_nil, or_false] at member
     rcases member with rfl | rfl
-    · simpa only [BitVec.add_zero, BitVec.add_assoc, BitVec.ofNat_add] using
+    · change P (out + 8#64 + 0#64 + BitVec.ofNat 64 lane)
+      simpa only [BitVec.add_zero, BitVec.add_assoc, BitVec.ofNat_add] using
         grant (8 + lane) (by omega) (by omega)
-    · simpa only [BitVec.add_assoc, BitVec.ofNat_add] using
+    · change P (out + 8#64 + 8#64 + BitVec.ofNat 64 lane)
+      rw [show out + 8#64 + 8#64 = out + 16#64 by rw [BitVec.add_assoc]; rfl]
+      simpa only [BitVec.add_assoc, BitVec.ofNat_add] using
         grant (16 + lane) (by omega) (by omega)
   obtain ⟨store, mapped⟩ := decode_pair_store (s := ready) (ret := ret) 10 9 22 8#64
     (off := 0x3d4) (by rw [imageBytes_eq]; decide) (by decide +kernel)
@@ -67,7 +70,8 @@ theorem encode_output_header_store {P : Addr → Prop} {base ret out : Addr} {s 
     refine ⟨firstWord.1, fun lane => ?_⟩
     change (writePair s.mem (out + 8#64) 24#64 (BitVec.ofNat 64 length)).read8
       (out + BitVec.ofNat 64 (8 + lane.val)) = _
-    unfold writePair
+    change ((s.mem.write64 (out + 8#64) 24#64).write64 (out + 8#64 + 8#64)
+      (BitVec.ofNat 64 length)).read8 (out + BitVec.ofNat 64 (8 + lane.val)) = _
     rw [show out + 8#64 + 8#64 = out + 16#64 by rw [BitVec.add_assoc]; rfl]
     rw [read8_write64_outside_ne]
     · exact firstWord.2 lane

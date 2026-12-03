@@ -63,6 +63,7 @@ theorem encode_size_result {P : Addr → Prop} {base ret out : Addr} {scratch : 
     · intro size h
       cases h
     · rw [statusEvent, pc, encodeSizeResultEvents, if_pos (.inl short)]
+      rfl
   have enough := Nat.le_of_not_gt short
   have sizeResult := encode_size_exact records bytes scratch.bytes enough
   change rlp_encode_size records bytes scratch.bytes =
@@ -80,6 +81,7 @@ theorem encode_size_result {P : Addr → Prop} {base ret out : Addr} {scratch : 
     · intro size h
       cases h
     · rw [statusEvent, pc, encodeSizeResultEvents, if_pos (.inr above)]
+      rfl
   have ⟨ok, lengths⟩ : s.readReg64 .x0 = 0#64 ∧ ScratchSuffix s.mem scratch records bytes 0 := by
     simpa only [EncodeSizeMeasureResult, if_neg short, if_neg above] using shape
   have root : WordAt (machineMemory s) scratch.base 8 (subtreeLength records bytes 0) := by
