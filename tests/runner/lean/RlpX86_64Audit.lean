@@ -28,3 +28,5 @@ audit_rlp_axioms Rlp.X86_64.measurePrefix_image
   Rlp.X86_64.measure_list_setup
   Rlp.X86_64.measure_list_record
   Rlp.X86_64.measure_regular_leaf
+  Rlp.X86_64.measure_reverse_success
+  Rlp.X86_64.measure_success_entry

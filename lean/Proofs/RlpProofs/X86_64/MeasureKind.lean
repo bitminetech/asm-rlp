@@ -12,7 +12,7 @@ set_option maxRecDepth 10000 in
 /-- The native loop reads the kind from the actual record address, then
 dispatches to the byte-string or list accumulator. -/
 theorem measure_kind_dispatch (kind : Kind) {base : Val} {state : Cpu} {allowed : Access → Bool}
-    {fuel tick : Nat} {out : Cpu} {tail : List Event}
+    {fuel tick : Nat} {post : Cpu → List Event → Prop}
     (pc : state.rip = base + 0x2bd) (image : ImageLoaded base state.mem)
     (live : state.ms = none) (canonicalList : canonical (base + 0x301) = true)
     (f0 : allowed ⟨.fetch, base + 0x2bd, 4⟩ = true)
@@ -22,9 +22,11 @@ theorem measure_kind_dispatch (kind : Kind) {base : Val} {state : Cpu} {allowed 
     (continues : ∀ next : Cpu,
       next.rip = (if kind = .bytes then base + 0x2c3 else base + 0x301) →
       next.mem = state.mem → next.ms = none → next.regs = state.regs →
-      runUntilReturn base allowed sequential fuel 0 (tick + 2) next = some (out, tail)) :
-    ∃ leading : List Event, leading.length = 2 ∧
-      runUntilReturn base allowed sequential (fuel + 2) 0 tick state = some (out, leading ++ tail) := by
+      ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 2) next =
+        some (out, tail) ∧ post out tail) :
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧
+      runUntilReturn base allowed sequential (fuel + 2) 0 tick state =
+        some (out, leading ++ tail) ∧ post out tail := by
   let kindWord : Val := BitVec.ofNat 64 (if kind = .bytes then 1 else 2)
   let compared : Cpu := { state with
     flags := Flags.sub .q kindWord 1 state.flags
@@ -64,8 +66,8 @@ theorem measure_kind_dispatch (kind : Kind) {base : Val} {state : Cpu} {allowed 
     (by rw [branchSem]; exact live)
   rw [cmpSem] at first
   rw [branchSem] at second
-  have following := continues { compared with rip := nextPC } rfl rfl live rfl
-  refine ⟨[observation recordKindComparison 4 state, observation listArm 2 compared], rfl, ?_⟩
+  obtain ⟨out, tail, following, result⟩ := continues { compared with rip := nextPC } rfl rfl live rfl
+  refine ⟨out, [observation recordKindComparison 4 state, observation listArm 2 compared], tail, rfl, ?_, result⟩
   exact runUntilReturn_prepend first (.inl (by decide))
     (runUntilReturn_prepend second (.inl (by decide)) following)
 

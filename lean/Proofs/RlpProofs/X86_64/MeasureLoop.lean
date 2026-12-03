@@ -11,18 +11,19 @@ set_option maxRecDepth 10000 in
 /-- The actual two-instruction reverse-loop guard branches to the successful
 return exactly when the remaining item count is zero. -/
 theorem measure_loop_guard {base : Val} {state : Cpu} {allowed : Access → Bool}
-    {fuel tick : Nat} {out : Cpu} {events : List Event}
+    {fuel tick : Nat} {post : Cpu → List Event → Prop}
     (pc : state.rip = base + 0x2a7) (image : ImageLoaded base state.mem)
     (live : state.ms = none) (canonicalExit : canonical (base + 0x34e) = true)
     (testGrant : allowed ⟨.fetch, base + 0x2a7, 3⟩ = true)
     (branchGrant : allowed ⟨.fetch, base + 0x2aa, 6⟩ = true)
-    (continues :
-      let tested := X86.step ⟨countTest.operation, 3⟩ state
-      let nextPC := if state.regs.get .r9 = 0 then base + 0x34e else base + 0x2b0
-      runUntilReturn base allowed sequential fuel 0 (tick + 2) {tested with rip := nextPC} =
-        some (out, events)) :
-    ∃ leading : List Event, leading.length = 2 ∧
-      runUntilReturn base allowed sequential (fuel + 2) 0 tick state = some (out, leading ++ events) := by
+    (continues : ∀ next : Cpu,
+      next.rip = (if state.regs.get .r9 = 0 then base + 0x34e else base + 0x2b0) →
+      next.mem = state.mem → next.ms = none → next.regs = state.regs →
+      ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 2) next =
+        some (out, tail) ∧ post out tail) :
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧
+      runUntilReturn base allowed sequential (fuel + 2) 0 tick state =
+        some (out, leading ++ tail) ∧ post out tail := by
   let tested := X86.step ⟨countTest.operation, 3⟩ state
   have testSem : tested = { state with
       flags := Flags.logic .q (state.regs.get .r9) (state.oracle.bits state.oracle.cursor) state.flags
@@ -61,9 +62,12 @@ theorem measure_loop_guard {base : Val} {state : Cpu} {allowed : Access → Bool
       simpa only [testedPC, Bool.and_true] using branchGrant)
     (by rw [sem]; exact testedLive)
   rw [sem] at second
-  refine ⟨[observation countTest 3 state, observation exitBranch 6 tested], rfl, ?_⟩
+  have testMem : tested.mem = state.mem := by rw [testSem]
+  have testRegs : tested.regs = state.regs := by rw [testSem]
+  obtain ⟨out, tail, run, result⟩ := continues {tested with rip := nextPC} rfl testMem testedLive testRegs
+  refine ⟨out, [observation countTest 3 state, observation exitBranch 6 tested], tail, rfl, ?_, result⟩
   exact runUntilReturn_prepend first (.inl (by decide))
-    (runUntilReturn_prepend second (.inl (by decide)) continues)
+    (runUntilReturn_prepend second (.inl (by decide)) run)
 
 private def scratchAdvance : Form := .binary .add .q (.reg .rdx) (.imm 8)
 
@@ -71,18 +75,19 @@ set_option maxRecDepth 10000 in
 /-- With adequate capacity, the actual entry branch falls through and advances
 RDX past the public scratch header before the reverse loop. -/
 theorem measure_start_loop {base : Val} {state : Cpu} {allowed : Access → Bool}
-    {fuel tick : Nat} {out : Cpu} {events : List Event}
+    {fuel tick : Nat} {post : Cpu → List Event → Prop}
     (pc : state.rip = base + 0x29d) (image : ImageLoaded base state.mem)
     (live : state.ms = none) (enough : state.flags.cf = false)
     (branchGrant : allowed ⟨.fetch, base + 0x29d, 6⟩ = true)
     (addGrant : allowed ⟨.fetch, base + 0x2a3, 4⟩ = true)
-    (continues : runUntilReturn base allowed sequential fuel 0 (tick + 2)
+    (continues : ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 2)
       { state with
         regs := state.regs.set .rdx (state.regs.get .rdx + 8)
         flags := Flags.add .q (state.regs.get .rdx) 8 state.flags
-        rip := base + 0x2a7 } = some (out, events)) :
-    ∃ leading : List Event, leading.length = 2 ∧
-      runUntilReturn base allowed sequential (fuel + 2) 0 tick state = some (out, leading ++ events) := by
+        rip := base + 0x2a7 } = some (out, tail) ∧ post out tail) :
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧
+      runUntilReturn base allowed sequential (fuel + 2) 0 tick state = some (out, leading ++ tail) ∧
+      post out tail := by
   let jump : Form := .branch .b 0xae
   let afterBranch : Cpu := { state with rip := base + 0x2a3 }
   have untaken : Cc.b.eval state.flags = false := enough
@@ -117,9 +122,10 @@ theorem measure_start_loop {base : Val} {state : Cpu} {allowed : Access → Bool
         exact congrArg (fun x => x && true) addGrant)
     (by rw [addSem]; exact live)
   rw [addSem] at second
-  refine ⟨[observation jump 6 state, observation scratchAdvance 4 afterBranch], rfl, ?_⟩
+  obtain ⟨out, tail, run, result⟩ := continues
+  refine ⟨out, [observation jump 6 state, observation scratchAdvance 4 afterBranch], tail, rfl, ?_, result⟩
   exact runUntilReturn_prepend first (.inl (by decide))
-    (runUntilReturn_prepend second (.inl (by decide)) continues)
+    (runUntilReturn_prepend second (.inl (by decide)) run)
 
 private def nextIndex : Form := .count false .q (.reg .r9)
 private def copyIndex : Form := .move .q (.reg .r10) (.reg .r9)
@@ -131,7 +137,7 @@ set_option maxRecDepth 10000 in
 address of its 32-byte preorder record. The pointer is the native register
 result, and all four instructions are fetched from the linked image. -/
 theorem measure_index_record {base : Val} {state : Cpu} {allowed : Access → Bool}
-    {fuel tick : Nat} {out : Cpu} {events : List Event}
+    {fuel tick : Nat} {post : Cpu → List Event → Prop}
     (pc : state.rip = base + 0x2b0) (image : ImageLoaded base state.mem)
     (live : state.ms = none)
     (f0 : allowed ⟨.fetch, base + 0x2b0, 3⟩ = true)
@@ -142,9 +148,11 @@ theorem measure_index_record {base : Val} {state : Cpu} {allowed : Access → Bo
       next.regs.get .r9 = state.regs.get .r9 - 1 →
       next.regs.get .r10 = (state.regs.get .r9 - 1) * 32 + state.regs.get .r8 →
       (∀ r, r ≠ .r9 → r ≠ .r10 → next.regs.get r = state.regs.get r) →
-      runUntilReturn base allowed sequential fuel 0 (tick + 4) next = some (out, events)) :
-    ∃ leading : List Event, leading.length = 4 ∧
-      runUntilReturn base allowed sequential (fuel + 4) 0 tick state = some (out, leading ++ events) := by
+      ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 4) next =
+        some (out, tail) ∧ post out tail) :
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 4 ∧
+      runUntilReturn base allowed sequential (fuel + 4) 0 tick state =
+        some (out, leading ++ tail) ∧ post out tail := by
   let index := state.regs.get .r9 - 1
   let scaled := index <<< 5
   let one : Cpu := { state with
@@ -219,9 +227,9 @@ theorem measure_index_record {base : Val} {state : Cpu} {allowed : Access → Bo
   have keeps (r : GPR) (noIndex : r ≠ .r9) (noPointer : r ≠ .r10) :
       four.regs.get r = state.regs.get r := by
     simp [four, three, two, one, Regs.get_set_ne, Ne.symm noIndex, Ne.symm noPointer]
-  have following := continues four rfl rfl live newIndex record keeps
-  refine ⟨[observation nextIndex 3 state, observation copyIndex 3 one,
-    observation recordStride 4 two, observation recordBase 3 three], rfl, ?_⟩
+  obtain ⟨out, tail, following, result⟩ := continues four rfl rfl live newIndex record keeps
+  refine ⟨out, [observation nextIndex 3 state, observation copyIndex 3 one,
+    observation recordStride 4 two, observation recordBase 3 three], tail, rfl, ?_, result⟩
   exact runUntilReturn_prepend first (.inl (by decide))
     (runUntilReturn_prepend second (.inl (by decide))
       (runUntilReturn_prepend third (.inl (by decide))

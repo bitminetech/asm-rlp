@@ -15,3 +15,6 @@ import RlpProofs.RISCV64.EncodeSizeResult
 import RlpProofs.RISCV64.DecodeEmpty
 import RlpProofs.RISCV64.MeasureList
 import RlpProofs.RISCV64.MeasureReverse
+import RlpProofs.RISCV64.MeasureTrace
+import RlpProofs.RISCV64.CompleteSail
+import RlpProofs.RISCV64.DataGrants

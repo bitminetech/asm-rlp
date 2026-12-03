@@ -25,19 +25,6 @@ structure State where
   cpu : CPU
   machine : Machine
 
-/-- Byte snapshots have the same access authority before every retirement. -/
-noncomputable def memoryView (authority : Authority) (bytes : Memory) : Crypto.RISCV64.Memory :=
-  Arm64.Memory.ofFn bytes fun a => by
-    classical
-    exact if authority.readable a ∨ authority.writable a ∨ authority.executable a then
-      some { r := decide (authority.readable a)
-             w := decide (authority.writable a)
-             x := decide (authority.executable a) }
-    else none
-
-@[simp] theorem read_memoryView (authority : Authority) (bytes : Memory) (a : Addr) :
-    (memoryView authority bytes).read8 a = bytes a := rfl
-
 /-- Resume bytes while keeping the current permissions and the representation of
 unmapped zero bytes. In particular, an idle resume is the identity on memory. -/
 def overlayBytes (bytes : Memory) (old : Crypto.RISCV64.Memory) : Crypto.RISCV64.Memory :=
@@ -113,7 +100,13 @@ structure Entry (call : Rlp.Layout.Call) (p : Placement) (authority : Authority)
   pc : s.cpu.pc = (routine (Rlp.Baseline.function call)).address p.code.base
   baseAligned : p.code.base.toNat % 4 = 0
   noStackLink : p.callerLink.bytes = 0
-  grants : s.cpu.mem = memoryView authority s.cpu.mem.read8
+  readableBytes : ∀ a,
+    (call.inputReadable a ∨ call.headerReadable a ∨ p.stack.Contains a ∨
+      (∃ region ∈ call.mutableRegions, region.Contains a)) →
+    authority.readable a → s.cpu.mem.canRead a 1 = true
+  writableBytes : ∀ a,
+    (p.stack.Contains a ∨ (∃ region ∈ call.mutableRegions, region.Contains a)) →
+    authority.writable a → s.cpu.mem.canWrite a 1 = true
   image : LinkedImage p.code.base s.cpu
   code : ∀ (r : Routine) j, j < byteLength r.instructions + 2 →
     p.code.Contains (r.address p.code.base + BitVec.ofNat 64 j)

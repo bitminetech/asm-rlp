@@ -14,20 +14,20 @@ set_option maxRecDepth 10000 in
 /-- For a one-byte leaf, the actual load and branch distinguish the public
 single-byte classes below and above the RLP tag boundary. -/
 theorem measure_single_byte_class {base : Val} {state : Cpu} {allowed : Access → Bool}
-    {fuel tick : Nat} {out : Cpu} {tail : List Event}
+    {fuel tick : Nat} {post : Cpu → List Event → Prop}
     (pc : state.rip = base + 0x2d1) (image : ImageLoaded base state.mem)
     (live : state.ms = none) (branchTarget : canonical (base + 0x2de) = true)
     (cmpGrant : allowed ⟨.fetch, base + 0x2d1, 4⟩ = true)
     (branchGrant : allowed ⟨.fetch, base + 0x2d5, 2⟩ = true)
     (read : allowed ⟨.read, measureSingleByteAddress state, 1⟩ = true)
-    (continues :
-      let compared := X86.step ⟨compareSingleByte.operation, 4⟩ state
-      let nextPC := if (state.mem.read (measureSingleByteAddress state)).toNat < 128 then
-        base + 0x2d7 else base + 0x2de
-      runUntilReturn base allowed sequential fuel 0 (tick + 2) {compared with rip := nextPC} =
-        some (out, tail)) :
-    ∃ leading : List Event, leading.length = 2 ∧
-      runUntilReturn base allowed sequential (fuel + 2) 0 tick state = some (out, leading ++ tail) := by
+    (continues : ∀ next : Cpu, next.rip =
+      (if (state.mem.read (measureSingleByteAddress state)).toNat < 128 then base + 0x2d7 else base + 0x2de) →
+      next.mem = state.mem → next.ms = none → next.regs = state.regs →
+      ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 2) next =
+        some (out, tail) ∧ post out tail) :
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧
+      runUntilReturn base allowed sequential (fuel + 2) 0 tick state =
+        some (out, leading ++ tail) ∧ post out tail := by
   let compared := X86.step ⟨compareSingleByte.operation, 4⟩ state
   have address (next : Val) : byteAddress.addr state next = measureSingleByteAddress state := by
     simp [byteAddress, measureSingleByteAddress, Ea.addr, Ea.offset, Scale.toVal]
@@ -75,9 +75,13 @@ theorem measure_single_byte_class {base : Val} {state : Cpu} {allowed : Access �
       simpa only [cmpPC, Bool.and_true] using branchGrant)
     (by rw [sem]; exact cmpLive)
   rw [sem] at second
-  refine ⟨[observation compareSingleByte 4 state, observation longByteBranch 2 compared], rfl, ?_⟩
+  have sameMem : compared.mem = state.mem := by rw [cmpSem]
+  have keeps : compared.regs = state.regs := by rw [cmpSem]
+  obtain ⟨out, tail, run, result⟩ := continues { compared with rip := nextPC } rfl sameMem cmpLive keeps
+  refine ⟨out, [observation compareSingleByte 4 state, observation longByteBranch 2 compared],
+    tail, rfl, ?_, result⟩
   exact runUntilReturn_prepend first (.inl (by decide))
-    (runUntilReturn_prepend second (.inl (by decide)) continues)
+    (runUntilReturn_prepend second (.inl (by decide)) run)
 
 private def lengthAddress : Ea := { base := some .r10, disp := 16 }
 private def loadLength : Form := .move .q (.reg .r11) (.mem lengthAddress)
@@ -88,7 +92,7 @@ set_option maxRecDepth 10000 in
 /-- The loaded byte-string arm reads and tests the record's actual length.
 Only the singleton case takes the data-byte classification path. -/
 theorem measure_leaf_length {base : Val} {state : Cpu} {allowed : Access → Bool}
-    {fuel tick : Nat} {out : Cpu} {tail : List Event} {length : Nat}
+    {fuel tick : Nat} {post : Cpu → List Event → Prop} {length : Nat}
     (pc : state.rip = base + 0x2c3) (image : ImageLoaded base state.mem)
     (live : state.ms = none) (longPC : canonical (base + 0x2de) = true)
     (f0 : allowed ⟨.fetch, base + 0x2c3, 4⟩ = true)
@@ -99,9 +103,11 @@ theorem measure_leaf_length {base : Val} {state : Cpu} {allowed : Access → Boo
     (continues : ∀ next : Cpu,
       next.rip = (if length = 1 then base + 0x2cd else base + 0x2de) →
       next.mem = state.mem → next.ms = none → next.regs = state.regs.set .r11 (BitVec.ofNat 64 length) →
-      runUntilReturn base allowed sequential fuel 0 (tick + 3) next = some (out, tail)) :
-    ∃ leading : List Event, leading.length = 3 ∧
-      runUntilReturn base allowed sequential (fuel + 3) 0 tick state = some (out, leading ++ tail) := by
+      ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 3) next =
+        some (out, tail) ∧ post out tail) :
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 3 ∧
+      runUntilReturn base allowed sequential (fuel + 3) 0 tick state = some (out, leading ++ tail) ∧
+      post out tail := by
   let size := BitVec.ofNat 64 length
   let loaded : Cpu := { state with
     regs := state.regs.set .r11 size
@@ -174,15 +180,15 @@ theorem measure_leaf_length {base : Val} {state : Cpu} {allowed : Access → Boo
   rw [sem0] at step0
   rw [sem1] at step1
   rw [sem2] at step2
-  have later := continues { compared with rip := nextPC } rfl rfl live rfl
-  refine ⟨[observation loadLength 4 state, observation compareOne 4 loaded,
-    observation nonSingleton 2 compared], rfl, ?_⟩
+  obtain ⟨out, tail, later, result⟩ := continues { compared with rip := nextPC } rfl rfl live rfl
+  refine ⟨out, [observation loadLength 4 state, observation compareOne 4 loaded,
+    observation nonSingleton 2 compared], tail, rfl, ?_, result⟩
   exact runUntilReturn_prepend step0 (.inl (by decide))
     (runUntilReturn_prepend step1 (.inl (by decide))
       (runUntilReturn_prepend step2 (.inl (by decide)) later))
 
 private def leafOffsetAddress : Ea := { base := some .r10, disp := 8 }
-private def leafOffsetForm : Form := .move .q (.reg .rax) (.mem leafOffsetAddress)
+def leafOffsetForm : Form := .move .q (.reg .rax) (.mem leafOffsetAddress)
 
 set_option maxRecDepth 10000 in
 /-- The singleton probe uses the offset from the current native record. -/

@@ -1,5 +1,6 @@
 import RlpProofs.RISCV64.MeasureBodyFrame
 import RlpProofs.RISCV64.MeasureSelect
+import RlpProofs.RISCV64.MeasureListControl
 
 namespace Rlp.RISCV64
 
@@ -25,12 +26,23 @@ def finishMeasureLeaf (s : CPU) (rs : Array Record) (data : ByteArray) (i : Nat)
     (decide (data[(recordAt rs i).offset]! < 0x80))
 
 inductive MeasureRecordBody (base : Addr) (rs : Array Record) (data : ByteArray) (i : Nat) : CPU → Nat → CPU → Prop where
-  | leaf (s : CPU) (kind : (recordAt rs i).kind = .bytes) :
+  | leaf (s : CPU) (kind : (recordAt rs i).kind = .bytes)
+      (rows : List (CPU × Op))
+      (code : ControlPath .measure base s rows (finishMeasureLeaf s rs data i))
+      (budget : rows.length ≤ 46) :
       MeasureRecordBody base rs data i s 46 (finishMeasureLeaf s rs data i)
   | list {s after : CPU} {n : Nat} {over : Bool}
       (kind : (recordAt rs i).kind = .list)
+      (pc : s.pc = Routine.measure.address base + 0x6c#64)
       (scan : ChildScan base (runMeasureListSetup s) n over after) :
       MeasureRecordBody base rs data i s (36 + n) (if over then after else finishMeasureList after)
+
+theorem MeasureRecordBody.control {base : Addr} {rs : Array Record} {data : ByteArray}
+    {i budget : Nat} {s out : CPU} (body : MeasureRecordBody base rs data i s budget out) :
+    ∃ rows, ControlPath .measure base s rows out ∧ rows.length ≤ budget := by
+  cases body with
+  | leaf kind rows code enough => exact ⟨rows, code, enough⟩
+  | @list after count over kind pc scan => exact measure_list_control s after count over pc scan
 
 private theorem select_fixed (s : CPU) :
     ∀ r ∈ fixedMeasureRegs, r ≠ 14#5 → (runMeasureSelect s).reg r = s.reg r := by
@@ -88,18 +100,19 @@ theorem measure_record_value {base items bytes scratch : Addr} {rs : Array Recor
       have selected : r.offset < data.size := by have extent : r.offset + r.length ≤ data.size := fields.2; omega
       rw [same, bytesAt]
       simpa [getElem!_pos data r.offset selected] using payload ⟨r.offset, selected⟩
+    have atLeaf : next.pc = Routine.measure.address base + 0x30#64 := by
+      rw [nextPC, pc, BitVec.add_assoc]
+      rfl
+    obtain ⟨rows, code, budget⟩ := measure_leaf_control next data atLeaf one lengthWord offsetWord sample
     let out := finishMeasureLeaf next rs data i
     have result := measure_leaf_value next data one lengthWord offsetWord sample
     have kept := measure_leaf_fixed next (decide (r.length = 1)) (decide (data[r.offset]! < 0x80))
     have exactLen := leaf_subtree_length (data := data) inside kind
-    refine ⟨out, 46, .leaf next kind, by omega, result.1.trans same, ?_, ?_, ?_, ?_⟩
+    refine ⟨out, 46, .leaf next kind rows code budget, by omega, result.1.trans same, ?_, ?_, ?_, ?_⟩
     · exact (kept 14#5 (by decide)).trans index
     · exact (kept 16#5 (by decide)).trans scratchAt
     · exact fun reg member other => (kept reg member).trans (select_fixed s reg member other)
     · rw [exactLen]
-      have atLeaf : next.pc = Routine.measure.address base + 0x30#64 := by
-        rw [nextPC, pc, BitVec.add_assoc]
-        rfl
       have finalPC := result.2
       change (if wordLimit ≤ leafLength data r.offset r.length then
         out.pc = next.pc + 0x9a#64 else out.pc = next.pc + 0x86#64 ∧
@@ -127,7 +140,7 @@ theorem measure_record_value {base items bytes scratch : Addr} {rs : Array Recor
     obtain ⟨after, count, carry, scan, enough, mem, result⟩ :=
       measure_list_value next wf inside kind index countWord atList itemsAtReg scratchAt reads limit
     have kept := measure_list_fixed next after count carry scan
-    exact ⟨_, 36 + count, .list kind scan, by omega, mem.trans same,
+    exact ⟨_, 36 + count, .list kind atList scan, by omega, mem.trans same,
       (kept 14#5 (by decide)).trans index, (kept 16#5 (by decide)).trans scratchAt,
       fun reg member other => (kept reg member).trans (select_fixed s reg member other), result⟩
 

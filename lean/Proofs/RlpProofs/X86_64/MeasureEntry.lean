@@ -5,7 +5,7 @@ namespace Rlp.X86_64
 
 open X86 Crypto.Baseline Rlp.Layout Rlp.Reference
 
-private theorem permits_of_lanes (authority : Authority) (kind : AccessKind) (base : Val) (count : Nat)
+theorem permits_of_lanes (authority : Authority) (kind : AccessKind) (base : Val) (count : Nat)
     (lanes : ∀ i < count, match kind with
       | .fetch => authority.executable (base + BitVec.ofNat 64 i)
       | .read => authority.readable (base + BitVec.ofNat 64 i)

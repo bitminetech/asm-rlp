@@ -25,3 +25,7 @@ audit_rlp_axioms Rlp.RISCV64.Routine.certified
   Rlp.RISCV64.measure_record_value
   Rlp.RISCV64.measure_leaf_value
   Rlp.RISCV64.measure_list_value
+  Rlp.RISCV64.measure_abi_result
+  Rlp.RISCV64.measure_abi_trace
+  Rlp.RISCV64.Entry.data_grants
+  Rlp.RISCV64.ControlPath.runArchSail

@@ -100,4 +100,39 @@ theorem measure_back_edge {base : Val} {state : Cpu} {allowed : Access → Bool}
     live grant (by rw [sem]; exact live)
   rw [actual, sem]
 
+set_option maxRecDepth 10000 in
+/-- Stores one measured length, then follows the linked back edge to the
+next count test. All successor registers are the original GPRs. -/
+theorem measure_store_loop {code : Crypto.Baseline.Region} {state : Cpu} {allowed : Access → Bool}
+    {fuel tick : Nat} {post : Cpu → List Event → Prop}
+    (pc : state.rip = code.base + 0x345) (image : ImageLoaded code.base state.mem)
+    (codeValid : code.Valid) (imageFits : Rlp.X86_64.image.size ≤ code.bytes)
+    (live : state.ms = none) (target : canonical (code.base + 0x2a7) = true)
+    (storeFetch : allowed ⟨.fetch, code.base + 0x345, 4⟩ = true)
+    (jumpFetch : allowed ⟨.fetch, code.base + 0x349, 5⟩ = true)
+    (write : allowed ⟨.write, measureSlot state, 8⟩ = true)
+    (separate : ∀ offset < 8, ¬ code.Contains (measureSlot state + BitVec.ofNat 64 offset))
+    (continues : ∀ next : Cpu, next.rip = code.base + 0x2a7 →
+      next.mem = state.mem.writeSize .q (measureSlot state) (state.regs.get .rdi) →
+      next.ms = none → next.regs = state.regs → ImageLoaded code.base next.mem →
+      ∃ out tail, runUntilReturn code.base allowed sequential fuel 0 (tick + 2) next = some (out, tail) ∧
+        post out tail) :
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧
+      runUntilReturn code.base allowed sequential (fuel + 2) 0 tick state =
+        some (out, leading ++ tail) ∧ post out tail := by
+  let stored : Cpu := { state with
+    rip := code.base + 0x349
+    mem := state.mem.writeSize .q (measureSlot state) (state.regs.get .rdi) }
+  let next : Cpu := { stored with rip := code.base + 0x2a7 }
+  have first := measure_store_slot pc image live storeFetch write
+  have remains : ImageLoaded code.base stored.mem :=
+    measure_store_preserves_image codeValid imageFits image separate
+  have second := measure_back_edge (state := stored) rfl remains live target jumpFetch
+  obtain ⟨out, tail, run, result⟩ := continues next rfl rfl live rfl remains
+  refine ⟨out, [⟨state.rip, state.regs.get .rsp, 4,
+    [⟨.fetch, state.rip, 4⟩, ⟨.write, measureSlot state, 8⟩], []⟩, observation backEdge 5 stored],
+    tail, rfl, ?_, result⟩
+  exact runUntilReturn_prepend first (.inl (by decide))
+    (runUntilReturn_prepend second (.inl (by decide)) run)
+
 end Rlp.X86_64

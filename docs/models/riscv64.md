@@ -9,6 +9,6 @@ Fetch, decode and retirement of the RLP instructions on Linux RV64.
 
 ## Assumptions
 
-- The linked code, stack and arguments map into ordinary RAM in the pinned Sail board's supported address window. Fetch permissions include the bytes that Sail reads for compressed instructions. The caller supplies LP64D entry registers, grants and stack.
+- The linked code, stack and arguments map into ordinary RAM in the pinned Sail board's supported address window. Fetch permissions include the bytes that Sail reads for compressed instructions. The caller supplies LP64D entry registers and stack. Logical caller grants specify the borrowed bytes. The entry memory must supply hardware read permission on granted input, header, stack and mutable bytes, and hardware write permission on granted stack and mutable bytes. Writable mappings must permit stores under the model’s write-versus-execute rule. The linked image supplies the hardware execute permissions.
 - The board uses machine mode, bare address translation and disabled PMP. Its correspondence to execution in a Linux process is trusted. The [artifact check](../../tests/runner/check_riscv64_linked_image.py) compares the modeled bytes and function entries against the linked executable. The loader, extraction tools, Lean kernel and hardware correspondence are trusted.
 - The scalar timing model charges one unit for each retired instruction. Trace observations include fetch and data addresses. Hardware correspondence for an implementation with operand-independent latency for the admitted scalar instructions is trusted.
