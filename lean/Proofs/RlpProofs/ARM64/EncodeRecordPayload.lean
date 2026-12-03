@@ -24,7 +24,7 @@ theorem encode_bytes_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.St
     simpa [readWordResult, loaded, Arm64.Reg.x4, Arm64.Reg.x17, word] using one
   have allowed : ProtectedAccesses P inst s := by
     simpa [ProtectedAccesses, inst, dataAccesses, Arm64.evalAddrMode, Arm64.MemWidth.bytes] using grant
-  have retire := ProtectedRetirement.of_step (by decide) decoded pc mapped live live
+  have retire := ProtectedRetirement.of_step (by decide) decoded pc mapped live (by exact live)
     step rfl (fetch_protected code (by rw [imageBytes_eq]; decide) pc) allowed
   have event : observation inst s =
       measureEvent s.pc s.sp (measureByteRange (s.readReg64 .x17 + 16#64) 8) := by

@@ -49,7 +49,7 @@ theorem CopyRange.append {start mid final : Arm64.Memory} {source destination : 
       have keep : n + k = lane := by omega
       have right : k < m := by omega
       have same := suffix.copied k right
-      rw [BitVec.add_assoc, BitVec.add_assoc, ← BitVec.ofNat_add, ← BitVec.ofNat_add, keep] at same
+      simp only [BitVec.add_assoc, ← BitVec.ofNat_add, keep] at same
       exact same.trans (firstBlock.untouched _ (fun j inFirst => apart lane j inside (by omega)))
   · intro addr outside
     have same := suffix.untouched addr (by

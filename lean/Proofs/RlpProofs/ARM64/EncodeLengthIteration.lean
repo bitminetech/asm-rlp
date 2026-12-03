@@ -112,8 +112,11 @@ theorem EncodeLengthSite.iteration (site : EncodeLengthSite)
     rw [BitVec.ofNat_add]
     simp [stored, computed, shifted, Arm64.State.setMem, pc, BitVec.add_assoc]
   have storeCounter : stored.readReg64 (.gpr site.counter) = BitVec.ofNat 64 shift := by
-    cases site <;> simp [stored, computed, shifted, Arm64.State.setMem, EncodeLengthSite.counter,
-      EncodeLengthSite.digit, Arm64.Reg.x11]
+    have regs : stored.regs = (computed.writeReg64 .x11 (cursor + 1#64)).regs := rfl
+    change stored.regs.read site.counter = _
+    rw [regs]
+    change (computed.writeReg64 .x11 (cursor + 1#64)).readReg64 (.gpr site.counter) = _
+    cases site <;> simp [computed, shifted, EncodeLengthSite.counter, EncodeLengthSite.digit, Arm64.Reg.x11]
   have loop :=  digit_repeat (ret := ret) site atBranch stillLoaded (by exact live) code
   have target : (if stored.readReg64 (.gpr site.counter) = 0#64
         then stored.pc + 4#64 else stored.pc + (-12#64)) =
@@ -124,8 +127,11 @@ theorem EncodeLengthSite.iteration (site : EncodeLengthSite)
       change shift = 0 ↔ _
       dsimp [shift]
       omega
-    rw [zero]
-    split <;> cases site <;> simp [EncodeLengthSite.head, BitVec.add_assoc] <;> rfl
+    by_cases done : remaining = 1
+    · rw [if_pos (zero.mpr done), if_pos done]
+      cases site <;> simp [EncodeLengthSite.head, BitVec.add_assoc] <;> rfl
+    · rw [if_neg (fun h => done (zero.mp h)), if_neg done]
+      cases site <;> simp [EncodeLengthSite.head, BitVec.add_assoc] <;> rfl
   rw [target] at loop
   exact ⟨(head.append emitted).append loop, stillLoaded, byteRead⟩
 

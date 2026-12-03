@@ -239,6 +239,7 @@ theorem encode_size_scheduled_result
       (outsideScratch : ¬scratch.Contains addr) (outsideOutput : ¬output.Contains addr) :
       serial.mem.read8 addr = state.mem.read8 addr := by
     have unchangedByCall : measured.mem.read8 addr = callee.mem.read8 addr := by
+      change measured.mem.read8 addr = (encodeSizeLinkedState p.code.base state).mem.read8 addr
       simp only [Arm64.Memory.read8, cells addr outsideScratch]
     have unchangedByEntry : callee.mem.read8 addr = state.mem.read8 addr := by
       rw [saved]
@@ -259,7 +260,7 @@ theorem encode_size_scheduled_result
     intro addr outsideStack outsideScratch outsideOutput
     rw [identity] at run
     have serialRun := path.identity 0 call.instructionBound bound
-    have finalExact := congrArg Prod.fst (Option.some.inj (run.symm.trans serialRun))
+    have finalExact : final = serial := congrArg Prod.fst (Option.some.inj (run.symm.trans serialRun))
     rw [finalExact]
     exact serialFrame addr outsideStack outsideScratch outsideOutput
   have codeStatus : final.readReg64 .x0 = encodeSizeResultStatus result :=
@@ -317,7 +318,9 @@ theorem encode_size_scheduled_result
       refine ⟨?_, inside⟩
       rw [equal]
       exact caller_region_contains_offset p.stack stackValid lane (by omega)
-    rw [finalOwned addr (outputOwned addr inside), finalMem, memory, rejected, encodeSizeResultMemory]
+    rw [finalOwned addr (outputOwned addr inside), finalMem, memory]
+    change (encodeSizeResultMemory measured.mem output.base result).read8 addr = _
+    rw [rejected, encodeSizeResultMemory]
     exact (by simp only [Arm64.Memory.read8, same] : measured.mem.read8 addr = callee.mem.read8 addr).trans unchanged
   have readonlyFrame (r : Region) (member : r ∈ p.code :: call.inputs) (addr : Addr) (inside : r.Contains addr) :
       final.mem.read8 addr = state.mem.read8 addr := by
