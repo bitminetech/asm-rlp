@@ -10,6 +10,12 @@ open Crypto.Baseline (Region)
 set_option maxRecDepth 16384
 set_option maxHeartbeats 1800000
 
+def headerEvents (base sp source : Addr) (input : ByteArray) (pos limit : Nat) (root : Bool)
+    (tag : UInt8) (bound : limit ≤ input.size) :=
+  [measureEvent (base+0x38) sp,measureEvent (base+0x3c) sp [source+BitVec.ofNat 64 pos],
+   measureEvent (base+0x40) sp,measureEvent (base+0x44) sp] ++
+    (if tag < 0x80 then literalEvents base sp root pos limit else prefixEvents base sp source input pos limit root tag bound)
+
 /-- The fetched AArch64 decoder reaches precisely the strict reference header
 outcome from any in-bounds cursor in a root or nested list. This includes
 all 256 possible prefix bytes and every length-field value. -/
@@ -20,6 +26,7 @@ theorem decode_header {P : Addr → Prop} {base ret source : Addr} {s : Arm64.St
     (code : CodeProtected P base) (wire : s.readReg64 .x2 = source) (cursor : s.readReg64 .x7 = BitVec.ofNat 64 pos)
     (stop : s.readReg64 .x8 = BitVec.ofNat 64 limit) (isRoot : s.readReg64 .x10 ≠ 0 ↔ root = true) :
     ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 76 ∧
+      trace = headerEvents base s.sp source input pos limit root input[pos] bound ∧
       DecodedHead base t (headerResult (readHeader input pos limit here bound root)) ∧ HeaderPreserved s t := by
   have hpos : pos < input.size := by omega
   have addr : s.readReg64 .x2+s.readReg64 .x7 = source+BitVec.ofNat 64 pos := by rw [wire,cursor]
@@ -40,16 +47,16 @@ theorem decode_header {P : Addr → Prop} {base ret source : Addr} {s : Arm64.St
   by_cases low : input[pos] < 0x80
   · have hit : input[pos].toBitVec.toNat < 128 := low
     rw [if_pos hit] at pc1
-    obtain ⟨t,tail,path,count,head,T⟩ := decode_literal_header (ret := ret) input here bound root low
+    obtain ⟨t,tail,path,count,tshape,head,T⟩ := decode_literal_header (ret := ret) input here bound root low
       pc1 (am.symm ▸ mapped) al code a7 a11 aRoot
-    exact ⟨t,_,dispatch.append path,by simp; omega,head,A.trans T⟩
+    exact ⟨t,_,dispatch.append path,by simp; omega,by simp [headerEvents,low,tshape,asp,addr],head,A.trans T⟩
   · have skip : ¬input[pos].toBitVec.toNat < 128 := low
     rw [if_neg skip] at pc1
     have a12 : a.readReg64 .x12 = BitVec.ofNat 64 input[pos].toNat := by
       rw [byte]; apply BitVec.eq_of_toNat_eq
       rw [BitVec.toNat_setWidth,BitVec.toNat_ofNat]; rfl
-    obtain ⟨t,tail,path,count,head,T⟩ := decode_prefix_header (ret := ret) here bound root low
+    obtain ⟨t,tail,path,count,tshape,head,T⟩ := decode_prefix_header (ret := ret) here bound root low
       (am.symm ▸ arena) pc1 (am.symm ▸ mapped) al code ((keep 2 (by decide)).trans wire) a7 a11 aRoot a12
-    exact ⟨t,_,dispatch.append path,by simp; omega,head,A.trans T⟩
+    exact ⟨t,_,dispatch.append path,by simp; omega,by simp [headerEvents,low,tshape,asp,addr],head,A.trans T⟩
 
 end Rlp.ARM64

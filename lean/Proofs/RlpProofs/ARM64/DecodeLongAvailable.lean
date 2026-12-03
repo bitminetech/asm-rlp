@@ -1,5 +1,7 @@
 import RlpProofs.ARM64.DecodeScalar
 
+import RlpProofs.ARM64.DecodeEvents
+
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
 
@@ -10,7 +12,7 @@ natural-number payload budget. -/
 theorem decode_long_available {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     (pc : s.pc = base+0x138) (mapped : (program base).CodeLoaded s.mem) (live : s.status = .Running)
     (code : CodeProtected P base) (room : (s.readReg64 .x14).toNat+1 ≤ (s.readReg64 .x11).toNat) :
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 2 ∧ t.pc = base+0x140 ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 2 ∧ trace = decodeStraight (base+0x138) s.sp 2 ∧ t.pc = base+0x140 ∧
       (t.readReg64 .x16).toNat = (s.readReg64 .x11).toNat-1-(s.readReg64 .x14).toNat ∧
       (∀ r : BitVec 5, r ≠ 16#5 → t.readReg64 (.gpr r) = s.readReg64 (.gpr r)) ∧
       t.mem = s.mem ∧ t.sp = s.sp ∧ t.vregs = s.vregs ∧ t.status = s.status := by
@@ -29,7 +31,7 @@ theorem decode_long_available {P : Addr → Prop} {base ret : Addr} {s : Arm64.S
   have last := ProtectedRetirement.of_step (s := u) (t := v) (by decide) site uPC mapped live live step rfl
     (fetch_protected code (by decide) uPC) (by simp [ProtectedAccesses,dataAccesses,op])
   have b : ProtectedPrefix P base ret u [measureEvent u.pc u.sp] v := .next last rfl (.empty _)
-  refine ⟨v,_,a.append b,rfl,by simp [v,uPC,BitVec.add_assoc],?_,?_,rfl,rfl,rfl,rfl⟩
+  refine ⟨v,_,a.append b,rfl,by simp [pc,uPC,decodeStraight,BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl,by simp [v,uPC,BitVec.add_assoc],?_,?_,rfl,rfl,rfl,rfl⟩
   · have mathSub (x y : Addr) (hy : y.toNat ≤ x.toNat) : (x-y).toNat = x.toNat-y.toNat := by
       rw [BitVec.toNat_sub]
       have xl := x.isLt

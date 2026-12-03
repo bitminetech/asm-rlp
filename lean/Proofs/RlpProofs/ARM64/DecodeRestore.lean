@@ -15,6 +15,12 @@ private def addBounds := Arm64.Instr.addSubShift .W64 .ADD .x8 .x15 .x13 .LSL 0
 
 /-- A nested close reloads the parent's payload offset and length from its
 initialized record before returning to the list-end comparison. -/
+def restoreEvents (base sp items : Addr) (i : Nat) :=
+  [measureEvent (base+0x1e4) sp,measureEvent (base+0x1e8) sp
+    (measureByteRange (items+BitVec.ofNat 64 (slotOffset i+8)) 8 ++
+     measureByteRange (items+BitVec.ofNat 64 (slotOffset i+16)) 8),
+   measureEvent (base+0x1ec) sp,measureEvent (base+0x1f0) sp]
+
 theorem decode_restore_parent {P : Addr → Prop} {base ret items : Addr} {s : Arm64.State}
     (rows : Array Record) (i : Nat) (inside : i < rows.size) (table : StoredRecords s.mem items rows)
     (pc : s.pc = base+0x1e4) (mapped : (program base).CodeLoaded s.mem)
@@ -22,7 +28,7 @@ theorem decode_restore_parent {P : Addr → Prop} {base ret items : Addr} {s : A
     (records : s.readReg64 .x4 = items+24) (parent : s.readReg64 .x9 = BitVec.ofNat 64 i)
     (read : ∀ j ∈ [8,16], s.mem.canRead (items+BitVec.ofNat 64 (slotOffset i+j)) 8 = true)
     (own : ∀ j ∈ [8,16], ∀ lane, lane < 8 → P (items+BitVec.ofNat 64 (slotOffset i+j)+BitVec.ofNat 64 lane)) :
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 4 ∧ t.pc = base+0x1b8 ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 4 ∧ trace = restoreEvents base s.sp items i ∧ t.pc = base+0x1b8 ∧
       t.readReg64 .x8 = BitVec.ofNat 64 (rows[i].offset+rows[i].length) ∧
       t.mem = s.mem ∧ t.sp = s.sp ∧ t.vregs = s.vregs ∧ t.status = s.status ∧
       ∀ r : BitVec 5, r ∉ [8,13,15,17] → t.readReg64 (.gpr r) = s.readReg64 (.gpr r) := by
@@ -80,7 +86,11 @@ theorem decode_restore_parent {P : Addr → Prop} {base ret items : Addr} {s : A
   have path : ProtectedPrefix P base ret s _ t := one.append (.next two rfl (.next three rfl four))
   have output : t.readReg64 .x8 = _ := (read_after_jump c _ .x8).trans computed
   have mem : t.mem = s.mem := by simp [t,c,b,a,Arm64.State.setPC]
-  refine ⟨t,_,path,rfl,?_,output,mem,?_,?_,?_,?_⟩
+  refine ⟨t,_,path,rfl,?_,?_,output,mem,?_,?_,?_,?_⟩
+  · change [measureEvent s.pc s.sp,
+      measureEvent a.pc s.sp (measureByteRange (a.readReg64 .x17+8#64) 8 ++ measureByteRange ((a.readReg64 .x17+8#64)+8#64) 8),
+      measureEvent b.pc s.sp,measureEvent c.pc s.sp] = _
+    rw [ptr1,ptr0,pc,apc,bpc,cpc]; rfl
   · change c.pc+(-0x38) = _
     simp [cpc,BitVec.add_assoc]
   · rfl

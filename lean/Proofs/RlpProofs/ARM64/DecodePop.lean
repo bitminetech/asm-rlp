@@ -9,6 +9,12 @@ set_option maxHeartbeats 2200000
 private def distance := Arm64.Instr.addSubShift .W64 .SUB .x14 .x6 .x9 .LSL 0
 private def restore := Arm64.Instr.logicalShift .W64 .ORR .x9 .xzr .x12 .LSL 0
 
+def popEvents (base sp items : Addr) (i : Nat) :=
+  let field := items+BitVec.ofNat 64 (slotOffset i+24)
+  [measureEvent (base+0x1c8) sp,measureEvent (base+0x1cc) sp (measureByteRange field 8),
+   measureEvent (base+0x1d0) sp,{ measureEvent (base+0x1d4) sp with writes := measureByteRange field 8 },
+   measureEvent (base+0x1d8) sp]
+
 /-- The five linked instructions close one open list. They load its backlink
 before replacing it with the complete subtree record count. -/
 theorem decode_pop_parent {P : Addr → Prop} {base ret items : Addr} {s : Arm64.State}
@@ -20,7 +26,7 @@ theorem decode_pop_parent {P : Addr → Prop} {base ret items : Addr} {s : Arm64
     (read : s.mem.canRead (items+BitVec.ofNat 64 (slotOffset i+24)) 8 = true)
     (write : s.mem.canWrite (items+BitVec.ofNat 64 (slotOffset i+24)) 8 = true)
     (own : ∀ j, j < 8 → P (items+BitVec.ofNat 64 (slotOffset i+24)+BitVec.ofNat 64 j)) :
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 5 ∧ t.pc = base+0x1dc ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 5 ∧ trace = popEvents base s.sp items i ∧ t.pc = base+0x1dc ∧
       t.readReg64 .x9 = BitVec.ofNat 64 rows[i].items ∧ t.status = .Running ∧
       t.mem = putWord s.mem items (slotOffset i+24) (rows.size-i) ∧ (program base).CodeLoaded t.mem ∧
       StoredRecords t.mem items (rows.modify i fun r => {r with items := rows.size-i}) ∧
@@ -96,7 +102,11 @@ theorem decode_pop_parent {P : Addr → Prop} {base ret items : Addr} {s : Arm64
   have memory : t.mem = putWord s.mem items (slotOffset i+24) (rows.size-i) := by
     change c.mem.write64 _ _ = _
     rw [ca,dval]; rfl
-  refine ⟨t,_,path,rfl,by simp [t,dpc,BitVec.add_assoc],?_,live,memory,kept,
+  refine ⟨t,_,path,rfl,by
+    change [measureEvent s.pc s.sp,measureEvent a.pc s.sp (measureByteRange (a.readReg64 .x17+24) 8),
+      measureEvent b.pc s.sp,{measureEvent c.pc s.sp with writes := measureByteRange (c.readReg64 .x17+24) 8},
+      measureEvent d.pc s.sp] = _
+    simp only [popEvents,pc,atRead,bpc,atWrite,dpc,address,ca],by simp [t,dpc,BitVec.add_assoc],?_,live,memory,kept,
     memory.symm ▸ table.close i inside extent,rfl,rfl,?_⟩
   · simpa [t,Arm64.Reg.x9] using stay.trans back
   · intro r unused
