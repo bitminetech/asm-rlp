@@ -17,7 +17,7 @@ theorem decode_frame_field :
       target.memory out addr = target.memory s addr := by
   intro c p a s entry out trace actual addr _ outside
   obtain ⟨e,i,k,b,rfl⟩ := decode_call entry.1
-  obtain ⟨final,_,run,_,_,_,_,frame,_⟩ := decode_scheduled entry (external := fun _ m => m) (fun _ _ _ _ => rfl)
+  obtain ⟨final,_,run,_,_,_,_,_,frame,_⟩ := decode_scheduled entry (external := fun _ m => m) (fun _ _ _ _ => rfl)
   have same : out = final := congrArg Prod.fst (Option.some.inj (actual.symm.trans run))
   exact same ▸ frame rfl addr (outside i (by simp [Call.mutableRegions]))
 
@@ -35,8 +35,8 @@ theorem decode_public_status {c d : Call} {p a s u ex ey x tx y ty}
     (runY : target.run p a ey d.instructionBound u = some (y,ty)) : target.status x = target.status y := by
   obtain rfl := decode_calls_eq left.1 right.1 same
   obtain ⟨e,i,k,b,rfl⟩ := decode_call left.1
-  obtain ⟨f,_,fr,_,_,valueF,_,_,_⟩ := decode_scheduled left keepX
-  obtain ⟨g,_,gr,_,_,valueG,_,_,_⟩ := decode_scheduled right keepY
+  obtain ⟨f,_,fr,_,_,_,valueF,_,_,_⟩ := decode_scheduled left keepX
+  obtain ⟨g,_,gr,_,_,_,valueG,_,_,_⟩ := decode_scheduled right keepY
   have fx : f = x := congrArg Prod.fst (Option.some.inj (fr.symm.trans runX))
   have gy : g = y := congrArg Prod.fst (Option.some.inj (gr.symm.trans runY))
   subst f; subst g
@@ -48,6 +48,24 @@ theorem decode_public_status {c d : Call} {p a s u ex ey x tx y ty}
     simp only [Call.resultAt,ref] at valueF valueG
     exact (show target.status x = 0 ∧ ItemsAt _ i 24 rows from valueF).1.trans
       (show target.status y = 0 ∧ ItemsAt _ i 24 rows from valueG).1.symm
+
+/-- Public decoder inputs fix each linked retirement, memory access and
+observed stack pointer under arbitrary independent preserving schedules. -/
+theorem decode_public_trace_field :
+    ∀ c d p a s u ex ey, Rlp.Baseline.Entry target .decode c p a s → Rlp.Baseline.Entry target .decode d p a u →
+    c.samePublic d → Preserves (p.footprint c) ex → Preserves (p.footprint d) ey →
+    ∀ x tx y ty, target.run p a ex c.instructionBound s = some (x,tx) →
+      target.run p a ey d.instructionBound u = some (y,ty) → tx = ty ∧ target.status x = target.status y := by
+  intro c d p a s u ex ey left right same keepX keepY x tx y ty runX runY
+  have status := decode_public_status left right same keepX keepY runX runY
+  obtain rfl := decode_calls_eq left.1 right.1 same
+  obtain ⟨e,i,k,b,rfl⟩ := decode_call left.1
+  obtain ⟨f,first,fr,shapeF,_⟩ := decode_scheduled left keepX
+  obtain ⟨g,last,gr,shapeG,_⟩ := decode_scheduled right keepY
+  have fx : tx = first := congrArg Prod.snd (Option.some.inj (runX.symm.trans fr))
+  have gy : ty = last := congrArg Prod.snd (Option.some.inj (runY.symm.trans gr))
+  have sp : s.sp = u.sp := left.2.2.2.2.stackTop.trans right.2.2.2.2.stackTop.symm
+  exact ⟨by rw [fx,gy,shapeF,shapeG,sp],status⟩
 
 /-- For arbitrary preserving schedules, public input fixes every table write.
 This also covers open-list links on errors and untouched output padding. -/
@@ -63,8 +81,8 @@ theorem decode_public_output_field :
   obtain ⟨e,i,k,b,rfl⟩ := decode_call left.1
   have ri : region = i := by simpa [Call.mutableRegions] using borrowed
   subst region
-  obtain ⟨f,_,fr,_,_,_,_,_,writeF⟩ := decode_scheduled left keepX
-  obtain ⟨g,_,gr,_,_,_,_,_,writeG⟩ := decode_scheduled right keepY
+  obtain ⟨f,_,fr,_,_,_,_,_,_,writeF⟩ := decode_scheduled left keepX
+  obtain ⟨g,_,gr,_,_,_,_,_,_,writeG⟩ := decode_scheduled right keepY
   have fx : f = x := congrArg Prod.fst (Option.some.inj (fr.symm.trans runX))
   have gy : g = y := congrArg Prod.fst (Option.some.inj (gr.symm.trans runY))
   subst f; subst g

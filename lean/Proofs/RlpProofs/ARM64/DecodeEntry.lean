@@ -16,7 +16,7 @@ private theorem tables {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     (pc : s.pc = base+0x10) (mapped : (program base).CodeLoaded s.mem) (live : s.status = .Running)
     (code : CodeProtected P base) (read : s.mem.canRead (s.readReg64 .x1) 8 = true)
     (own : ∀ i, i < 8 → P (s.readReg64 .x1 + BitVec.ofNat 64 i)) :
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 2 ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 2 ∧ trace = tableStartEvents base s.sp (s.readReg64 .x1) ∧
       t.pc = base+0x18 ∧ t.status = .Running ∧ t.mem = s.mem ∧ t.sp = s.sp ∧
       t.vregs = s.vregs ∧ nonvolatile t = nonvolatile s ∧
       t.readReg64 .x4 = s.readReg64 .x1 + 24 ∧ t.readReg64 .x5 = s.mem.read64 (s.readReg64 .x1) ∧
@@ -39,7 +39,9 @@ private theorem tables {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     apc mapped live live atStep rfl (fetch_protected code (by decide) apc) (by
       simpa [ProtectedAccesses,dataAccesses,readSize,Arm64.evalAddrMode,Arm64.MemWidth.bytes,arg] using own)
   have path : ProtectedPrefix P base ret s _ t := .next one rfl (.next two rfl (.empty _))
-  refine ⟨t,_,path,rfl,?_,live,rfl,rfl,rfl,?_,?_,?_,?_,?_,?_⟩
+  refine ⟨t,_,path,rfl,?_,?_,live,rfl,rfl,rfl,?_,?_,?_,?_,?_,?_⟩
+  · change [measureEvent s.pc s.sp,measureEvent a.pc s.sp (measureByteRange (a.readReg64 .x1+0) 8)] = _
+    simp [tableStartEvents,pc,a,arg,BitVec.add_assoc]
   all_goals simp (config := {decide := true}) [t,a,readWordResult,pc,BitVec.add_assoc,
     Arm64.Reg.x1,Arm64.Reg.x2,Arm64.Reg.x3,Arm64.Reg.x4,Arm64.Reg.x5]
 
@@ -50,7 +52,7 @@ theorem decode_nonempty_entry {encoded items : Region} {off : Nat} {bytes : Byte
     (entry : Rlp.Baseline.Entry target .decode (.decode encoded items off bytes) p auth s)
     (nonempty : 0 < bytes.size) :
     ∃ t trace, ProtectedPrefix (p.footprint (.decode encoded items off bytes)) p.code.base p.returnAddress
-      s trace t ∧ trace.length = 14 ∧ t.pc = p.code.base+0x38 ∧ t.status = .Running ∧
+      s trace t ∧ trace.length = 14 ∧ trace = entryEvents p.code.base s.sp encoded.base items.base ∧ t.pc = p.code.base+0x38 ∧ t.status = .Running ∧
       t.readReg64 .x1 = items.base ∧ t.readReg64 .x2 = encoded.base + BitVec.ofNat 64 off ∧
       t.readReg64 .x3 = BitVec.ofNat 64 bytes.size ∧ t.readReg64 .x4 = items.base+24 ∧
       (t.readReg64 .x5).toNat = recordsThatFit items.bytes ∧ t.readReg64 .x6 = 0 ∧
@@ -84,7 +86,7 @@ theorem decode_nonempty_entry {encoded items : Region} {off : Nat} {bytes : Byte
     exact ⟨encoded,by simp [Call.inputs], caller_region_contains_offset _ regionValid _ (by omega)⟩
   have entryPC : s.pc = p.code.base := by
     simpa [nativeEntry,Rlp.Baseline.function,Entry.address,Entry.offset] using native.pc
-  obtain ⟨a,first,pathA,lenA,branch,A⟩ := decode_start (P := P) (ret := p.returnAddress)
+  obtain ⟨a,first,pathA,lenA,shapeA,branch,A⟩ := decode_start (P := P) (ret := p.returnAddress)
     entryPC native.loaded native.status code read own
   have count : s.mem.read64 (s.readReg64 .x0+16) = BitVec.ofNat 64 bytes.size := by
     rw [arg0]; exact read_word_at countWord
@@ -105,19 +107,19 @@ theorem decode_nonempty_entry {encoded items : Region} {off : Nat} {bytes : Byte
     apply caller_region_read _ (Region.mk items.base 8) hvalid _ 0 8 (by change 0+8 ≤ 8; decide)
     exact fun addr inside => native.readable addr (place.2.2.2.2.2.2.2.1 addr (.inr (.inl inside)))
   have itemsPtr := A.items.trans arg1
-  obtain ⟨b,second,pathB,lenB,bpc,blive,bmem,bsp,bvec,breg,btable,bcap,bi,bd,bc⟩ :=
+  obtain ⟨b,second,pathB,lenB,shapeB,bpc,blive,bmem,bsp,bvec,breg,btable,bcap,bi,bd,bc⟩ :=
     tables (P := P) (ret := p.returnAddress) branch (A.memory.symm ▸ native.loaded)
       (A.status.trans native.status) code (by rwa [A.memory,itemsPtr]) (by
         intro i hi
         rw [itemsPtr]
         exact ⟨items,by simp [Call.mutableRegions,Call.inputs],caller_region_contains_offset items itemsValid i (by omega)⟩)
-  obtain ⟨t,last,pathC,lenC,mem,live,pc,C⟩ := decode_initialize (ret := p.returnAddress) bpc
+  obtain ⟨t,last,pathC,lenC,shapeC,mem,live,pc,C⟩ := decode_initialize (ret := p.returnAddress) bpc
     ((bmem.trans A.memory).symm ▸ native.loaded) blive code
   have bytesAt := A.size.trans count
   have cap : (b.readReg64 .x5).toNat = items.bytes := by
     rw [bcap,A.memory,itemsPtr,←BitVec.add_zero items.base,read_word_at sizeWord,
       BitVec.toNat_ofNat,Nat.mod_eq_of_lt (show items.bytes < 2^64 from sizeWord.1)]
-  refine ⟨t,_,(pathA.append pathB).append pathC,by simp [lenA,lenB,lenC],pc,live,
+  refine ⟨t,_,(pathA.append pathB).append pathC,by simp [lenA,lenB,lenC],by simp [entryEvents,shapeA,shapeB,shapeC,arg0,itemsPtr,bsp,A.stack],pc,live,
     C.output.trans (bi.trans itemsPtr),?_,C.bytes.trans (bc.trans bytesAt),?_,?_,C.records,
     C.cursor,C.limit.trans (bc.trans bytesAt),C.parent,C.root,mem.trans (bmem.trans A.memory),
     C.stack.trans (bsp.trans A.stack),C.registers.trans (breg.trans A.registers),

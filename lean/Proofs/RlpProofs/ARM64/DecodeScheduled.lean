@@ -14,6 +14,27 @@ def decodeWrites (input : ByteArray) (capacity : Nat) : List DecodeWrite :=
   if input.size = 0 then []
   else scanWrites input (recordsThatFit capacity) 0 input.size (by rfl) [] 0
 
+private def decoderExitOffset : Status → Nat
+  | .ok => DecodeExit.ok.offset
+  | .empty => DecodeExit.empty.offset
+  | .bufferTooSmall => DecodeExit.short.offset
+  | .truncated => DecodeExit.truncated.offset
+  | .trailingBytes => DecodeExit.trailing.offset
+  | .negativeLength => DecodeExit.negative.offset
+  | .nonCanonical => DecodeExit.nonCanonical.offset
+  | .lengthOverflow => 0
+
+private def resultOffset : Result (Array Record) → Nat
+  | .ok _ => DecodeExit.ok.offset
+  | .error status => decoderExitOffset status
+
+def decoderEvents (base sp : Addr) (encoded items : Region) (offset : Nat) (bytes : ByteArray) :=
+  if bytes.size = 0 then startEvents base sp encoded.base ++ decodeStraight (base+0x204) sp 2
+  else
+    let a : DecodeAddresses := ⟨base,sp,encoded.base+BitVec.ofNat 64 offset,items.base⟩
+    (entryEvents base sp encoded.base items.base ++ scanEvents a bytes (recordsThatFit items.bytes)
+      0 bytes.size (by rfl) [] 0) ++ decodeStraight (base+BitVec.ofNat 64 (resultOffset (rlp_decode bytes items.bytes))) sp 2
+
 /-- Every input and output capacity, including error exits after partial table
 writes, returns to the caller with the reference result and bounded trace. -/
 theorem decode_scheduled {encoded items : Region} {off : Nat} {bytes : ByteArray}
@@ -22,7 +43,8 @@ theorem decode_scheduled {encoded items : Region} {off : Nat} {bytes : ByteArray
     {external : Nat → Crypto.Baseline.Memory → Crypto.Baseline.Memory}
     (preserves : Preserves (p.footprint (.decode encoded items off bytes)) external) :
     ∃ out trace, target.run p auth external (Call.decode encoded items off bytes).instructionBound s =
-      some (out,trace) ∧ trace.length ≤ (Call.decode encoded items off bytes).instructionBound ∧
+      some (out,trace) ∧ trace = decoderEvents p.code.base s.sp encoded items off bytes ∧
+      trace.length ≤ (Call.decode encoded items off bytes).instructionBound ∧
       target.returned p s out ∧ (Call.decode encoded items off bytes).resultAt (machineMemory out) (target.status out) ∧
       (∀ addr, p.footprint (.decode encoded items off bytes) addr → ¬items.Contains addr →
         out.mem.read8 addr = s.mem.read8 addr) ∧
@@ -30,8 +52,8 @@ theorem decode_scheduled {encoded items : Region} {off : Nat} {bytes : ByteArray
       (∀ addr, items.Contains addr → out.mem.read8 addr =
         (applyDecodeWrites items.base s.mem (decodeWrites bytes items.bytes)).read8 addr) := by
   by_cases empty : bytes.size = 0
-  · obtain ⟨out,tr,run,len,abi,value,frame,allMem⟩ := decode_empty_scheduled_frame entry empty preserves
-    refine ⟨out,tr,run,by simp [len,Call.instructionBound,empty],abi,value,
+  · obtain ⟨out,tr,run,len,shape,abi,value,frame,allMem⟩ := decode_empty_scheduled_frame entry empty preserves
+    refine ⟨out,tr,run,by simpa [decoderEvents,empty] using shape,by simp [len,Call.instructionBound,empty],abi,value,
       (fun addr inside _ => by simp only [Arm64.Memory.read8,frame addr inside]),
       (fun id addr _ => by rw [allMem id]),?_⟩
     intro addr inside
@@ -39,7 +61,7 @@ theorem decode_scheduled {encoded items : Region} {off : Nat} {bytes : ByteArray
       ⟨items,by simp [Call.inputs,Call.mutableRegions],inside⟩
     simp only [decodeWrites,if_pos empty,applyDecodeWrites,List.foldl_nil,Arm64.Memory.read8,frame addr owned]
   let w := decodeWorld entry
-  obtain ⟨t,tr,path,steps,stores,final⟩ := decode_nonempty_scan entry (by omega)
+  obtain ⟨t,tr,path,steps,shape,stores,final⟩ := decode_nonempty_scan entry (by omega)
   obtain ⟨exit,pc,status⟩ := final.exit
   obtain ⟨serial,tail,ends⟩ := exit.returns pc final.mapped final.live w.code
   have link : t.readReg64 .x30 = p.returnAddress :=
@@ -51,7 +73,19 @@ theorem decode_scheduled {encoded items : Region} {off : Nat} {bytes : ByteArray
   have closed := path.close tailPath
   obtain ⟨out,run,cpu,cells⟩ := closed.scheduled preserves 0 _ bound s rfl (fun _ _ => rfl)
   have regs := locality_state_of_CPU serial out cpu
-  refine ⟨out,_,run,bound,?_,?_,?_,?_,?_⟩
+  have chosen : exit.offset = resultOffset (rlp_decode bytes items.bytes) := by
+    cases res : rlp_decode bytes items.bytes with
+    | ok rows =>
+      simp only [res] at status
+      rw [status.1]; rfl
+    | error reason =>
+      simp only [res] at status
+      rw [←status]
+      cases exit <;> rfl
+  have actualEvents : (tr++tail) = decoderEvents p.code.base s.sp encoded items off bytes := by
+    rw [shape,ends.events,final.stack,chosen]
+    simp only [decoderEvents,if_neg empty]; rfl
+  refine ⟨out,_,run,actualEvents,bound,?_,?_,?_,?_,?_⟩
   · change returned p s out
     rw [regs]
     exact ⟨ends.status,ends.pc.trans link,ends.stack.trans final.stack,ends.saved.trans final.saved,

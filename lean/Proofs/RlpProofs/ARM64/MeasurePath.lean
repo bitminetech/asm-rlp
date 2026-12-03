@@ -1,5 +1,6 @@
 import RlpProofs.ARM64.DecodeExit
 import RlpProofs.ARM64.Fragment
+import RlpProofs.ARM64.MeasureEvent
 
 namespace Rlp.ARM64
 
@@ -40,14 +41,6 @@ theorem ProtectedPrefix.close {P : Addr → Prop} {base ret : Addr} {s u t : Arm
 
 
 open Crypto.ARM64.Imported
-
-def measureByteRange (start : Addr) (bytes : Nat) : List Addr :=
-  (List.range bytes).map fun lane => start + BitVec.ofNat 64 lane
-
-/-- Measure header and capacity events, whose observation has fixed fetch
-width and no architecture-specific value-sensitive timing operand. -/
-def measureEvent (pc sp : Addr) (reads : List Addr := []) : Event :=
-  { pc, sp, reads, fetched := measureByteRange pc 4, writes := [], timingInputs := [] }
 
 def fragmentObservations (prog : Arm64.Program) (s : Arm64.State) : List Arm64.Instr → List Event
   | [] => []

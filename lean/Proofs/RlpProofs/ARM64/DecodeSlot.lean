@@ -1,6 +1,8 @@
 import RlpProofs.ARM64.DecodeStores
 import RlpProofs.ARM64.DecodeCompare
 
+import RlpProofs.ARM64.DecodeEvents
+
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
 open Rlp.Reference
@@ -15,13 +17,13 @@ branches to the buffer-too-small epilogue before either record pair is written. 
 theorem decode_slot_guard {P : Addr → Prop} {base ret : Addr} {s : Arm64.State} (k : Kind)
     (pc : s.pc = base+BitVec.ofNat 64 (slotGuardAt k)) (mapped : (program base).CodeLoaded s.mem)
     (live : s.status = .Running) (code : CodeProtected P base) :
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 2 ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 2 ∧ trace = decodeStraight s.pc s.sp 2 ∧
       t.pc = (if (s.readReg64 .x6).toNat < (s.readReg64 .x5).toNat
         then base+BitVec.ofNat 64 (slotGuardAt k+8) else base+0x20c) ∧
       t.regs = s.regs ∧ t.mem = s.mem ∧ t.sp = s.sp ∧ t.status = s.status ∧ t.vregs = s.vregs := by
   have h := compare_branch (ret := ret) (off := slotGuardAt k) 6 (.reg 5) .ge (skip k)
     (by cases k <;> decide) (by cases k <;> decide +kernel) (by cases k <;> decide +kernel) pc mapped live code
-  refine ⟨_,_,h,rfl,?_,rfl,rfl,rfl,rfl,rfl⟩
+  refine ⟨_,_,h,rfl,rfl,?_,rfl,rfl,rfl,rfl,rfl⟩
   change (if decide ((s.readReg64 .x5).toNat ≤ (s.readReg64 .x6).toNat) then
     s.pc+4+skip k else s.pc+8) = _
   by_cases fits : (s.readReg64 .x6).toNat < (s.readReg64 .x5).toNat
@@ -70,7 +72,7 @@ private theorem slot_values (base : Addr) (s : Arm64.State) (k : Kind) :
 theorem decode_slot_address {P : Addr → Prop} {base ret : Addr} {s : Arm64.State} (k : Kind)
     (pc : s.pc = base+BitVec.ofNat 64 (slotGuardAt k+8)) (mapped : (program base).CodeLoaded s.mem)
     (live : s.status = .Running) (code : CodeProtected P base) :
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 3 ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 3 ∧ trace = decodeStraight s.pc s.sp (if k = .bytes then 3 else 2) ∧
       t.pc = base+BitVec.ofNat 64 (recordStoresAt k) ∧ SlotRegisters k s t ∧
       t.mem = s.mem ∧ t.status = .Running ∧ t.sp = s.sp ∧ t.vregs = s.vregs := by
   have admitted : ∀ inst ∈ slotOps k, instructionClass inst = true ∧
@@ -79,9 +81,9 @@ theorem decode_slot_address {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     cases k <;> simp only [slotOps,List.mem_cons,List.not_mem_nil,or_false] at member
     · rcases member with rfl | rfl | rfl <;> exact ⟨rfl,fun _ => rfl,fun _ => rfl⟩
     · rcases member with rfl | rfl <;> exact ⟨rfl,fun _ => rfl,fun _ => rfl⟩
-  have ⟨events,path,len,_,_⟩ := (slot_checked k).trace (by cases k <;> decide) admitted pc mapped live code
+  have ⟨events,path,len,_,shape⟩ := (slot_checked k).trace (by cases k <;> decide) admitted pc mapped live code
   obtain ⟨_,mem,running,atSite⟩ := (slot_checked k).executes pc mapped live
-  refine ⟨_,_,path,by rw [len]; cases k <;> decide,?_,slot_values base s k,mem,running,?_,?_⟩
+  refine ⟨_,_,path,by rw [len]; cases k <;> decide,by rw [shape]; cases k <;> rfl,?_,slot_values base s k,mem,running,?_,?_⟩
   · convert atSite using 3 <;> cases k <;> rfl
   all_goals cases k <;> rfl
 

@@ -42,12 +42,15 @@ theorem StoredRecords.publish {m : Arm64.Memory} {items : Region} {rs : Array Re
 
 /-- The final MOV/STP pair publishes offset 24 and the record count before
 the success epilogue. Both stores are derived from the linked instruction. -/
+def publishEvents (base sp items : Addr) :=
+  [measureEvent (base+0x1f4) sp,pairStoreEvent (base+0x1f8) sp (items+8)]
+
 theorem decode_publish_header {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     (pc : s.pc = base+0x1f4) (mapped : (program base).CodeLoaded s.mem) (live : s.status = .Running)
     (code : CodeProtected P base)
     (write : ∀ delta ∈ [0,8], s.mem.canWrite (s.readReg64 .x1+8+delta) 8 = true)
     (owned : ∀ delta ∈ [0,8], ∀ j, j < 8 → P (s.readReg64 .x1+8+delta+BitVec.ofNat 64 j)) :
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 2 ∧ t.pc = base+0x1fc ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 2 ∧ trace = publishEvents base s.sp (s.readReg64 .x1) ∧ t.pc = base+0x1fc ∧
       t.mem = writePair s.mem (s.readReg64 .x1+8) 24 (s.readReg64 .x6) ∧
       (program base).CodeLoaded t.mem ∧ t.status = .Running ∧ nonvolatile t = nonvolatile s ∧
       t.sp = s.sp ∧ t.vregs = s.vregs := by
@@ -64,7 +67,9 @@ theorem decode_publish_header {P : Addr → Prop} {base ret : Addr} {s : Arm64.S
   obtain ⟨last,keptCode⟩ := decode_pair_store (s := a) (ret := ret) (off := 0x1f8) 12 6 1 8
     (by decide) (by decide +kernel) apc mapped live code (by rw [addr]; exact write)
     (by rw [addr]; exact owned)
-  refine ⟨_,_,ProtectedPrefix.next chk rfl last,rfl,?_,?_,keptCode,live,?_,rfl,rfl⟩
+  refine ⟨_,_,ProtectedPrefix.next chk rfl last,rfl,?_,?_,?_,keptCode,live,?_,rfl,rfl⟩
+  · change [measureEvent s.pc s.sp,pairStoreEvent a.pc s.sp (a.readReg64 (.gpr 1)+8)] = _
+    rw [pc,apc,addr]; rfl
   · change a.pc+4 = _
     simp [apc,BitVec.add_assoc]
   · change writePair _ _ _ _ = _

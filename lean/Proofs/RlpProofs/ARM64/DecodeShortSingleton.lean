@@ -1,5 +1,7 @@
 import RlpProofs.ARM64.DecodeScalar
 
+import RlpProofs.ARM64.DecodeEvents
+
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
 
@@ -13,7 +15,7 @@ theorem decode_short_singleton {P : Addr → Prop} {base ret : Addr} {s : Arm64.
     (access : s.readReg64 .x13 = 1 →
       s.mem.canRead (s.readReg64 .x2+(s.readReg64 .x7+1)) 1 = true ∧ P (s.readReg64 .x2+(s.readReg64 .x7+1))) :
     let address := s.readReg64 .x2+(s.readReg64 .x7+1)
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 6 ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 6 ∧ trace = singletonEvents base s.sp address (s.readReg64 .x13 == 1) ∧
       t.pc = (if s.readReg64 .x13 = 1 ∧ (s.mem.read8 address).toNat < 128 then base+0x22c else base+0xa0) ∧
       (∀ r : BitVec 5, r ≠ 14#5 → t.readReg64 (.gpr r) = s.readReg64 (.gpr r)) ∧
       t.mem = s.mem ∧ t.sp = s.sp ∧ t.vregs = s.vregs ∧ t.status = s.status := by
@@ -25,7 +27,7 @@ theorem decode_short_singleton {P : Addr → Prop} {base ret : Addr} {s : Arm64.
   change ProtectedPrefix P base ret s _ u at a
   by_cases one : s.readReg64 .x13 = 1#64
   case neg =>
-    refine ⟨u,_,a,by change (2:Nat) ≤ 6; decide,?_,fun _ _ => rfl,rfl,rfl,rfl,rfl⟩
+    refine ⟨u,_,a,by change (2:Nat) ≤ 6; decide,by simp [singletonEvents,one,decodeStraight,pc],?_,fun _ _ => rfl,rfl,rfl,rfl,rfl⟩
     simp [u,UnsignedTest.test,one,pc,BitVec.add_assoc]
   have uPC : u.pc = base+0x90 := by simp [u,UnsignedTest.test,one,pc,BitVec.add_assoc]
   have b := scalar_imm (s := u) (ret := ret) (off := 0x90) false 14 7 1
@@ -49,7 +51,7 @@ theorem decode_short_singleton {P : Addr → Prop} {base ret : Addr} {s : Arm64.
   have value : (w.readReg64 .x14).toNat = (s.mem.read8 addr).toNat := by
     have small := (s.mem.read8 addr).isLt
     simp [w,Arm64.Reg.x14,BitVec.toNat_setWidth] <;> omega
-  refine ⟨_,_,((a.append b).append loader).append d,by change (6:Nat) ≤ 6; decide,?_,?_,rfl,rfl,rfl,rfl⟩
+  refine ⟨_,_,((a.append b).append loader).append d,by change (6:Nat) ≤ 6; decide,by simp [singletonEvents,one,decodeStraight,pc,uPC,vPC,wPC,addr,BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl,?_,?_,rfl,rfl,rfl,rfl⟩
   · change (if decide ((w.readReg64 .x14).toNat < 128) then w.pc+4+0x190 else w.pc+8) = _
     change (if decide ((w.readReg64 .x14).toNat < 128) then w.pc+4+0x190 else w.pc+8) =
       (if s.readReg64 .x13 = 1 ∧ (s.mem.read8 addr).toNat < 128 then _ else _)

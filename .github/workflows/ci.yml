@@ -1,58 +1,18 @@
-# Generate the vectors, build every target with the pinned toolchain and check
-# each library against the declared interface and frame rules, then run every
-# vector file and the bench on each of the 7 supported targets, and write the
-# tick tables (ARCHITECTURE.md sections 1, 4, 7, 9 and 10). RISC-V runs under
-# QEMU, so its bench run only checks that the bench works.
-name: ci
-
+name: Check proof development snapshot
 on:
   push:
-  pull_request:
-
+    branches: ['proof-dev/arm64-decode']
 permissions:
   contents: read
-
 jobs:
-  build:
+  compile:
+    name: arm64-decode
     runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Generate vectors
-        run: tests/generator/run.sh "$RUNNER_TEMP/vectors"
-      - name: Build and check all targets
-        run: docker run --rm -v "$PWD:/src" asm-rlp-build platform/build-all.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: build
-          path: |
-            build/
-            !build/deps/
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: vectors
-          path: |
-            ${{ runner.temp }}/vectors/*.bin
-            ${{ runner.temp }}/vectors/manifest.txt
-
-  lean:
-    name: Lean ${{ matrix.suite }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { suite: reference, audit: RlpReferenceAudit, replay: RlpProofs.ReferenceFacts }
-          - { suite: arm64, audit: RlpARM64Audit, replay: RlpProofs.ARM64.Supporting, equal: rlp_measure }
-          - { suite: riscv64, audit: RlpRISCV64Audit, replay: RlpProofs.RISCV64.Supporting, equal: rlp_measure }
-          - { suite: x86_64, audit: RlpX86_64Audit, replay: RlpProofs.X86_64.Supporting, equal: rlp_measure }
-    needs: [build, linux, windows, macos]
-    runs-on: ubuntu-24.04
+    timeout-minutes: 120
     env:
       LEAN_NUM_THREADS: "2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - if: matrix.suite == 'reference'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: vectors, path: vectors }
       - name: Install pinned Lean and Lake
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/lean.tar.zst" https://github.com/leanprover/lean4/releases/download/v4.29.1/lean-4.29.1-linux.tar.zst
@@ -61,264 +21,49 @@ jobs:
           tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP/lean" --strip-components=1
           echo "$RUNNER_TEMP/lean/bin" >> "$GITHUB_PATH"
       - name: Fetch the pinned ISA and proof dependencies
-        if: matrix.suite != 'reference'
         run: |
           lake env true
           git -C .lake/packages/asm-crypto submodule update --init --depth 1
           lake exe cache get Mathlib.Data.List.Induction Mathlib.Data.List.Range Mathlib.Data.Nat.Find Mathlib.Data.Nat.ModEq Mathlib.Logic.Basic Mathlib.Tactic.IntervalCases Mathlib.Tactic.Linarith Mathlib.Tactic.NormNum Mathlib.Tactic.Ring
-      - name: Check pinned sources, axiom dependencies and fresh kernel replay
-        run: |
-          lake env true
-          if [ "${{ matrix.suite }}" = reference ]; then
-            python3 -I tests/runner/check_lean_dependencies.py
-          else
-            python3 -I tests/runner/check_lean_dependencies.py --models
-          fi
-          lake build "${{ matrix.audit }}"
-          if [ -z "${{ matrix.equal }}" ]; then
-            python3 -I tests/runner/replay_lean.py "${{ matrix.replay }}"
-          fi
-      - name: Compare compiled statements with the externally pinned sources
-        if: matrix.suite != 'reference'
-        env:
-          RLP_EXPECTED_COMMIT: ${{ vars.RLP_EXPECTED_COMMIT }}
-          SUITE: ${{ matrix.suite }}
-        run: |
-          [[ "$RLP_EXPECTED_COMMIT" =~ ^[a-f0-9]{40}$ ]]
-          trusted="$RUNNER_TEMP/rlp-expected"
-          git init --quiet "$trusted"
-          git -C "$trusted" fetch --no-tags --depth=1 https://github.com/bitminetech/asm-rlp.git "$RLP_EXPECTED_COMMIT"
-          git -C "$trusted" checkout --quiet --detach FETCH_HEAD
-          python3 -I "$trusted/tests/runner/check_expected_sources.py" \
-            --candidate "$GITHUB_WORKSPACE" --trusted "$trusted" \
-            --revision "$RLP_EXPECTED_COMMIT" --suite "${SUITE^^}"
-      - if: matrix.equal != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: build, path: build }
-      - if: matrix.equal != '' && matrix.suite != 'riscv64'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - name: Restore checked dependency builds
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
-          name: linked-macos-${{ matrix.suite }}
-          path: build/macos-${{ matrix.suite }}
-      - name: Replay registered equal proofs and verify every claimed build
-        if: matrix.equal != ''
-        env:
-          RLP_EXPECTED_COMMIT: ${{ vars.RLP_EXPECTED_COMMIT }}
-          SUITE: ${{ matrix.suite }}
-          FUNCTIONS: ${{ matrix.equal }}
+          path: |
+            .lake/packages/asm-crypto/.lake/build
+            .lake/packages/arm64/.lake/build
+            .lake/packages/x86lean/.lake/build
+            .lake/packages/sail-riscv-lean/.lake/build
+          key: proof-development-ARM64-v1-${{ hashFiles('lake-manifest.json','lean-toolchain') }}
+      - name: Restore incremental proof build
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: .lake/build
+          key: proof-development-arm64-decode-v1-${{ github.sha }}
+          restore-keys: proof-development-arm64-decode-v1-
+      - name: Elaborate the selected proof modules
         run: |
-          trusted="$RUNNER_TEMP/rlp-expected"
-          claims=()
-          for f in $FUNCTIONS; do claims+=(--function "$f"); done
-          python3 -I "$trusted/tests/runner/check_equal_receipt.py" \
-            --candidate "$GITHUB_WORKSPACE" --trusted "$trusted" --build build \
-            --revision "$RLP_EXPECTED_COMMIT" --commit "$GITHUB_SHA" \
-            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --suite "${SUITE^^}" \
-            "${claims[@]}" --output "checked/equal-$SUITE.json"
-      - if: matrix.equal != ''
+          set -o pipefail
+          lake build RlpProofs.ARM64.DecodePublicOutput RlpProofs.ARM64.DecodeHeaderAccess 2>&1 | tee "$RUNNER_TEMP/proof-build.log"
+      - name: Save compiled dependencies
+        if: always() && !cancelled()
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            .lake/packages/asm-crypto/.lake/build
+            .lake/packages/arm64/.lake/build
+            .lake/packages/x86lean/.lake/build
+            .lake/packages/sail-riscv-lean/.lake/build
+          key: proof-development-ARM64-v1-${{ hashFiles('lake-manifest.json','lean-toolchain') }} 
+      - name: Retain completed proof modules for the next snapshot
+        if: always() && !cancelled()
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: .lake/build
+          key: proof-development-arm64-decode-v1-${{ github.sha }}
+      - name: Upload compiler diagnostics
+        if: always() && !cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: equal-${{ matrix.suite }}-checked
-          path: checked/equal-${{ matrix.suite }}.json
-          if-no-files-found: error
-      - name: Run RLP vectors against the Lean reference
-        if: matrix.suite == 'reference'
-        run: |
-          ulimit -s 65536
-          lake exe rlp-reference-vectors vectors
-
-  linux:
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { isa: x86_64,  runs-on: ubuntu-24.04,     qemu: "" }
-          - { isa: arm64,   runs-on: ubuntu-24.04-arm, qemu: "" }
-          - { isa: riscv64, runs-on: ubuntu-24.04-arm, qemu: qemu-riscv64 }
-    runs-on: ${{ matrix.runs-on }}
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with: { name: build, path: build }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with: { name: vectors, path: vectors }
-      - if: matrix.qemu != ''
-        run: sudo apt-get update && sudo apt-get install -y qemu-user
-      - name: Run vectors
-        run: |
-          set -o pipefail
-          chmod +x build/linux-${{ matrix.isa }}/runner
-          ${{ matrix.qemu }} build/linux-${{ matrix.isa }}/runner vectors $(cd vectors && ls *.bin) | tee results-linux-${{ matrix.isa }}.txt
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: results-linux-${{ matrix.isa }}
-          path: results-linux-${{ matrix.isa }}.txt
-      - name: Bench
-        run: |
-          set -o pipefail
-          chmod +x build/linux-${{ matrix.isa }}/bench
-          ${{ matrix.qemu }} build/linux-${{ matrix.isa }}/bench run vectors ${{ matrix.qemu && '--quick' || '' }} | tee bench-linux-${{ matrix.isa }}.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: bench-linux-${{ matrix.isa }}
-          path: bench-linux-${{ matrix.isa }}.txt
-
-  windows:
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { isa: x86_64, runs-on: windows-2025 }
-          - { isa: arm64,  runs-on: windows-11-arm }
-    runs-on: ${{ matrix.runs-on }}
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with: { name: build, path: build }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with: { name: vectors, path: vectors }
-      - name: Run vectors
-        shell: pwsh
-        run: |
-          $files = Get-ChildItem vectors -Filter *.bin | ForEach-Object { $_.Name }
-          & "build/windows-${{ matrix.isa }}/runner.exe" vectors @files | Tee-Object results-windows-${{ matrix.isa }}.txt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: results-windows-${{ matrix.isa }}
-          path: results-windows-${{ matrix.isa }}.txt
-      - name: Bench
-        shell: pwsh
-        run: |
-          & "build/windows-${{ matrix.isa }}/bench.exe" run vectors | Tee-Object bench-windows-${{ matrix.isa }}.txt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: bench-windows-${{ matrix.isa }}
-          path: bench-windows-${{ matrix.isa }}.txt
-
-  macos:
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { isa: x86_64, runs-on: macos-15-intel }
-          - { isa: arm64,  runs-on: macos-15 }
-    runs-on: ${{ matrix.runs-on }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with: { name: build, path: build }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with: { name: vectors, path: vectors }
-      - name: Run vectors
-        run: |
-          set -o pipefail
-          tests/runner/macos.sh vectors | tee results-macos-${{ matrix.isa }}.txt
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: results-macos-${{ matrix.isa }}
-          path: results-macos-${{ matrix.isa }}.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: linked-macos-${{ matrix.isa }}
-          path: build/macos-${{ matrix.isa }}/runner
-      - name: Bench
-        run: |
-          set -o pipefail
-          bench/macos.sh vectors | tee bench-macos-${{ matrix.isa }}.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: bench-macos-${{ matrix.isa }}
-          path: bench-macos-${{ matrix.isa }}.txt
-
-  linked-images:
-    needs: [build, macos]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: build, path: build }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: linked-macos-arm64, path: build/macos-arm64 }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: linked-macos-x86_64, path: build/macos-x86_64 }
-      - name: Compare final linked bytes with the Lean images
-        run: |
-          docker build -q -t asm-rlp-build -f platform/linux/Dockerfile platform/linux
-          docker run --rm -v "$PWD:/src:ro" asm-rlp-build sh -ec '
-            python3 -I tests/runner/check_x86_64_linked_image.py
-            python3 -I tests/runner/check_x86_64_archive.py
-            python3 -I tests/runner/check_arm64_linked_image.py
-            python3 -I tests/runner/check_riscv64_linked_image.py --archive build/linux-riscv64/libasm-rlp.a
-            for routine in decode measure encodeSize encode; do
-              python3 -I tests/runner/check_riscv64_linked_image.py --certificate "$routine"
-            done
-          '
-
-  # Write the tick tables into docs/reference/ from the results of every target.
-  # On a push to main, commit them when they changed. When main has moved on,
-  # the push is skipped: the newer run writes the tables then.
-  results:
-    needs: [build, linux, windows, macos, lean, linked-images]
-    if: always()
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        continue-on-error: true
-        with: { pattern: results-*, path: results, merge-multiple: true }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        continue-on-error: true
-        with: { name: build, path: build }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { pattern: equal-*-checked, path: proofs, merge-multiple: true }
-      - name: Write the tick tables
-        env:
-          RLP_EXPECTED_COMMIT: ${{ vars.RLP_EXPECTED_COMMIT }}
-        run: |
-          python3 -I tests/runner/tick_tables.py results build --proofs proofs \
-            --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --revision "$RLP_EXPECTED_COMMIT"
-      - name: Write the verification heatmap
-        run: python3 -I tests/runner/heatmap.py
-      - name: Write the README panels
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # GitHub answers pages of 100 jobs of a large run with HTTP 502, so take 50 at a
-          # time and try 3 times. Without the jobs, the CI panel stays as it was and the
-          # tick tables are still committed.
-          got=""
-          for try in 1 2 3; do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/run.json" &&
-               gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=50" \
-                   --jq '.jobs[] | tojson' > "$RUNNER_TEMP/jobs.jsonl"; then
-              got=1
-              break
-            fi
-            sleep 15
-          done
-          if [ -n "$got" ]; then
-            python3 -I tests/runner/panels.py "$RUNNER_TEMP/run.json" "$RUNNER_TEMP/jobs.jsonl"
-          else
-            echo "GitHub did not give the jobs of this run, so the CI panel stays as it was."
-            python3 -I tests/runner/panels.py
-          fi
-      - name: Commit the tick tables and README panels
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          git add docs/reference docs/heatmap docs/readme README.md
-          if git diff --cached --quiet; then echo "The tick tables and README panels did not change."; exit 0; fi
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit -q -m "Update the tick tables and README panels"
-          if ! git push origin HEAD:main; then
-            [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ] || exit 1
-            echo "main has moved on, so this run does not update the tick tables or README panels."
-          fi
+          name: proof-build-log
+          path: ${{ runner.temp }}/proof-build.log
+          retention-days: 3

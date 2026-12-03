@@ -30,7 +30,7 @@ theorem decode_start {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     (running : s.status = .Running) (code : CodeProtected P base)
     (read : ∀ off ∈ [8,16], s.mem.canRead (s.readReg64 .x0 + BitVec.ofNat 64 off) 8 = true)
     (header : ∀ off ∈ [8,16], ∀ i, i < 8 → P ((s.readReg64 .x0 + BitVec.ofNat 64 off) + BitVec.ofNat 64 i)) :
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 4 ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 4 ∧ trace = startEvents base s.sp (s.readReg64 .x0) ∧
       t.pc = (if s.mem.read64 (s.readReg64 .x0+16) = 0 then base+0x204 else base+0x10) ∧
       DecodeStart s t := by
   let a := readWordResult s 2 0 8
@@ -79,7 +79,10 @@ theorem decode_start {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     (fetch_protected code (by decide) pc12) (by simp [testEmpty,ProtectedAccesses,dataAccesses])
   have path : ProtectedPrefix P base ret s _ d :=
     .next ra rfl (.next rb rfl (.next rc rfl (.next rd rfl (.empty _))))
-  refine ⟨d,_,path,rfl,rfl,?_,ca,?_,?_,rfl,rfl,rfl,?_,rfl⟩
+  refine ⟨d,_,path,rfl,?_,rfl,?_,ca,?_,?_,rfl,rfl,rfl,?_,rfl⟩
+  · change [measureEvent s.pc s.sp (measureByteRange (s.readReg64 .x0+8) 8),measureEvent a.pc s.sp,
+      measureEvent b.pc s.sp (measureByteRange (b.readReg64 .x0+16) 8),measureEvent c.pc s.sp] = _
+    simp only [startEvents,pc,pa,pb,pc12,arg]; rfl
   all_goals simp (config := {decide := true}) [d,c,b,a,readWordResult,addWordResult,
     Arm64.Reg.x1,Arm64.Reg.x2,Arm64.Reg.x30]
 

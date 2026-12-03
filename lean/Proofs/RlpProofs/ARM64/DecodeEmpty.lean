@@ -16,17 +16,17 @@ private theorem decode_empty_path {P : Addr → Prop} {base : Addr} {s : Arm64.S
     (read : ∀ off ∈ [8,16], s.mem.canRead (s.readReg64 .x0 + BitVec.ofNat 64 off) 8 = true)
     (header : ∀ off ∈ [8,16], ∀ i, i < 8 → P ((s.readReg64 .x0 + BitVec.ofNat 64 off) + BitVec.ofNat 64 i))
     (empty : s.mem.read64 (s.readReg64 .x0 + 16) = 0) :
-    ∃ out trace, ProtectedPath P base (s.readReg64 .x30) s trace out ∧ trace.length = 6 ∧
+    ∃ out trace, ProtectedPath P base (s.readReg64 .x30) s trace out ∧ trace.length = 6 ∧ trace = startEvents base s.sp (s.readReg64 .x0) ++ decodeStraight (base+0x204) s.sp 2 ∧
       out.status = .Running ∧ out.pc = s.readReg64 .x30 ∧ out.readReg64 .x0 = 2 ∧
       out.mem = s.mem ∧ out.sp = s.sp ∧ nonvolatile out = nonvolatile s ∧ out.vregs = s.vregs := by
-  obtain ⟨mid,first,pre,length,branch,start⟩ :=
+  obtain ⟨mid,first,pre,length,shape,branch,start⟩ :=
     decode_start (ret := s.readReg64 .x30) pc mapped running code read header
   rw [if_pos empty] at branch
   obtain ⟨out,tail,exit⟩ := DecodeExit.empty.returns branch (start.memory.symm ▸ mapped)
     (start.status.trans running) code
   have path := exit.path
   rw [start.link] at path
-  exact ⟨out,first++tail,pre.close path,by simp [length,exit.steps],exit.status,exit.pc.trans start.link,
+  exact ⟨out,first++tail,pre.close path,by simp [length,exit.steps],by rw [shape,exit.events,start.stack]; rfl,exit.status,exit.pc.trans start.link,
     exit.code,exit.memory.trans start.memory,exit.stack.trans start.stack,
     exit.saved.trans start.registers,exit.vectors.trans start.vectors⟩
 
@@ -38,7 +38,7 @@ theorem decode_empty_scheduled_frame {encoded items : Region} {offset : Nat} {by
     (empty : bytes.size = 0) {external : Nat → Crypto.Baseline.Memory → Crypto.Baseline.Memory}
     (preserves : Crypto.Baseline.Preserves (p.footprint (.decode encoded items offset bytes)) external) :
     ∃ out trace, target.run p authority external (Call.decode encoded items offset bytes).instructionBound s =
-      some (out,trace) ∧ trace.length = 6 ∧ target.returned p s out ∧
+      some (out,trace) ∧ trace.length = 6 ∧ trace = startEvents p.code.base s.sp encoded.base ++ decodeStraight (p.code.base+0x204) s.sp 2 ∧ target.returned p s out ∧
       (Call.decode encoded items offset bytes).resultAt (machineMemory out) (target.status out) ∧
       (∀ a, p.footprint (.decode encoded items offset bytes) a → out.mem.cells a = s.mem.cells a) ∧
       (external = (fun _ m => m) → out.mem = s.mem) := by
@@ -70,14 +70,14 @@ theorem decode_empty_scheduled_frame {encoded items : Region} {offset : Nat} {by
     refine ⟨encoded, by simp [Call.inputs], caller_region_contains_offset encoded regionValid _ (by omega)⟩
   have start : s.pc = p.code.base := by
     simpa [nativeEntry,Rlp.Baseline.function,Rlp.ARM64.Entry.address,Rlp.ARM64.Entry.offset] using native.pc
-  obtain ⟨serial,trace,path,len,live,endPC,code,mem,sp,saved,vec⟩ :=
+  obtain ⟨serial,trace,path,len,shape,live,endPC,code,mem,sp,saved,vec⟩ :=
     decode_empty_path start native.loaded native.status borrowedCode read protectedInput zero
   rw [native.savedLink] at path endPC
   have budget : trace.length ≤ (Call.decode encoded items offset bytes).instructionBound := by
     simp [len,Call.instructionBound,empty]
   obtain ⟨out,run,cpu,cells⟩ := path.scheduled preserves 0 _ budget s rfl (fun _ _ => rfl)
   have regs := locality_state_of_CPU serial out cpu
-  refine ⟨out,trace,run,len,?_,?_,?_,?_⟩
+  refine ⟨out,trace,run,len,by simpa only [arg] using shape,?_,?_,?_,?_⟩
   · change returned p s out
     rw [regs]
     exact ⟨live,endPC,sp,saved,vec⟩
@@ -101,7 +101,7 @@ theorem decode_empty_scheduled {encoded items : Region} {offset : Nat} {bytes : 
       some (out,trace) ∧ trace.length = 6 ∧ target.returned p s out ∧
       (Call.decode encoded items offset bytes).resultAt (machineMemory out) (target.status out) ∧
       ∀ a, p.footprint (.decode encoded items offset bytes) a → out.mem.cells a = s.mem.cells a := by
-  obtain ⟨out,tr,run,len,abi,value,stable,_⟩ := decode_empty_scheduled_frame entry empty preserves
-  exact ⟨out,tr,run,len,abi,value,stable⟩
+  obtain ⟨out,tr,run,len,_,abi,value,stable,_⟩ := decode_empty_scheduled_frame entry empty preserves
+  exact ⟨out,tr,run,len,_,abi,value,stable⟩
 
 end Rlp.ARM64

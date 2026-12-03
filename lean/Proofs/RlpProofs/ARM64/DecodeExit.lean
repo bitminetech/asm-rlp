@@ -1,6 +1,8 @@
 import RlpProofs.ARM64.Schedule
 import RlpProofs.ARM64.MeasureEntry
 
+import RlpProofs.ARM64.DecodeEvents
+
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
 open Rlp.Reference
@@ -56,6 +58,7 @@ structure DecodeReturn (P : Addr → Prop) (base : Addr) (exit : DecodeExit) (s 
   stack : out.sp = s.sp
   saved : nonvolatile out = nonvolatile s
   vectors : out.vregs = s.vregs
+  events : trace = decodeStraight (base+BitVec.ofNat 64 exit.offset) s.sp 2
 
 /-- All seven linked decoder status tails retire the actual MOVZ and RET.
 Their register, memory and trace postconditions apply to each incoming error path. -/
@@ -87,11 +90,13 @@ theorem DecodeExit.returns (exit : DecodeExit) {P : Addr → Prop} {base : Addr}
     (fetch_protected code (by omega) next) (by simp [ProtectedAccesses,dataAccesses])
   have path := ProtectedPath.more checkedMov (by rfl)
     (ProtectedPath.finish (ret := s.readReg64 .x30) checkedRet (by simp [returnsTo,out]))
-  refine ⟨out,_,⟨path,rfl,running,rfl,?_,rfl,rfl,?_,rfl⟩⟩
+  refine ⟨out,_,⟨path,rfl,running,rfl,?_,rfl,rfl,?_,rfl,?_⟩⟩
   · change one.readReg64 .x0 = _
     simp (config := {decide := true}) [one,value,Arm64.Reg.x0]
     cases exit <;> decide
   · change nonvolatile one = nonvolatile s
     simp (config := {decide := true}) [one,Arm64.Reg.x0]
+
+  · rw [←pc]; cases exit <;> rfl
 
 end Rlp.ARM64
