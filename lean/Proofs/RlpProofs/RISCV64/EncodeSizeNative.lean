@@ -98,7 +98,7 @@ theorem EncodeSizeSerial.runSailUnder {c : Call} {p : Placement} {auth : Authori
 
     simp only [EncodeSizeSerial.events, List.length_append, List.length_map, List.length_singleton]
     omega
-  obtain ⟨m, executed, matches⟩ := replay.runSail loan entry.placement entry.image safeData entry.board entry.view enough
+  obtain ⟨m, executed, matchedView⟩ := replay.runSail loan entry.placement entry.image safeData entry.board entry.view enough
   have startPC : state.cpu.pc = (routine .encodeSize).address p.code.base := by
     have h := entry.pc
     rwa [origin] at h
@@ -110,7 +110,7 @@ theorem EncodeSizeSerial.runSailUnder {c : Call} {p : Placement} {auth : Authori
     obtain rfl := List.mem_singleton.mp seen
     change ([Access.fetch path.beforeReturn.pc 2].all (Access.permitted path.beforeReturn.mem)) = true
     simp [returnReady.2.1]
-  refine ⟨⟨logical,m⟩, executed, copied, matches, ?_, ?_⟩
+  refine ⟨⟨logical,m⟩, executed, copied, matchedView, ?_, ?_⟩
   · intro e observed
     simp only [EncodeSizeSerial.events, List.mem_append, List.mem_singleton] at observed
     rcases observed with first | inner | middle | restore | rfl

@@ -1,6 +1,5 @@
 import RlpProofs.RISCV64.EncodeSizeNative
 import RlpProofs.LayoutTransport
-import RlpProofs.RISCV64.EncodeSizeCanonical
 
 namespace Rlp.RISCV64
 
@@ -16,7 +15,7 @@ set_option maxHeartbeats 16000000
 
 /-- The linked size wrapper completes its nested measurement and its final
 return on Sail under every environment preserving the declared caller loans. -/
-theorem encode_size_execution {p : Placement} {auth : Authority} {state : State}
+theorem encode_size_functional {p : Placement} {auth : Authority} {state : State}
     {items data scratch out : Region} {ioff doff : Nat} {rs : Array Record} {payload : ByteArray}
     (valid : (Call.encodeSize items data scratch out ioff doff rs payload).valid state.cpu.mem.read8)
     (place : p.valid (.encodeSize items data scratch out ioff doff rs payload) auth)
@@ -39,10 +38,7 @@ theorem encode_size_execution {p : Placement} {auth : Authority} {state : State}
         final.cpu.mem.read8 a = state.cpu.mem.read8 a) ∧
       (∀ err, rlp_encode_size rs payload scratch.bytes = .error err →
         ∀ a, out.Contains a → final.cpu.mem.read8 a = state.cpu.mem.read8 a) ∧
-      trace.map stripEvent = encodeSizeTraceModel p items data scratch out ioff doff rs payload ∧
-      trace.map Rlp.Baseline.Event.sp = (p.stack.base + 32#64) ::
-        (List.replicate (trace.length - 2) p.stack.base ++ [p.stack.base + 32#64]) ∧
-      Rlp.Baseline.SafeTrace call p auth [] trace := by
+      (∃ serial : EncodeSizeSerial p call state.cpu, EncodeSizeTraceWitness serial ∧ trace = serial.events) := by
   let call := Call.encodeSize items data scratch out ioff doff rs payload
   obtain ⟨serial, result, saved, frame, scratchFrame, scratchResult, refusedFrame, parts⟩ := encode_size_serial valid place entry stackBytes
   obtain ⟨final, actual, related, matched, calls, timing⟩ := serial.runSail entry place rfl keep
@@ -55,9 +51,8 @@ theorem encode_size_execution {p : Placement} {auth : Authority} {state : State}
     ⟨scratch, by simp [call, Call.inputs, Call.mutableRegions], within⟩
   have holdOut (a : Addr) (within : out.Contains a) : p.footprint call a :=
     ⟨out, by simp [call, Call.inputs, Call.mutableRegions], within⟩
-  obtain ⟨canonical, stackPath, safe⟩ := parts.details entry valid place stackBytes
   refine ⟨final, serial.events, actual, work, ?_, ?_, calls, timing, ?_, ?_, ?_, ?_, ?_,
-    canonical, stackPath, safe⟩
+    ⟨serial, parts, rfl⟩⟩
   · constructor
     · rw [matched.regs.pc, ← related.pc, serial.exits]
     · intro r kept
@@ -105,6 +100,6 @@ theorem encode_size_execution {p : Placement} {auth : Authority} {state : State}
     exact read8_of_cell a ((related.memory a (holdOut a inside)).symm.trans
       (refusedFrame err reason a inside))
 
-#print axioms encode_size_execution
+#print axioms encode_size_functional
 
 end Rlp.RISCV64
