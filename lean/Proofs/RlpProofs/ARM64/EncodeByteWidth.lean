@@ -1,0 +1,77 @@
+import RlpProofs.ARM64.Header
+import RlpProofs.ARM64.MeasurePath
+import EthLib.Base.Proofs.ByteOrder
+
+namespace Rlp.ARM64
+open Crypto.ARM64.Imported
+
+private def widthInstructions : List Arm64.Instr :=
+  [.dataProc1 .W64 .CLZ .x5 .x4,
+   .addSubShift .W64 .SUB .x5 .xzr .x5 .LSL 0,
+   .addSubImm .W64 .ADD .x5 .x5 71 false,
+   .bitfield .W64 .UBFM .x5 .x5 3 63]
+
+set_option maxRecDepth 16384 in
+private theorem widthInstructions_checked : CheckedFragment 0x448 widthInstructions := by
+  simp only [widthInstructions]
+  repeat' first
+    | apply CheckedFragment.next
+    | apply CheckedFragment.done
+    | (intro prog state; cases state; exact ⟨rfl, rfl, rfl⟩)
+    | decide +kernel
+
+private theorem widthArith (n : Addr) (long : 56 ≤ n.toNat) :
+    (71#64 - BitVec.ofNat 64 (Arm64.countLeadingZeros n)) >>> 3 =
+      BitVec.ofNat 64 (EthLib.Base.ByteOrder.byteLength n.toNat) := by
+  have nonzero : n.toNat ≠ 0 := by omega
+  let w := ((71#64 - BitVec.ofNat 64 (Arm64.countLeadingZeros n)) >>> 3)
+  have below : w.toNat + 1 < 2^64 := by
+    have limit := w.isLt
+    have shifted : w.toNat < 2^61 := by
+      rw [show w.toNat = ((71#64 - BitVec.ofNat 64 (Arm64.countLeadingZeros n)) >>> 3).toNat from rfl,
+        BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
+      have bound := (71#64 - BitVec.ofNat 64 (Arm64.countLeadingZeros n)).isLt
+      omega
+    omega
+  have size := headerArithmetic_size n
+  rw [headerArithmetic, if_neg (by omega : ¬n.toNat < 56),
+    if_neg (by omega : ¬n.toNat < 56)] at size
+  change (w + 1#64).toNat = _ at size
+  rw [BitVec.toNat_add_of_lt (show w.toNat + (1#64).toNat < 2^64 from below)] at size
+  apply BitVec.eq_of_toNat_eq
+  change w.toNat = _
+  rw [EthLib.Base.ByteOrder.byteLength_of_ne_zero nonzero, BitVec.toNat_ofNat,
+    Nat.mod_eq_of_lt (by have bound := (Nat.log2_lt nonzero).mpr n.isLt; omega)]
+  change w.toNat + 1 = _ at size
+  omega
+
+set_option maxRecDepth 16384 in
+/-- The long byte-string path computes precisely the number of base-256
+digits of the payload length using its own CLZ, NEG, ADD and LSR words. -/
+theorem encode_byte_width {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
+    (pc : s.pc = base + 0x448#64) (mapped : (program base).CodeLoaded s.mem)
+    (live : s.status = .Running) (code : CodeProtected P base)
+    (long : 56 ≤ (s.readReg64 .x4).toNat) :
+    let after := executeFragment (program base) s widthInstructions
+    ∃ trace, ProtectedPrefix P base ret s trace after ∧ trace.length = 4 ∧
+      after.pc = base + 0x458#64 ∧ after.status = .Running ∧ after.mem = s.mem ∧
+      after.readReg64 .x5 = BitVec.ofNat 64 (EthLib.Base.ByteOrder.byteLength (s.readReg64 .x4).toNat) := by
+  have allowed : ∀ inst ∈ widthInstructions, instructionClass inst = true ∧
+      (∀ s, dataAccesses inst s = []) ∧ (∀ s, returnsTo inst s ret = false) := by
+    intro inst member
+    simp only [widthInstructions, List.mem_cons, List.not_mem_nil, or_false] at member
+    rcases member with rfl | rfl | rfl | rfl <;> exact ⟨rfl, fun _ => rfl, fun _ => rfl⟩
+  obtain ⟨trace, path, count, _, _⟩ := widthInstructions_checked.trace
+    (ret := ret) (by rw [imageBytes_eq]; decide) allowed pc mapped live code
+  obtain ⟨_, memory, active, endPC⟩ := widthInstructions_checked.executes pc mapped live
+  refine ⟨trace, path, by simpa [widthInstructions] using count, endPC, active, memory, ?_⟩
+  have shiftRight3 (dst source : BitVec 64) :
+      Arm64.evalBitfield .W64 .UBFM dst source 3 63 = source >>> 3 := by
+    simp (config := {decide := true}) [Arm64.evalBitfield]
+  simpa (config := {decide := true}) [executeFragment, widthInstructions, Arm64.Program.evalInst,
+    Arm64.execInstWithSvc, Arm64.evalAddSub, Arm64.shiftVal, Arm64.shift64, Arm64.State.readReg,
+    Arm64.State.writeReg, addWithCarry64_sub, unsigned_add_result, shiftRight3,
+    BitVec.sub_eq_add_neg, BitVec.add_comm, Arm64.Reg.x4, Arm64.Reg.x5]
+    using widthArith (s.readReg64 .x4) long
+
+end Rlp.ARM64

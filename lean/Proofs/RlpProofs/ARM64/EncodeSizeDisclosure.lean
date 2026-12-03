@@ -66,8 +66,9 @@ theorem encode_size_disclosures
       · have fits := slotFits (capacity event measureEvent addr write) i
         have slotValid : (Region.mk (scratch.base + BitVec.ofNat 64 (8 + 8 * i.val)) 8).Valid :=
           (subregion scratchAt.1 fits (by decide : 0 < 8)).1
-        rw [position, BitVec.ofNat_add, ← BitVec.add_assoc]
-        exact caller_region_contains_offset _ slotValid lane.val lane.isLt
+        have insideSlot := caller_region_contains_offset _ slotValid lane.val lane.isLt
+        rw [position]
+        simpa only [BitVec.ofNat_add, BitVec.add_assoc] using insideSlot
       · have insideLength : i.val < (lengths records bytes).size := by simpa only [lengths_size] using i.isLt
         simpa [subtreeLength, getElem!_pos (lengths records bytes) i.val insideLength,
           Array.getElem?_eq_getElem insideLength] using word

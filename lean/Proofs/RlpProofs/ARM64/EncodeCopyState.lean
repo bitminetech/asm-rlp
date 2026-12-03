@@ -13,13 +13,13 @@ theorem EncodeCopyWidth.pair_state (kind : EncodeCopyWidth) (s : Arm64.State) :
       after.readReg64 .x4 = s.readReg64 .x4 ∧ after.readReg64 .x11 = s.readReg64 .x11 + kind.stride ∧
       nonvolatile after = nonvolatile s ∧
       after.mem = s.mem.writeSized kind.size (s.readReg64 .x11) (s.mem.readSized kind.size false (s.readReg64 .x3)) := by
-  have nv (q : Arm64.State) (r : BitVec 5) (bits : Addr) (h : r.toNat < 19) :
+  have nv (q : Arm64.State) (r : BitVec 5) (bits : Addr) (h : r.toNat < 18) :
       nonvolatile (q.writeReg64 (.gpr r) bits) = nonvolatile q := nv_write_gpr q r bits h
   cases kind <;>
     simp (config := {decide := true}) [EncodeCopyWidth.stored, EncodeCopyWidth.loaded,
       EncodeCopyWidth.width, EncodeCopyWidth.size, EncodeCopyWidth.stride, Arm64.State.writeReg,
       Arm64.Reg.x3, Arm64.Reg.x4, Arm64.Reg.x5, Arm64.Reg.x11, Arm64.State.writeReg32,
-      Arm64.Memory.readSized, Arm64.Memory.writeSized, BitVec.truncate_eq_setWidth, nv]
+      Arm64.Memory.readSized, Arm64.Memory.writeSized, BitVec.truncate_eq_setWidth, nv] <;> rfl
 
 /-- Every byte outside the selected output block is retained by the transfer. -/
 theorem EncodeCopyWidth.copy_outside (kind : EncodeCopyWidth) (memory : Arm64.Memory)

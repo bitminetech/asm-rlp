@@ -22,6 +22,7 @@ private theorem encodeSaveArguments_checked : CheckedFragment 0x3a0 encodeSaveAr
       (.next (by decide) (by decide +kernel) (copyArg_linear _ _)
         (.next (by decide) (by decide +kernel) (copyArg_linear _ _) (.done _))))
 
+set_option maxRecDepth 8192 in
 /-- The four argument moves followed by the fetched BL enter the linked
 measure leaf and set the real 0x3b4 continuation address in X30. -/
 theorem encode_measure_link {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}

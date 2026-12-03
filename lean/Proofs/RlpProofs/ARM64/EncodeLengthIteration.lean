@@ -39,12 +39,12 @@ private theorem digit_repeat {P : Addr → Prop} {base ret : Addr} {s : Arm64.St
     then s.pc + 4#64 else s.pc + (-12#64)
   have physical : Arm64.Step (program base) s (s.setPC next) := by
     have actual := step_loaded bound decoded pc mapped live
-    change Arm64.Step _ s (if !(s.readReg64 (.gpr site.counter) == 0#64) then
+    change Arm64.Step _ s (if (s.readReg64 (.gpr site.counter) == 0#64) != true then
       s.setPC (s.pc + (-12#64)) else s.advancePC) at actual
     by_cases zero : s.readReg64 (.gpr site.counter) = 0#64
     · simpa [next, zero, Arm64.State.advancePC] using actual
     · simpa [next, zero, beq_eq_false_iff_ne.mpr zero] using actual
-  have retirement := ProtectedRetirement.of_step bound decoded pc mapped live live physical rfl
+  have retirement := ProtectedRetirement.of_step bound decoded pc mapped live (by exact live) physical rfl
     (fetch_protected code (by rw [imageBytes_eq]; cases site <;> decide) pc)
     (by simp [ProtectedAccesses, looping, dataAccesses])
   exact .next retirement rfl (.empty _)
@@ -109,11 +109,12 @@ theorem EncodeLengthSite.iteration (site : EncodeLengthSite)
     (by rw [readCursor]; exact write) (by rw [readCursor]; exact grant)
   simp only [readCursor, readValue, amount] at emitted stillLoaded byteRead
   have atBranch : stored.pc = base + BitVec.ofNat 64 (site.head + 12) := by
-    simp [stored, computed, shifted, Arm64.State.setMem, pc, BitVec.ofNat_add, BitVec.add_assoc]
+    rw [BitVec.ofNat_add]
+    simp [stored, computed, shifted, Arm64.State.setMem, pc, BitVec.add_assoc]
   have storeCounter : stored.readReg64 (.gpr site.counter) = BitVec.ofNat 64 shift := by
     cases site <;> simp [stored, computed, shifted, Arm64.State.setMem, EncodeLengthSite.counter,
       EncodeLengthSite.digit, Arm64.Reg.x11]
-  have repeat := digit_repeat (ret := ret) site atBranch stillLoaded (by exact live) code
+  have loop :=  digit_repeat (ret := ret) site atBranch stillLoaded (by exact live) code
   have target : (if stored.readReg64 (.gpr site.counter) = 0#64
         then stored.pc + 4#64 else stored.pc + (-12#64)) =
       base + BitVec.ofNat 64 (if remaining = 1 then site.head + 16 else site.head) := by
@@ -125,8 +126,8 @@ theorem EncodeLengthSite.iteration (site : EncodeLengthSite)
       omega
     rw [zero]
     split <;> cases site <;> simp [EncodeLengthSite.head, BitVec.add_assoc] <;> rfl
-  rw [target] at repeat
-  exact ⟨(head.append emitted).append repeat, stillLoaded, byteRead⟩
+  rw [target] at loop
+  exact ⟨(head.append emitted).append loop, stillLoaded, byteRead⟩
 
 /-- The emitted machine byte agrees with the corresponding digit of
 the byte-order routine used by the pinned RLP serializer. -/
