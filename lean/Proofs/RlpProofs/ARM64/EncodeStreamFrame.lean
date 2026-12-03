@@ -46,6 +46,9 @@ theorem EncodedPrefix.append {orig curr after : Arm64.Memory} {output : Region}
           curr.read8 (output.base + BitVec.ofNat 64 (24 + j)) := by
         apply retained
         intro k new same
+        change k < piece.size at new
+        change output.base + BitVec.ofNat 64 (24 + j) =
+          output.base + BitVec.ofNat 64 (24 + older.size + k) at same
         have equation := congrArg BitVec.toNat ((BitVec.add_right_inj output.base).mp same)
         simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (show 24 + j < 2^64 by omega),
           Nat.mod_eq_of_lt (show 24 + older.size + k < 2^64 by omega)] at equation

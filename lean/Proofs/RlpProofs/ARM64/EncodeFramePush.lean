@@ -7,8 +7,14 @@ open Crypto.ARM64.Imported
 def encodeStack (s : Arm64.State) : Addr := s.sp + (-48#64)
 def encodeInitialFrame (s : Arm64.State) : Arm64.Memory :=
   writePair s.mem (encodeStack s) (s.readReg64 .x29) (s.readReg64 .x30)
+private def pushWith (s : Arm64.State) (memory : Arm64.Memory) (stack : Addr) : Arm64.State :=
+  ((s.setMem memory).writeReg64 .sp stack).advancePC
+
 def encodeFramePushed (s : Arm64.State) : Arm64.State :=
-  ((s.setMem (encodeInitialFrame s)).writeReg64 .sp (encodeStack s)).advancePC
+  pushWith s (encodeInitialFrame s) (encodeStack s)
+
+private theorem pushWith_running {s : Arm64.State} (memory : Arm64.Memory) (stack : Addr)
+    (live : s.status = .Running) : (pushWith s memory stack).status = .Running := live
 
 private def encodePush : Arm64.Instr := .stp .W64 .x29 .x30 (.PreIndex .sp (-48#64))
 
@@ -44,9 +50,8 @@ theorem encode_push_frame {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
       exact covered
   have fetch : ∀ lane, lane < 4 → P (s.pc + BitVec.ofNat 64 lane) :=
     fetch_protected (off := 0x390) code (by rw [imageBytes_eq]; decide) pc
-  have active : (encodeFramePushed s).status = .Running := by
-    change s.status = .Running
-    exact live
+  have active : (encodeFramePushed s).status = .Running :=
+    pushWith_running (encodeInitialFrame s) (encodeStack s) live
   have retirement := ProtectedRetirement.of_step (s := s) (t := encodeFramePushed s)
     (by decide) decoded pc mapped live active step rfl fetch access
   have keep0 := codeLoaded_writeSized (prog := program base) mapped .X64 _ _ write0
