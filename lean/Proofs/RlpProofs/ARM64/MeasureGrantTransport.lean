@@ -10,17 +10,14 @@ open Crypto.Baseline (Region Authority)
 
 def measureAbiReadable (c : Call) (a : Addr) : Prop := c.inputReadable a ∨ c.headerReadable a
 
-/-- The record and singleton read grants are exactly the caller's declared
-table and payload extents. -/
-theorem measure_input_grant
+/-- The observed record and singleton bytes are within the declared layout. -/
+theorem measure_input_grant_of_layout
     {items data scratch : Region} {itemsOffset dataOffset : Nat}
-    {records : Array Record} {bytes : ByteArray} {place : Placement}
-    {authority : Authority} {state : Arm64.State}
-    (entry : Rlp.Baseline.Entry target .measure
-      (.measure items data scratch itemsOffset dataOffset records bytes) place authority state) :
+    {records : Array Record} {bytes : ByteArray} {m : Crypto.Baseline.Memory}
+    (layout : (Call.measure items data scratch itemsOffset dataOffset records bytes).valid m) :
     ∀ addr, measureInputByte items.base (data.base + BitVec.ofNat 64 dataOffset) itemsOffset records addr →
       measureAbiReadable (.measure items data scratch itemsOffset dataOffset records bytes) addr := by
-  obtain ⟨itemsAt, dataAt, wf, _⟩ := entry.2.1
+  obtain ⟨itemsAt, dataAt, wf, _⟩ := layout
   obtain ⟨itemsSized, _, _, itemExtent, _, _⟩ := itemsAt.1
   obtain ⟨dataSized, _, _, dataExtent, _, _⟩ := dataAt.1
   intro a read
@@ -41,6 +38,18 @@ theorem measure_input_grant
       (subregion dataSized.1 dataExtent (by omega)).1
     exact Or.inl (Or.inr (Or.inr (caller_region_contains_offset _ valid _
       (by change (recordAt records i).offset < 1 * bytes.size; omega))))
+
+/-- The record and singleton read grants are exactly the caller's declared
+table and payload extents. -/
+theorem measure_input_grant
+    {items data scratch : Region} {itemsOffset dataOffset : Nat}
+    {records : Array Record} {bytes : ByteArray} {place : Placement}
+    {authority : Authority} {state : Arm64.State}
+    (entry : Rlp.Baseline.Entry target .measure
+      (.measure items data scratch itemsOffset dataOffset records bytes) place authority state) :
+    ∀ addr, measureInputByte items.base (data.base + BitVec.ofNat 64 dataOffset) itemsOffset records addr →
+      measureAbiReadable (.measure items data scratch itemsOffset dataOffset records bytes) addr :=
+  measure_input_grant_of_layout entry.2.1
 
 theorem measure_slot_grant {scratch : Region} {records : Array Record}
     (valid : scratch.Valid) (capacity : scratchSize records.size ≤ scratch.bytes) :

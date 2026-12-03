@@ -1,4 +1,5 @@
 import RlpProofs.ARM64.EncodeSizeBody
+import RlpProofs.ARM64.EncodeSizeEvent
 
 namespace Rlp.ARM64
 
@@ -27,7 +28,10 @@ theorem encode_size_epilogue {P : Addr → Prop} {base : Addr} {s : Arm64.State}
       final.readReg64 .x19 = parent19 ∧ final.readReg64 .x20 = parent20 ∧
       final.readReg64 .x29 = parent29 ∧ final.readReg64 .x30 = link ∧
       (∀ i : BitVec 5, i ≠ 19#5 → i ≠ 20#5 → i ≠ 29#5 → i ≠ 30#5 →
-        final.readReg64 (.gpr i) = s.readReg64 (.gpr i)) := by
+        final.readReg64 (.gpr i) = s.readReg64 (.gpr i)) ∧
+      trace = [encodeSizeRestorePair (base + 0x37c#64) s.sp (s.sp + 16#64),
+        encodeSizeRestorePair (base + 0x380#64) s.sp s.sp,
+        measureEvent (base + 0x384#64) (s.sp + 32#64)] := by
   let one := ((s.writeReg64 .x19 parent19).writeReg64 .x20 parent20).advancePC
   let restoredSP := one.writeReg64 .sp (s.sp + 32#64)
   let restoredFP := restoredSP.writeReg64 .x29 parent29
@@ -85,12 +89,16 @@ theorem encode_size_epilogue {P : Addr → Prop} {base : Addr} {s : Arm64.State}
   have c3 := ProtectedRetirement.of_step (by decide) third pc2 (by exact loaded) (by exact running) (by exact running) step3 rfl
     (fetch_protected code (by decide) pc2) (by simp [ProtectedAccesses, dataAccesses])
   refine ⟨final, _, .more c1 rfl (.more c2 rfl (.finish c3 (by simp [returnsTo, final]))),
-    rfl, rfl, running, rfl, rfl, rfl, ?_, ?_, ?_, ?_, l2, ?_⟩
+    rfl, rfl, running, rfl, rfl, rfl, ?_, ?_, ?_, ?_, l2, ?_, ?_⟩
   case refine_5 =>
     intro i keep19 keep20 keep29 keep30
     change two.readReg64 (.gpr i) = s.readReg64 (.gpr i)
     simp [two, restoredFP, restoredSP, one, Arm64.State.advancePC, Arm64.State.readReg64,
       Arm64.State.writeReg64, Arm64.RegFile.read, Arm64.RegFile.write, keep19, keep20, keep29, keep30]
+  case refine_6 =>
+    change [encodeSizeRestorePair s.pc s.sp (s.sp + 16#64),
+      encodeSizeRestorePair one.pc s.sp s.sp, measureEvent two.pc (s.sp + 32#64)] = _
+    rw [pc, pc1, pc2]
   all_goals
     first
     | change two.readReg64 .x0 = s.readReg64 .x0

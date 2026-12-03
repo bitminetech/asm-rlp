@@ -38,7 +38,12 @@ theorem encode_size_measured
       (∀ addr, ¬scratch.Contains addr → final.mem.cells addr = callee.mem.cells addr) ∧
       (∀ addr count, callee.mem.canRead addr count = true → final.mem.canRead addr count = true) ∧
       EncodeSizeMeasureResult scratch records bytes final ∧
-      trace = measureCallEvents p.code.base callee.sp items data scratch itemsOffset dataOffset records bytes := by
+      trace = measureCallEvents p.code.base callee.sp items data scratch itemsOffset dataOffset records bytes ∧
+      (MeasurePublicWriteEffects (p.footprint call) scratch records bytes callee final trace ∧
+        StoredMeasureWords scratch records bytes final trace) ∧
+      AccessTrace (measureAbiReadable (.measure items data scratch itemsOffset dataOffset records bytes))
+        scratch.Contains [] trace ∧ callsAndEffects .measure callee trace ∧
+      (∀ e ∈ trace, e.sp = callee.sp) := by
   have native : NativeEntry (Call.encodeSize items data scratch output itemsOffset dataOffset records bytes)
       p auth state := entry.2.2.2.2
   obtain ⟨valid, _, _, outside, _, sep, _, _, _⟩ := entry.2.2.1
@@ -62,20 +67,20 @@ theorem encode_size_measured
     intro inScratch
     exact apart _ ⟨inScratch, inside i inImage⟩
   by_cases short : scratch.bytes < scratchSize records.size
-  · obtain ⟨final, trace, path, count, live, pc, status, sp, regs, vectors, mem, canonical⟩ :=
+  · obtain ⟨final, trace, path, count, live, pc, status, sp, regs, vectors, mem, canonical, effects, access, calls, stackEvents⟩ :=
       measure_call_short nested different short
     exact ⟨final, trace, path, by omega, live, pc, sp, regs, vectors, mem.symm ▸ nested.loaded,
       fun a _ => congrArg (·.cells a) mem, fun a n h => mem.symm ▸ h,
-      by simpa only [EncodeSizeMeasureResult, if_pos short] using status, canonical⟩
+      by simpa only [EncodeSizeMeasureResult, if_pos short] using status, canonical, effects, access, calls, stackEvents⟩
   · have cap := Nat.le_of_not_gt short
     by_cases over : wordLimit ≤ subtreeLength records bytes 0
-    · obtain ⟨final, trace, path, count, live, pc, status, sp, regs, vectors, cells, read, canonical⟩ :=
+    · obtain ⟨final, trace, path, count, live, pc, status, sp, regs, vectors, cells, read, canonical, effects, access, calls, stackEvents⟩ :=
         measure_call_overflow nested different cap over
       exact ⟨final, trace, path, count, live, pc, sp, regs, vectors, retainCode cells, cells, read,
-        by simpa only [EncodeSizeMeasureResult, if_neg short, if_pos over] using status, canonical⟩
-    · obtain ⟨final, trace, path, count, live, pc, status, sp, regs, vectors, root, cells, read, canonical⟩ :=
+        by simpa only [EncodeSizeMeasureResult, if_neg short, if_pos over] using status, canonical, effects, access, calls, stackEvents⟩
+    · obtain ⟨final, trace, path, count, live, pc, status, sp, regs, vectors, root, cells, read, canonical, effects, access, calls, stackEvents⟩ :=
         measure_call_success nested different cap (Nat.lt_of_not_ge over)
       exact ⟨final, trace, path, count, live, pc, sp, regs, vectors, retainCode cells, cells, read,
-        by simpa only [EncodeSizeMeasureResult, if_neg short, if_neg over] using And.intro status root, canonical⟩
+        by simpa only [EncodeSizeMeasureResult, if_neg short, if_neg over] using And.intro status root, canonical, effects, access, calls, stackEvents⟩
 
 end Rlp.ARM64

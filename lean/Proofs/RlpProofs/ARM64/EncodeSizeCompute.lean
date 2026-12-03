@@ -43,18 +43,19 @@ theorem encode_size_compute_success {P : Addr → Prop} {base ret scratch output
       after.pc = base + 0x37c ∧ after.status = .Running ∧ after.sp = s.sp ∧
       after.readReg64 .x0 = 0#64 ∧ after.mem = s.mem.write64 output (BitVec.ofNat 64 (root + 24)) ∧
       WordAt (machineMemory after) output 0 (root + 24) ∧
-      nonvolatile after = nonvolatile s ∧ after.vregs = s.vregs := by
+      nonvolatile after = nonvolatile s ∧ after.vregs = s.vregs ∧
+      trace = encodeSizeCheckEvents base s.sp scratch ++ [encodeSizeStore (base + 0x378#64) s.sp output] := by
   let check := s.setPC (base + 0x36c)
   have path : ∃ e, ProtectedPrefix P base ret s [e] check ∧ e = measureEvent s.pc s.sp := by
     simpa only [if_pos ok] using encode_size_measure_status (ret := ret) pc mapped live code
-  obtain ⟨e, branch, _⟩ := path
+  obtain ⟨e, branch, statusEvent⟩ := path
   have checkPC : check.pc = base + 0x36c := by simp only [check, Arm64.State.setPC]
-  obtain ⟨rootState, fetch, load, rootAt, rootValue, rootMem, rootSP, rootLive, _, _, rootExact⟩ :=
+  obtain ⟨rootState, fetch, load, rootAt, rootValue, rootMem, rootSP, rootLive, _, _, rootExact, fetchEvent⟩ :=
     encode_size_read_root (state := check) (ret := ret) checkPC mapped live code
       scratchPtr word readable slot
   obtain ⟨sum, _, mem, active, sp, vectors, regs, next, checkedTrace⟩ :=
     CarrySite.sizeBuffer.step_with_vectors rootAt (rootMem.symm ▸ mapped) rootLive
-  obtain ⟨carry, add, two, _, _⟩ := checkedTrace (ret := ret) code
+  obtain ⟨carry, add, two, _, carryEvents⟩ := checkedTrace (ret := ret) code
   have right : (CarrySite.sizeBuffer.right rootState).toNat = 24 := rfl
   have left : (rootState.readReg64 .x9).toNat = root := by
     rw [rootValue, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by unfold wordLimit at fits; omega)]
@@ -82,7 +83,7 @@ theorem encode_size_compute_success {P : Addr → Prop} {base ret scratch output
     simpa (config := {decide := true}) [rootExact, readWordResult, check, Arm64.Reg.x0, Arm64.Reg.x9]
       using ok
   have sameMem : sum.mem = s.mem := mem.trans rootMem
-  obtain ⟨stored, write, done, bytes, _, _⟩ := encode_size_write_result (ret := ret)
+  obtain ⟨stored, write, done, bytes, _, _, storeEvent⟩ := encode_size_write_result (ret := ret)
     atStore (sameMem.symm ▸ mapped) active code preservedOut sumValue fits (sameMem.symm ▸ writable) grant
   have preserved : nonvolatile sum = nonvolatile s := by
     calc
@@ -96,7 +97,9 @@ theorem encode_size_compute_success {P : Addr → Prop} {base ret scratch output
   exact ⟨_, _, ((branch.append load).append add).append write, by simp [two], done, active,
     sp.trans rootSP, preservedCode, congrArg (fun m => m.write64 output (BitVec.ofNat 64 (root+24))) sameMem,
     bytes, by rw [nv_advance, nv_setmem]; exact preserved,
-    (vectors_setmem_advance sum _).trans (vectors.trans rootVectors)⟩
+    (vectors_setmem_advance sum _).trans (vectors.trans rootVectors), ?_⟩
+  rw [statusEvent, pc, fetchEvent, carryEvents, storeEvent, sp.trans rootSP, rootSP]
+  rfl
 
 set_option maxRecDepth 4096 in
 /-- If the measured root plus the header does not fit, the actual carry branch
@@ -113,18 +116,20 @@ theorem encode_size_compute_overflow {P : Addr → Prop} {base ret scratch : Add
     ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length = 6 ∧
       after.pc = base + 0x37c ∧ after.status = .Running ∧ after.sp = s.sp ∧
       after.readReg64 .x0 = 7#64 ∧ after.mem = s.mem ∧
-      nonvolatile after = nonvolatile s ∧ after.vregs = s.vregs := by
+      nonvolatile after = nonvolatile s ∧ after.vregs = s.vregs ∧
+      trace = encodeSizeCheckEvents base s.sp scratch ++
+        [measureEvent (base + 0x388#64) s.sp, measureEvent (base + 0x38c#64) s.sp] := by
   let check := s.setPC (base + 0x36c)
   have path : ∃ e, ProtectedPrefix P base ret s [e] check ∧ e = measureEvent s.pc s.sp := by
     simpa only [if_pos ok] using encode_size_measure_status (ret := ret) pc mapped live code
-  obtain ⟨e, branch, _⟩ := path
+  obtain ⟨e, branch, statusEvent⟩ := path
   have checkPC : check.pc = base + 0x36c := by simp only [check, Arm64.State.setPC]
-  obtain ⟨rootState, fetch, load, rootAt, rootValue, rootMem, rootSP, rootLive, _, _, rootExact⟩ :=
+  obtain ⟨rootState, fetch, load, rootAt, rootValue, rootMem, rootSP, rootLive, _, _, rootExact, fetchEvent⟩ :=
     encode_size_read_root (state := check) (ret := ret) checkPC mapped live code
       scratchPtr word readable slot
   obtain ⟨sum, _, mem, active, sp, vectors, regs, next, checkedTrace⟩ :=
     CarrySite.sizeBuffer.step_with_vectors rootAt (rootMem.symm ▸ mapped) rootLive
-  obtain ⟨carry, add, two, _, _⟩ := checkedTrace (ret := ret) code
+  obtain ⟨carry, add, two, _, carryEvents⟩ := checkedTrace (ret := ret) code
   have right : (CarrySite.sizeBuffer.right rootState).toNat = 24 := rfl
   have left : (rootState.readReg64 .x9).toNat = root := by
     rw [rootValue, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (show root < 2^64 from rootFits)]
@@ -135,7 +140,7 @@ theorem encode_size_compute_overflow {P : Addr → Prop} {base ret scratch : Add
     rw [left, right, if_pos (show 2^64 ≤ root + 24 from over)]
     rfl
   have sameMem : sum.mem = s.mem := mem.trans rootMem
-  obtain ⟨after, tail, fail, tailCount, pcDone, status, unchanged, stack, running, _, finish⟩ :=
+  obtain ⟨after, tail, fail, tailCount, pcDone, status, unchanged, stack, running, _, finish, overflowEvents⟩ :=
     encode_size_overflow_route (ret := ret) atOverflow (sameMem.symm ▸ mapped) active code
   have preserved : nonvolatile sum = nonvolatile s := by
     have regEq : nonvolatile sum =
@@ -158,6 +163,8 @@ theorem encode_size_compute_overflow {P : Addr → Prop} {base ret scratch : Add
     exact vectors.trans rootVectors
   exact ⟨_, _, ((branch.append load).append add).append fail, by simp [tailCount, two],
     pcDone, running, stack.trans (sp.trans rootSP), status, unchanged.trans sameMem,
-    finalPreserved, finalVectors⟩
+    finalPreserved, finalVectors, ?_⟩
+  rw [statusEvent, pc, fetchEvent, carryEvents, overflowEvents, sp.trans rootSP, rootSP]
+  rfl
 
 end Rlp.ARM64

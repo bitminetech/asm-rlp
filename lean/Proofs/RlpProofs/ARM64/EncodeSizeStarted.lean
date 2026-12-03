@@ -45,11 +45,11 @@ theorem encode_size_linked_call_of_entry
       MeasureCallEntry (p.footprint call) p.code.base (p.code.base + 0x368)
         items data scratch itemsOffset dataOffset records bytes after ∧
       after.readReg64 .x19 = scratch.base ∧ after.readReg64 .x20 = output.base ∧
-      after.sp = p.stack.base := by
+      after.sp = p.stack.base ∧ trace = encodeSizeEntryEvents p.code.base state.sp p.stack.base := by
   let call := Call.encodeSize items data scratch output itemsOffset dataOffset records bytes
   let after := encodeSizeLinkedState p.code.base state
   have native : NativeEntry call p auth state := entry.2.2.2.2
-  obtain ⟨trace, path, length, mapped⟩ := encode_size_prologue_of_entry entry
+  obtain ⟨trace, path, length, mapped, canonical⟩ := encode_size_prologue_of_entry entry
   have size : p.stack.bytes = 32 := entry.2.2.2.1
   have stack : state.sp + (-32#64) = p.stack.base := by
     rw [native.stackTop, size, BitVec.add_assoc]
@@ -93,6 +93,6 @@ theorem encode_size_linked_call_of_entry
     keep19.trans ((framePushed_gpr state 2).trans (native.arguments ⟨2, by change 2 < 4; decide⟩))
   have outputPtr : after.readReg64 .x20 = output.base :=
     keep20.trans ((framePushed_gpr state 3).trans (native.arguments ⟨3, by change 3 < 4; decide⟩))
-  exact ⟨trace, path, length, granted, scratchPtr, outputPtr, sp.trans ((framePushed_sp state).trans stack)⟩
+  exact ⟨trace, path, length, granted, scratchPtr, outputPtr, sp.trans ((framePushed_sp state).trans stack), canonical⟩
 
 end Rlp.ARM64

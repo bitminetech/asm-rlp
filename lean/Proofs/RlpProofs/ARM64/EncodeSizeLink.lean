@@ -1,4 +1,5 @@
 import RlpProofs.ARM64.EncodeSizeBody
+import RlpProofs.ARM64.EncodeSizeEvent
 import Proofs.ARM64.ImportedFetchMemory
 
 namespace Rlp.ARM64
@@ -17,7 +18,7 @@ theorem encode_size_install_fp {P : Addr → Prop} {base ret : Addr} {s : Arm64.
     (running : s.status = .Running) (code : CodeProtected P base) :
     let after := (s.writeReg64 .x29 s.sp).advancePC
     ∃ trace, ProtectedPrefix P base ret s trace after ∧ trace.length = 1 ∧
-      after.pc = base + 0x358#64 := by
+      after.pc = base + 0x358#64 ∧ trace = [measureEvent (base + 0x354#64) s.sp] := by
   let after := (s.writeReg64 .x29 s.sp).advancePC
   have decoded : imageInstruction 0x354 = some installFrame := by decide +kernel
   have actual := step_loaded (by decide) decoded pc loaded running
@@ -27,7 +28,9 @@ theorem encode_size_install_fp {P : Addr → Prop} {base ret : Addr} {s : Arm64.
   have one := ProtectedRetirement.of_step (by decide) decoded pc loaded running (by exact running)
     move rfl (fetch_protected code (by decide) pc)
     (by simp [ProtectedAccesses, dataAccesses, installFrame])
-  exact ⟨_, .next one rfl (.empty _), rfl, by simp [after, pc, BitVec.add_assoc]⟩
+  exact ⟨_, .next one rfl (.empty _), rfl, by simp [after, pc, BitVec.add_assoc], ?_⟩
+  change [measureEvent s.pc s.sp] = _
+  rw [pc]
 
 set_option maxRecDepth 16384 in
 /-- Save the wrapper's two argument addresses in its callee-saved registers,
@@ -38,7 +41,9 @@ theorem encode_size_branch_to_measure {P : Addr → Prop} {base ret : Addr} {s :
     let a := (s.writeReg64 .x19 (s.readReg64 .x2)).advancePC
     let b := (a.writeReg64 .x20 (s.readReg64 .x3)).advancePC
     let after := (b.writeReg64 .x30 (base + 0x368#64)).setPC (base + 0x240#64)
-    ∃ trace, ProtectedPrefix P base ret s trace after ∧ trace.length = 3 := by
+    ∃ trace, ProtectedPrefix P base ret s trace after ∧ trace.length = 3 ∧
+      trace = [measureEvent (base + 0x35c#64) s.sp, measureEvent (base + 0x360#64) s.sp,
+        measureEvent (base + 0x364#64) s.sp] := by
   let a := (s.writeReg64 .x19 (s.readReg64 .x2)).advancePC
   let b := (a.writeReg64 .x20 (s.readReg64 .x3)).advancePC
   let after := (b.writeReg64 .x30 (base + 0x368#64)).setPC (base + 0x240#64)
@@ -74,7 +79,9 @@ theorem encode_size_branch_to_measure {P : Addr → Prop} {base ret : Addr} {s :
     step2 rfl (fetch_protected code (by decide) pc1) (by simp [ProtectedAccesses, dataAccesses, moveOutput])
   have c3 := ProtectedRetirement.of_step (by decide) third pc2 (by exact loaded) (by exact running) (by exact running)
     step3 rfl (fetch_protected code (by decide) pc2) (by simp [ProtectedAccesses, dataAccesses, callMeasure])
-  exact ⟨_, .next c1 rfl (.next c2 rfl (.next c3 rfl (.empty _))), rfl⟩
+  refine ⟨_, .next c1 rfl (.next c2 rfl (.next c3 rfl (.empty _))), rfl, ?_⟩
+  change [measureEvent s.pc s.sp, measureEvent a.pc s.sp, measureEvent b.pc s.sp] = _
+  rw [pc, pc1, pc2]
 
 private def saveArgumentRegisters : Arm64.Instr := .stp .W64 .x19 .x20 (.Offset .sp 16#64)
 
@@ -94,7 +101,8 @@ theorem encode_size_save_arguments {P : Addr → Prop} {base ret : Addr} {s : Ar
     (frame : ∀ lane, 16 ≤ lane → lane < 32 → P (s.sp + BitVec.ofNat 64 lane)) :
     let after := (s.setMem (saveArgumentMemory s)).advancePC
     ∃ trace, ProtectedPrefix P base ret s trace after ∧ trace.length = 1 ∧
-      after.pc = base + 0x35c#64 ∧ (program base).CodeLoaded after.mem := by
+      after.pc = base + 0x35c#64 ∧ (program base).CodeLoaded after.mem ∧
+      trace = [encodeSizeSavePair (base + 0x358#64) s.sp (s.sp + 16#64)] := by
   let after := (s.setMem (saveArgumentMemory s)).advancePC
   have decoded : imageInstruction 0x358 = some saveArgumentRegisters := by decide +kernel
   have physical : Arm64.Step (program base) s after := by
@@ -124,6 +132,8 @@ theorem encode_size_save_arguments {P : Addr → Prop} {base ret : Addr} {s : Ar
     exact codeLoaded_writeSized kept .X64 (s.sp + 24#64) (s.readReg64 .x20) (by
       simpa only [canWrite_writeSized] using w24)
   exact ⟨_, .next checked rfl (.empty _), rfl, by simp [after, Arm64.State.setMem, pc, BitVec.add_assoc],
-    afterLoaded⟩
+    afterLoaded, ?_⟩
+  change [encodeSizeSavePair s.pc s.sp (s.sp + 16#64)] = _
+  rw [pc]
 
 end Rlp.ARM64

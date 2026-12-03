@@ -1,6 +1,8 @@
 import RlpProofs.ARM64.EncodeSizeResult
 import RlpProofs.ARM64.EncodeSizeReturn
 import RlpProofs.ARM64.MeasureTraceBound
+import RlpProofs.ARM64.RetirementProfile
+import RlpProofs.ARM64.EncodeSizeDisclosure
 
 namespace Rlp.ARM64
 
@@ -48,7 +50,20 @@ theorem encode_size_scheduled_result
     let call := Call.encodeSize items data scratch output itemsOffset dataOffset records bytes
     ∃ final trace, target.run p auth external call.instructionBound state = some (final, trace) ∧
       trace.length ≤ call.instructionBound ∧ final.status = .Running ∧ final.pc = p.returnAddress ∧
-      final.sp = state.sp ∧ call.resultAt (machineMemory final) (final.readReg64 .x0).toNat := by
+      final.sp = state.sp ∧ call.resultAt (machineMemory final) (final.readReg64 .x0).toNat ∧
+      returned p state final ∧ timing state trace ∧
+      (external = (fun _ m => m) → ∀ addr, ¬p.stack.Contains addr → ¬scratch.Contains addr →
+        ¬output.Contains addr → final.mem.read8 addr = state.mem.read8 addr) ∧
+      trace = encodeSizeEvents p.code.base state.sp p.stack.base items data scratch output itemsOffset
+        dataOffset records bytes ∧ final.readReg64 .x0 = encodeSizeResultStatus
+          (rlp_encode_size records bytes scratch.bytes) ∧
+      Rlp.Baseline.SafeTrace call p auth [] trace ∧ callsAndEffects .encodeSize state trace ∧
+      (∀ region ∈ p.code :: call.inputs, ∀ addr, region.Contains addr → final.mem.read8 addr = state.mem.read8 addr) ∧
+      (∀ kind, rlp_encode_size records bytes scratch.bytes = .error kind →
+        ∀ addr, output.Contains addr → final.mem.read8 addr = state.mem.read8 addr) ∧
+      ∃ middle, middle = measureCallEvents p.code.base p.stack.base items data scratch itemsOffset dataOffset
+        records bytes ∧ MeasurePublicWriteEffects scratch.Contains scratch records bytes state final middle ∧
+          disclosures call state final trace := by
   let call := Call.encodeSize items data scratch output itemsOffset dataOffset records bytes
   let P := p.footprint call
   let result := rlp_encode_size records bytes scratch.bytes
@@ -64,10 +79,10 @@ theorem encode_size_scheduled_result
   have stackScratch := (List.pairwise_cons.mp allSep).1 scratch (by simp)
   have stackOutput := (List.pairwise_cons.mp allSep).1 output (by simp)
   have scratchOutput := (List.pairwise_cons.mp (List.pairwise_cons.mp allSep).2).1 output (by simp)
-  obtain ⟨prologue, start, startCount, nested, scratchArg, outArg, lowered⟩ :=
+  obtain ⟨prologue, start, startCount, nested, scratchArg, outArg, lowered, prologueEvents⟩ :=
     encode_size_linked_call_of_entry entry
   obtain ⟨measured, middle, measurement, middleCount, live, resumePC, measuredStack, regs, vectors,
-    mapped, cells, canRead, outcome, canonical⟩ := encode_size_measured entry nested
+    mapped, cells, canRead, outcome, canonical, ⟨measureWrites, measureWords⟩, measureAccess, measureCalls, measureStack⟩ := encode_size_measured entry nested
   have sp : measured.sp = p.stack.base := measuredStack.trans lowered
   obtain ⟨scratchPtr, outputPtr⟩ := saved_pair_regs _ _ regs
   have slotRead (enough : scratchSize records.size ≤ scratch.bytes) :
@@ -99,8 +114,8 @@ theorem encode_size_scheduled_result
   have outWrite : measured.mem.canWrite output.base 8 = true := by
     rw [← BitVec.add_zero output.base]
     exact caller_region_write _ output outputValid writable 0 8 (by omega)
-  obtain ⟨epilogue, body, compute, bodyCount, epiloguePC, active, epilogueSP, status, memory, _, _,
-    resultWord⟩ := encode_size_result wf.nonempty outcome resumePC mapped live nested.code
+  obtain ⟨epilogue, body, compute, bodyCount, epiloguePC, active, epilogueSP, status, memory, computeRegs, computedVectors,
+    resultWord, bodyEvents⟩ := encode_size_result wf.nonempty outcome resumePC mapped live nested.code
       (scratchPtr.trans scratchArg) (outputPtr.trans outArg) slotRead outWrite slotGrant outGrant
   have epilogueMapped : (program p.code.base).CodeLoaded epilogue.mem := by
     rw [memory]
@@ -174,7 +189,8 @@ theorem encode_size_scheduled_result
     · exact epilogueRead 8 (by decide)
     · exact epilogueRead 16 (by decide)
     · exact epilogueRead 24 (by decide)
-  obtain ⟨serial, finish, tail, tailCount, finalPC, finalLive, finalSP, finalMem, _, finalStatus, _⟩ :=
+  obtain ⟨serial, finish, tail, tailCount, finalPC, finalLive, finalSP, finalMem, finalVectors, finalStatus,
+    restore19, restore20, restore29, restore30, restoreOther, exitEvents⟩ :=
     encode_size_epilogue _ _ _ _ epiloguePC epilogueMapped active nested.code aligned readable
       epilogueGrant w19 w20 w29 w30
   let trace := ((prologue ++ middle) ++ body) ++ finish
@@ -186,33 +202,207 @@ theorem encode_size_scheduled_result
     omega
   obtain ⟨final, run, cpu, agrees⟩ :=
     path.scheduled preserves 0 call.instructionBound bound state rfl (fun _ _ => rfl)
-  refine ⟨final, trace, run, bound, (congrArg Arm64.State.status cpu).symm.trans finalLive,
-    (congrArg Arm64.State.pc cpu).symm.trans finalPC,
-    (congrArg Arm64.State.sp cpu).symm.trans (finalSP.trans (by rw [stackAt, native.stackTop, stackSize])), ?_⟩
+  have savedRegs : nonvolatile serial = nonvolatile state := by
+    funext i
+    let reg := BitVec.ofNat 5 (18 + i.val)
+    change serial.readReg64 (.gpr reg) = state.readReg64 (.gpr reg)
+    by_cases h19 : reg = 19#5
+    · rw [h19]
+      exact restore19
+    by_cases h20 : reg = 20#5
+    · rw [h20]
+      exact restore20
+    by_cases h29 : reg = 29#5
+    · rw [h29]
+      exact restore29
+    by_cases h30 : reg = 30#5
+    · rw [h30]
+      exact restore30.trans native.savedLink.symm
+    exact (restoreOther reg h19 h20 h29 h30).trans
+      ((congrFun computeRegs i).trans ((congrFun regs i).trans
+        (encode_size_linked_gpr p.code.base state reg h19 h20 h29 h30)))
+  have calleeVectors : callee.vregs = state.vregs := by
+    have facts := encode_size_entered_state_facts p.code.base (framePushed state)
+    exact facts.2.2.2.2.1.trans (framePushed_vregs state)
+  have preservedVectors : serial.vregs = state.vregs :=
+    finalVectors.trans (computedVectors.trans (vectors.trans calleeVectors))
+  have finalNV : nonvolatile final = nonvolatile state :=
+    (congrArg nonvolatile cpu).symm.trans savedRegs
+  have finalV : final.vregs = state.vregs :=
+    (congrArg Arm64.State.vregs cpu).symm.trans preservedVectors
+  have statusLive : final.status = .Running := (congrArg Arm64.State.status cpu).symm.trans finalLive
+  have epilogueReturn : final.pc = p.returnAddress := (congrArg Arm64.State.pc cpu).symm.trans finalPC
+  have originalSP : final.sp = state.sp := (congrArg Arm64.State.sp cpu).symm.trans
+    (finalSP.trans (by rw [stackAt, native.stackTop, stackSize]))
+  have abi : returned p state final := ⟨statusLive, epilogueReturn, originalSP, finalNV, finalV⟩
+  have serialFrame (addr : Addr) (outsideStack : ¬p.stack.Contains addr)
+      (outsideScratch : ¬scratch.Contains addr) (outsideOutput : ¬output.Contains addr) :
+      serial.mem.read8 addr = state.mem.read8 addr := by
+    have unchangedByCall : measured.mem.read8 addr = callee.mem.read8 addr := by
+      simp only [Arm64.Memory.read8, cells addr outsideScratch]
+    have unchangedByEntry : callee.mem.read8 addr = state.mem.read8 addr := by
+      rw [saved]
+      apply encode_size_frame_outside
+      intro lane inside equal
+      apply outsideStack
+      rw [equal]
+      exact caller_region_contains_offset p.stack stackValid lane (by omega)
+    have outsideStore (lane : Fin 8) : addr ≠ output.base + BitVec.ofNat 64 lane.val := by
+      intro equal
+      apply outsideOutput
+      rw [equal]
+      exact caller_region_contains_offset output outputValid lane.val (by have := lane.isLt; omega)
+    rw [finalMem, memory, result_memory_outside _ _ _ _ outsideStore, unchangedByCall, unchangedByEntry]
+  have frameOnIdentity (identity : external = fun _ m => m) :
+      ∀ addr, ¬p.stack.Contains addr → ¬scratch.Contains addr → ¬output.Contains addr →
+        final.mem.read8 addr = state.mem.read8 addr := by
+    intro addr outsideStack outsideScratch outsideOutput
+    rw [identity] at run
+    have serialRun := path.identity 0 call.instructionBound bound
+    have finalExact := congrArg Prod.fst (Option.some.inj (run.symm.trans serialRun))
+    rw [finalExact]
+    exact serialFrame addr outsideStack outsideScratch outsideOutput
   have codeStatus : final.readReg64 .x0 = encodeSizeResultStatus result :=
     (congrArg (·.readReg64 .x0) cpu).symm.trans (finalStatus.trans status)
-  rw [codeStatus]
-  cases resultEq : result with
-  | error kind =>
-    change rlp_encode_size records bytes scratch.bytes = .error kind at resultEq
-    rw [Call.resultAt, resultEq]
-    cases kind <;> rfl
-  | ok size =>
-    have word := resultWord size resultEq
-    change rlp_encode_size records bytes scratch.bytes = .ok size at resultEq
-    rw [Call.resultAt, resultEq]
-    refine ⟨rfl, ⟨word.1, fun lane => ?_⟩⟩
-    have owned := outGrant lane.val lane.isLt
-    let addr := output.base + BitVec.ofNat 64 lane.val
-    have same : final.mem.read8 addr = serial.mem.read8 addr := by
-      simp only [Arm64.Memory.read8, agrees addr owned]
-    have expected := word.2 lane
-    change epilogue.mem.read8 (output.base + BitVec.ofNat 64 (0 + lane.val)) = _ at expected
-    rw [Nat.zero_add] at expected
-    change final.mem.read8 (output.base + BitVec.ofNat 64 (0 + lane.val)) = _
-    rw [Nat.zero_add]
-    change final.mem.read8 addr = _
-    rw [same, finalMem]
-    exact expected
+  have exactTrace : trace = encodeSizeEvents p.code.base state.sp p.stack.base items data scratch output
+      itemsOffset dataOffset records bytes := by
+    rw [encodeSizeEvents]
+    unfold trace
+    rw [prologueEvents, canonical, bodyEvents, exitEvents, lowered, sp, stackAt, native.stackTop, stackSize]
+    rfl
+  have finalOwned (addr : Addr) (own : P addr) : final.mem.read8 addr = serial.mem.read8 addr := by
+    simp only [Arm64.Memory.read8, agrees addr own]
+  have scratchOwned (addr : Addr) (inside : scratch.Contains addr) : P addr :=
+    ⟨scratch, by simp [P, call, Call.mutableRegions], inside⟩
+  have outputOwned (addr : Addr) (inside : output.Contains addr) : P addr :=
+    ⟨output, by simp [P, call, Call.mutableRegions], inside⟩
+  have beforeScratch (addr : Addr) (inside : scratch.Contains addr) :
+      callee.mem.read8 addr = state.mem.read8 addr := by
+    rw [saved]
+    apply encode_size_frame_outside
+    intro lane fits equal
+    apply stackScratch addr
+    refine ⟨?_, inside⟩
+    rw [equal]
+    exact caller_region_contains_offset p.stack stackValid lane (by omega)
+  have afterScratch (addr : Addr) (inside : scratch.Contains addr) :
+      final.mem.read8 addr = measured.mem.read8 addr := by
+    rw [finalOwned addr (scratchOwned addr inside), finalMem, memory]
+    apply result_memory_outside
+    intro lane equal
+    apply scratchOutput addr
+    refine ⟨inside, ?_⟩
+    rw [equal]
+    exact caller_region_contains_offset output outputValid lane.val (by have := lane.isLt; omega)
+  have scratchEffects : MeasurePublicWriteEffects scratch.Contains scratch records bytes state final middle := by
+    refine ⟨measureWrites.exactSlots, ?_, ?_⟩
+    · intro addr inside unchanged
+      exact (afterScratch addr inside).trans
+        ((measureWrites.unchanged addr (scratchOwned addr inside) unchanged).trans (beforeScratch addr inside))
+    · intro addr written
+      obtain ⟨event, member, store⟩ := List.mem_flatMap.mp written
+      have scratchAddr := measureAccess.writes event member addr store
+      obtain ⟨i, lane, place, value⟩ := measureWrites.value addr written
+      exact ⟨i, lane, place, (afterScratch addr scratchAddr).trans value⟩
+  have rejectedOutput (error : ∃ kind, result = .error kind) (addr : Addr) (inside : output.Contains addr) :
+      final.mem.read8 addr = state.mem.read8 addr := by
+    obtain ⟨kind, rejected⟩ := error
+    have noScratch : ¬scratch.Contains addr := fun h => scratchOutput addr ⟨h, inside⟩
+    have same := cells addr noScratch
+    have unchanged : callee.mem.read8 addr = state.mem.read8 addr := by
+      rw [saved]
+      apply encode_size_frame_outside
+      intro lane fits equal
+      apply stackOutput addr
+      refine ⟨?_, inside⟩
+      rw [equal]
+      exact caller_region_contains_offset p.stack stackValid lane (by omega)
+    rw [finalOwned addr (outputOwned addr inside), finalMem, memory, rejected, encodeSizeResultMemory]
+    exact (by simp only [Arm64.Memory.read8, same] : measured.mem.read8 addr = callee.mem.read8 addr).trans unchanged
+  have readonlyFrame (r : Region) (member : r ∈ p.code :: call.inputs) (addr : Addr) (inside : r.Contains addr) :
+      final.mem.read8 addr = state.mem.read8 addr := by
+    have owned : P addr := by
+      refine ⟨r, ?_, inside⟩
+      rcases List.mem_cons.mp member with rfl | used
+      · exact List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append.mpr (.inl used)))
+    rw [finalOwned addr owned]
+    apply serialFrame
+    · exact fun h => separation.2 p.stack (by simp) r member addr ⟨h, inside⟩
+    · exact fun h => separation.2 scratch (by simp [call, Call.mutableRegions]) r member addr ⟨h, inside⟩
+    · exact fun h => separation.2 output (by simp [call, Call.mutableRegions]) r member addr ⟨h, inside⟩
+  have allAccess : AccessTrace (fun a => call.inputReadable a ∨ call.headerReadable a)
+      (wrapperWritable call p.stack) [] trace := by
+    unfold trace
+    rw [prologueEvents, bodyEvents, sp, exitEvents, stackAt, native.stackTop, stackSize]
+    exact encode_size_access (base := p.code.base) (sp := p.stack.base + BitVec.ofNat 64 32)
+      (itemsOffset := itemsOffset) (dataOffset := dataOffset) wf stackValid stackSize outputValid
+      outputSize measureAccess measureWrites
+  have stackSafety : StackTrace p.stack trace := by
+    unfold trace
+    rw [prologueEvents, bodyEvents, sp, exitEvents, stackAt, native.stackTop, stackSize]
+    exact encode_size_stack_trace stackSize rfl
+      (fun e member => (measureStack e member).trans lowered) (fun _ member => encode_size_result_stack member)
+  have safe : Rlp.Baseline.SafeTrace call p auth [] trace :=
+    path.wrapper_safety entry.2.2.1 native.codeSize allAccess stackSafety
+  have calls : callsAndEffects .encodeSize state trace := by
+    unfold trace
+    rw [prologueEvents, bodyEvents, sp, exitEvents, stackAt, native.stackTop, stackSize]
+    -- The public top-of-stack given by the ABI is the pre- and post-return SP.
+    have top : state.sp = p.stack.base + BitVec.ofNat 64 32 := by rw [native.stackTop, stackSize]
+    rw [← top]
+    exact encode_size_calls native.pc nested.pc measureCalls scratch output.base records bytes
+  have measuredCapacity (addr : Addr) (written : addr ∈ middle.flatMap (·.writes)) :
+      scratchSize records.size ≤ scratch.bytes := by
+    by_contra! short
+    have slots := (measureWrites.exactSlots addr).mp written
+    rw [measureCallCutoff, if_pos short] at slots
+    obtain ⟨i, lo, hi, _⟩ := slots
+    omega
+  have actualWords : StoredMeasureWords scratch records bytes final middle := by
+    intro addr wrote
+    obtain ⟨i, lane, position, original⟩ := measureWords addr wrote
+    have enough := measuredCapacity addr wrote
+    have inScratch := measure_slot_grant scratchAt.1 enough
+      (records := records)
+    refine ⟨i, lane, position, ⟨original.1, fun k => ?_⟩⟩
+    have inside : scratch.Contains (scratch.base + BitVec.ofNat 64 (8 + 8 * i.val + k.val)) :=
+      inScratch _ ⟨i.val, Nat.zero_le _, i.isLt, k.val, k.isLt, rfl⟩
+    exact (afterScratch _ inside).trans (original.2 k)
+  have correct : call.resultAt (machineMemory final) (final.readReg64 .x0).toNat := by
+    rw [codeStatus]
+    cases resultEq : result with
+    | error kind =>
+      change rlp_encode_size records bytes scratch.bytes = .error kind at resultEq
+      rw [Call.resultAt, resultEq]
+      cases kind <;> rfl
+    | ok size =>
+      have word := resultWord size resultEq
+      change rlp_encode_size records bytes scratch.bytes = .ok size at resultEq
+      rw [Call.resultAt, resultEq]
+      refine ⟨rfl, ⟨word.1, fun lane => ?_⟩⟩
+      have owned := outGrant lane.val lane.isLt
+      let addr := output.base + BitVec.ofNat 64 lane.val
+      have same : final.mem.read8 addr = serial.mem.read8 addr := by
+        simp only [Arm64.Memory.read8, agrees addr owned]
+      have expected := word.2 lane
+      change epilogue.mem.read8 (output.base + BitVec.ofNat 64 (0 + lane.val)) = _ at expected
+      rw [Nat.zero_add] at expected
+      change final.mem.read8 (output.base + BitVec.ofNat 64 (0 + lane.val)) = _
+      rw [Nat.zero_add]
+      change final.mem.read8 addr = _
+      rw [same, finalMem]
+      exact expected
+
+  have disclosed : disclosures call state final trace := by
+    unfold trace
+    rw [prologueEvents, bodyEvents, exitEvents, sp, stackAt, native.stackTop, stackSize]
+    have original : state.sp = p.stack.base + BitVec.ofNat 64 32 := by rw [native.stackTop, stackSize]
+    rw [← original]
+    exact encode_size_disclosures entry correct finalNV finalV actualWords scratchEffects
+  exact ⟨final, trace, run, bound, statusLive, epilogueReturn, originalSP, correct, abi,
+    path.linked_timing native.loaded, frameOnIdentity, exactTrace, codeStatus, safe, calls, readonlyFrame,
+    fun kind rejected => rejectedOutput ⟨kind, rejected⟩,
+      ⟨middle, canonical.trans (by rw [lowered]), scratchEffects, disclosed⟩⟩
 
 end Rlp.ARM64

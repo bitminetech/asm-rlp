@@ -37,8 +37,9 @@ private theorem encode_size_prologue_after_push {P : Addr → Prop} {base ret : 
     (frame24 : allocated.mem.canWrite (allocated.sp + 24#64) 8 = true)
     (frame : ∀ lane, lane < 32 → P (allocated.sp + BitVec.ofNat 64 lane)) :
     ∃ trace, ProtectedPrefix P base ret allocated trace (encodeSizeEnteredState base allocated) ∧
-      trace.length = 5 ∧ (program base).CodeLoaded (encodeSizeEnteredState base allocated).mem := by
-  obtain ⟨fp, install, installCount, saveAt⟩ := encode_size_install_fp next kept live code
+      trace.length = 5 ∧ (program base).CodeLoaded (encodeSizeEnteredState base allocated).mem ∧
+      trace = (encodeSizeEntryEvents base allocated.sp allocated.sp).tail := by
+  obtain ⟨fp, install, installCount, saveAt, fpEvents⟩ := encode_size_install_fp next kept live code
   let installed := (allocated.writeReg64 .x29 allocated.sp).advancePC
   have ips : installed.sp = allocated.sp := install_sp allocated
   have ipm : installed.mem = allocated.mem := install_mem allocated
@@ -60,13 +61,13 @@ private theorem encode_size_prologue_after_push {P : Addr → Prop} {base ret : 
   have saveFrame : ∀ lane, 16 ≤ lane → lane < 32 → P (installed.sp + BitVec.ofNat 64 lane) := by
     rw [ips]
     exact fun lane _ fits => frame lane fits
-  obtain ⟨saveTrace, save, saveCount, moveAt, savedLoaded⟩ :=
+  obtain ⟨saveTrace, save, saveCount, moveAt, savedLoaded, saveEvents⟩ :=
     encode_size_save_arguments (s := installed) saveAt loadedInstalled liveInstalled code
       alignedInstalled save16 save24 saveFrame
   let saved := (installed.setMem (saveArgumentMemory installed)).advancePC
   have savedLive : saved.status = .Running := by
     simpa only [saved, Arm64.State.setMem, Arm64.State.advancePC] using liveInstalled
-  obtain ⟨linkTrace, linked, linkCount⟩ := encode_size_branch_to_measure
+  obtain ⟨linkTrace, linked, linkCount, linkEvents⟩ := encode_size_branch_to_measure
     (s := saved) moveAt savedLoaded savedLive code
   have finalLoaded : (program base).CodeLoaded (encodeSizeEnteredState base allocated).mem := by
     have same : (encodeSizeEnteredState base allocated).mem = saved.mem := setLink_mem base saved
@@ -74,7 +75,12 @@ private theorem encode_size_prologue_after_push {P : Addr → Prop} {base ret : 
     exact savedLoaded
   have count : (fp ++ saveTrace ++ linkTrace).length = 5 := by
     simp only [List.length_append, installCount, saveCount, linkCount]
-  exact ⟨_, (install.append save).append linked, count, finalLoaded⟩
+  refine ⟨_, (install.append save).append linked, count, finalLoaded, ?_⟩
+  have stack : saved.sp = allocated.sp := by
+    have same : saved.sp = installed.sp := rfl
+    exact same.trans ips
+  rw [fpEvents, saveEvents, linkEvents, ips, stack]
+  rfl
 
 
 set_option maxRecDepth 4096 in
@@ -92,7 +98,8 @@ theorem encode_size_prologue {P : Addr → Prop} {base ret : Addr} {s : Arm64.St
     (frame24 : s.mem.canWrite (s.sp + (-32#64) + 24#64) 8 = true)
     (frame : ∀ lane, lane < 32 → P (s.sp + (-32#64) + BitVec.ofNat 64 lane)) :
     ∃ trace, ProtectedPrefix P base ret s trace (encodeSizeLinkedState base s) ∧
-      trace.length = 6 ∧ (program base).CodeLoaded (encodeSizeLinkedState base s).mem := by
+      trace.length = 6 ∧ (program base).CodeLoaded (encodeSizeLinkedState base s).mem ∧
+      trace = encodeSizeEntryEvents base s.sp (s.sp + (-32#64)) := by
   let allocated := framePushed s
   have first := encode_size_frame_push pc loaded running code stackAligned frame0 frame8
     (fun lane fits => frame lane (by omega))
@@ -111,11 +118,14 @@ theorem encode_size_prologue {P : Addr → Prop} {base ret : Addr} {s : Arm64.St
   have protect (lane : Nat) (inside : lane < 32) : P (allocated.sp + BitVec.ofNat 64 lane) := by
     rw [framePushed_sp]
     exact frame lane inside
-  obtain ⟨later, rest, length, loadedAfter⟩ := encode_size_prologue_after_push (ret := ret)
+  obtain ⟨later, rest, length, loadedAfter, laterEvents⟩ := encode_size_prologue_after_push (ret := ret)
     next kept live code frameAligned (writable 16#64 frame16) (writable 24#64 frame24) protect
   have count : ([observation saveFrame s] ++ later).length = 6 := by
     simp only [List.length_append, List.length_singleton, length]
-  exact ⟨_, initial.append rest, count, loadedAfter⟩
+  refine ⟨_, initial.append rest, count, loadedAfter, ?_⟩
+  have saved : observation saveFrame s = encodeSizeSavePair s.pc s.sp (s.sp + (-32#64)) := rfl
+  rw [saved, pc, laterEvents, framePushed_sp]
+  rfl
 
 open Rlp.Layout Rlp.Reference
 open Rlp.Baseline (Placement)
@@ -148,7 +158,8 @@ theorem encode_size_prologue_of_entry
     let call := Call.encodeSize items data scratch output itemsOffset dataOffset records bytes
     let after := encodeSizeLinkedState place.code.base state
     ∃ trace, ProtectedPrefix (place.footprint call) place.code.base place.returnAddress state trace after ∧
-      trace.length = 6 ∧ (program place.code.base).CodeLoaded after.mem := by
+      trace.length = 6 ∧ (program place.code.base).CodeLoaded after.mem ∧
+      trace = encodeSizeEntryEvents place.code.base state.sp place.stack.base := by
   let call := Call.encodeSize items data scratch output itemsOffset dataOffset records bytes
   let P := place.footprint call
   have native : NativeEntry call place authority state := entry.2.2.2.2
@@ -170,10 +181,12 @@ theorem encode_size_prologue_of_entry
     intro offset inside
     exact ⟨place.code, by simp [P, Placement.footprint],
       caller_region_contains_offset place.code codeValid offset (by rw [native.codeSize]; exact inside)⟩
-  exact encode_size_prologue (ret := place.returnAddress) native.pc native.loaded native.status protect
+  obtain ⟨trace, path, count, loaded, events⟩ :=
+    encode_size_prologue (ret := place.returnAddress) native.pc native.loaded native.status protect
     native.stackAligned (encode_size_stack_aligned state native.stackAligned)
     (by simpa only [show BitVec.ofNat 64 0 = 0#64 from rfl, BitVec.add_zero] using writable 0 (by decide))
     (writable 8 (by decide)) (writable 16 (by decide)) (writable 24 (by decide)) frame
+  exact ⟨trace, path, count, loaded, events.trans (by rw [stack])⟩
 
 theorem install_read (s : Arm64.State) (i : BitVec 5) (different : i ≠ 29#5) :
     (s.writeReg64 .x29 s.sp).advancePC.readReg64 (.gpr i) = s.readReg64 (.gpr i) := by

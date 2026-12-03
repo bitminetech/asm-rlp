@@ -60,7 +60,7 @@ private theorem measure_loop_public (base sp items data scratch : Addr) (start n
       simp only [subtreeLength, public_lengths shape]
     simp only [measureLoopEvents, eq, measured, ih (by omega)]
 
-private theorem measure_call_events_public (base sp : Addr) (items data scratch : Region)
+theorem measure_call_events_public (base sp : Addr) (items data scratch : Region)
     (itemsOffset dataOffset : Nat) {records : Array Record} {left right : ByteArray}
     (shape : SameEncodingShape records left right) :
     measureCallEvents base sp items data scratch itemsOffset dataOffset records left =

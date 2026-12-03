@@ -1,6 +1,7 @@
 import RlpProofs.ARM64.MeasurePath
 import RlpProofs.ARM64.MeasureEntry
 import RlpProofs.ARM64.Overflow
+import RlpProofs.ARM64.EncodeSizeEvent
 
 namespace Rlp.ARM64
 
@@ -51,7 +52,8 @@ theorem encode_size_read_root {P : Addr → Prop} {base ret scratch : Addr} {roo
       after.pc = base + 0x370 ∧ after.readReg64 .x9 = BitVec.ofNat 64 root ∧
       after.mem = state.mem ∧ after.sp = state.sp ∧ after.status = .Running ∧
       event.reads = measureByteRange (scratch + 8) 8 ∧ event.writes = [] ∧
-      after = readWordResult state 9 19 8 := by
+      after = readWordResult state 9 19 8 ∧
+      event = measureEvent (base + 0x36c) state.sp (measureByteRange (scratch + 8) 8) := by
   let inst : Arm64.Instr := .ldr .W64 .X64 false .x9 (.Offset .x19 8)
   have decoded : imageInstruction 0x36c = some inst := by decide +kernel
   let after := readWordResult state 9 19 8
@@ -65,7 +67,7 @@ theorem encode_size_read_root {P : Addr → Prop} {base ret scratch : Addr} {roo
     exact slot lane fits
   have step := ProtectedRetirement.of_step (by decide) decoded pc loaded running (by exact running)
     physical (by rfl) (fetch_protected code (by decide) pc) access
-  refine ⟨after, observation inst state, .next step rfl (.empty _), ?_, ?_, rfl, rfl, running, ?_, rfl, rfl⟩
+  refine ⟨after, observation inst state, .next step rfl (.empty _), ?_, ?_, rfl, rfl, running, ?_, rfl, rfl, ?_⟩
   · simp [after, readWordResult, pc, BitVec.add_assoc]
   · have look : state.mem.read64 (state.readReg64 .x19 + 8#64) = BitVec.ofNat 64 root := by
       rw [pointer]
@@ -74,6 +76,9 @@ theorem encode_size_read_root {P : Addr → Prop} {base ret scratch : Addr} {roo
   · change measureByteRange (state.readReg64 .x19 + 8#64) 8 = _
     rw [pointer]
     rfl
+
+  · change measureEvent state.pc state.sp (measureByteRange (state.readReg64 .x19 + 8) 8) = _
+    rw [pc, pointer]
 
 set_option maxRecDepth 16384 in
 /-- The admitted size store writes exactly the u64 field and advances to
@@ -87,7 +92,8 @@ theorem encode_size_write_result {P : Addr → Prop} {base ret out : Addr} {size
     (grant : ∀ lane, lane < 8 → P (out + BitVec.ofNat 64 lane)) :
     let after := (state.setMem (state.mem.write64 out (BitVec.ofNat 64 size))).advancePC
     ∃ e, ProtectedPrefix P base ret state [e] after ∧ after.pc = base + 0x37c ∧
-      WordAt (machineMemory after) out 0 size ∧ e.reads = [] ∧ e.writes = measureByteRange out 8 := by
+      WordAt (machineMemory after) out 0 size ∧ e.reads = [] ∧ e.writes = measureByteRange out 8 ∧
+      e = encodeSizeStore (base + 0x378) state.sp out := by
   let inst : Arm64.Instr := .str .X64 .x9 (.Offset .x20 0)
   have decoded : imageInstruction 0x378 = some inst := by decide +kernel
   let after := (state.setMem (state.mem.write64 out (BitVec.ofNat 64 size))).advancePC
@@ -101,12 +107,15 @@ theorem encode_size_write_result {P : Addr → Prop} {base ret out : Addr} {size
     exact grant
   have one := ProtectedRetirement.of_step (by decide) decoded pc loaded running (by exact running)
     physical (by rfl) (fetch_protected code (by decide) pc) access
-  refine ⟨observation inst state, .next one rfl (.empty _), ?_, ?_, rfl, ?_⟩
+  refine ⟨observation inst state, .next one rfl (.empty _), ?_, ?_, rfl, ?_, ?_⟩
   · simp [after, Arm64.State.setMem, pc, BitVec.add_assoc]
   · have word := write_word_at state out 0 size fits
     simpa [after, machineMemory] using word
   · simp [observation, dataAccesses, inst, Arm64.evalAddrMode, Arm64.MemWidth.bytes, pointer]
     rfl
+
+  · change encodeSizeStore state.pc state.sp (state.readReg64 .x20) = _
+    rw [pc, pointer]
 
 set_option maxRecDepth 16384 in
 /-- The native size-overflow branch writes status seven, leaves the output
@@ -118,7 +127,8 @@ theorem encode_size_overflow_route {P : Addr → Prop} {base ret : Addr} {state 
       after.pc = base + 0x37c ∧ after.readReg64 .x0 = 7#64 ∧ after.mem = state.mem ∧
       after.sp = state.sp ∧ after.status = .Running ∧
       (∀ e ∈ trace, e.reads = [] ∧ e.writes = []) ∧
-      after = ((state.writeReg64 .x0 7).advancePC).setPC (base + 0x37c) := by
+      after = ((state.writeReg64 .x0 7).advancePC).setPC (base + 0x37c) ∧
+      trace = [measureEvent (base + 0x388) state.sp, measureEvent (base + 0x38c) state.sp] := by
   let setStatus : Arm64.Instr := .moveWide .W64 .MOVZ .x0 7 0
   let branch : Arm64.Instr := .b (-16#64)
   have moveDecoded : imageInstruction 0x388 = some setStatus := by decide +kernel
@@ -138,11 +148,14 @@ theorem encode_size_overflow_route {P : Addr → Prop} {base ret : Addr} {state 
   have tail := ProtectedRetirement.of_step (by decide) branchDecoded next (by exact loaded) (by exact running)
     (by exact running) jump (by rfl) (fetch_protected code (by decide) next)
     (by simp [ProtectedAccesses, branch, dataAccesses])
-  refine ⟨after, _, .next head rfl (.next tail rfl (.empty _)), rfl, rfl, ?_, rfl, rfl, running, ?_, rfl⟩
+  refine ⟨after, _, .next head rfl (.next tail rfl (.empty _)), rfl, rfl, ?_, rfl, rfl, running, ?_, rfl, ?_⟩
   · change one.readReg64 .x0 = 7#64
     simp (config := {decide := true}) [one, Arm64.Reg.x0]
   · intro e h
     simp only [List.mem_cons, List.not_mem_nil, or_false] at h
     rcases h with rfl | rfl <;> exact ⟨rfl, rfl⟩
+
+  · change [measureEvent state.pc state.sp, measureEvent one.pc state.sp] = _
+    rw [pc, next]
 
 end Rlp.ARM64

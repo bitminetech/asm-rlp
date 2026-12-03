@@ -8,3 +8,4 @@ import RlpProofs.PublicSizing
 import RlpProofs.DecoderStack
 import RlpProofs.WireLength
 import RlpProofs.LayoutTransport
+import RlpProofs.EncodeStream
