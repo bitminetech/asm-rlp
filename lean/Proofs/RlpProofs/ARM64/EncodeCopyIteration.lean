@@ -36,7 +36,7 @@ theorem EncodeCopyWidth.copy_iteration (kind : EncodeCopyWidth)
       (program base).CodeLoaded after.mem ∧
       CopyLoan P src dst (sourceOffset + k) (destOffset + k) (remaining - k) after ∧
       CopyRange s.mem after.mem (s.readReg64 .x3) (s.readReg64 .x11) k ∧
-      nonvolatile after = nonvolatile s ∧ after.sp = s.sp ∧ after.vregs = s.vregs := by
+      nonvolatile after = nonvolatile s ∧ after.sp = s.sp ∧ after.vregs = s.vregs ∧ CopyKeepsLoop s after := by
   let k := kind.size.bytes
   have rawSource : s.mem.canRead (s.readReg64 .x3) k = true := by
     rw [loans.sourceArg]
@@ -109,8 +109,9 @@ theorem EncodeCopyWidth.copy_iteration (kind : EncodeCopyWidth)
       rfl
     exact onlyPC.trans ((nv_write_gpr pair 4 _ (by decide)).trans pairNV)
   refine ⟨after, _, firstPath.append back, by simp [pairCount], rfl, pairLive.trans live, loaded,
-    keep, ?_, saved, pairSP, pairVectors⟩
-  rw [result]
-  exact kind.copied_range _ _ _
+    keep, ?_, saved, pairSP, pairVectors, ?_⟩
+  · rw [result]
+    exact kind.copied_range _ _ _
+  · exact (kind.pair_keeps_loop s).trans (copy_keeps_loop_counter pair _ _)
 
 end Rlp.ARM64

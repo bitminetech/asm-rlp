@@ -79,19 +79,23 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
   have digitValue : initialized.readReg64 (.gpr site.value) = BitVec.ofNat 64 payload := by
     cases site <;> simpa [initialized, EncodeLengthSite.counter, EncodeLengthSite.value] using keptValue
   have startDigits : initialized.readReg64 .x11 = addr + 1#64 := by
-    cases site <;> simpa [initialized, EncodeLengthSite.counter, Arm64.Reg.x11] using cursor
+    change (stored.writeReg64 (.gpr site.counter) (BitVec.ofNat 64 (8*count))).readReg64 .x11 = _
+    have same : (stored.writeReg64 (.gpr site.counter) (BitVec.ofNat 64 (8*count))).readReg64 .x11 =
+        stored.readReg64 .x11 := by
+      cases site <;> simp [EncodeLengthSite.counter, Arm64.Reg.x11]
+    exact same.trans cursor
   have canDigit (i : Nat) (hi : i < count) :
       initialized.mem.canWrite (initialized.readReg64 .x11 + BitVec.ofNat 64 i) 1 = true := by
     have mem : initialized.mem = stored.mem := rfl
     rw [startDigits, mem, changed]
     change (s.mem.writeSized .B8 addr raw).canWrite _ 1 = true
     rw [canWrite_writeSized, BitVec.add_assoc,
-      show (1#64 + BitVec.ofNat 64 i) = BitVec.ofNat 64 (1+i) by rw [BitVec.ofNat_add]; rfl]
+      show (1#64 + BitVec.ofNat 64 i) = BitVec.ofNat 64 (1+i) by rw [BitVec.ofNat_add]]
     exact write (1+i) (by omega)
   have ownDigit (i : Nat) (hi : i < count) :
       P (initialized.readReg64 .x11 + BitVec.ofNat 64 i) := by
     rw [startDigits, BitVec.add_assoc,
-      show (1#64 + BitVec.ofNat 64 i) = BitVec.ofNat 64 (1+i) by rw [BitVec.ofNat_add]; rfl]
+      show (1#64 + BitVec.ofNat 64 i) = BitVec.ofNat 64 (1+i) by rw [BitVec.ofNat_add]]
     exact owned (1+i) (by omega)
   have positive : 0 < count := byteLength_pos (by omega)
   have bounded : count ≤ 8 := byteLength_le_of_lt (show payload < 256^8 from fits)
@@ -102,8 +106,10 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
   have byte : raw.truncate 8 = headerByte.toBitVec := by
     have widthReg : s.readReg64 (.gpr site.prefixSite.source) = BitVec.ofNat 64 count := by
       cases site <;> exact width
+    change (s.readReg64 (.gpr site.prefixSite.source) + site.prefixSite.bias.zeroExtend 64).truncate 8 = _
+    rw [widthReg]
     cases site <;> apply BitVec.eq_of_toNat_eq <;>
-      simp [raw, headerByte, widthReg, EncodeLengthSite.prefixSite, EncodePrefixSite.bias, EncodeLengthSite.kind,
+      simp [headerByte, EncodeLengthSite.prefixSite, EncodePrefixSite.bias, EncodeLengthSite.kind,
         PayloadKind.offset, BitVec.toNat_add, Nat.mod_eq_of_lt (show count < 2^64 by omega),
         Nat.mod_eq_of_lt (show count + 183 < 2^64 by omega),
         Nat.mod_eq_of_lt (show count + 247 < 2^64 by omega), BitVec.truncate_eq_setWidth,
@@ -112,10 +118,11 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
     have same : initialized.mem = stored.mem := rfl
     rw [same, changed, byte]
     exact ByteDelta.byte _ _ _
+  have sizeEq : (bigEndian payload).size = count := by simp [bigEndian, ByteArray.size, count]
   have suffixBytes : ByteDelta initialized.mem after.mem (addr + 1#64) (bigEndian payload) := by
     constructor
     · intro i
-      have bound : i.val < count := i.isLt
+      have bound : i.val < count := by simpa only [sizeEq] using i.isLt
       have exact := exactDigit ⟨i.val, bound⟩
       have payloadNat : (initialized.readReg64 (.gpr site.value)).toNat = payload := by
         rw [digitValue, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (show payload < 2^64 from fits)]
@@ -124,11 +131,11 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
     · intro a excluded
       apply untouched a
       rw [startDigits]
-      exact excluded
-  have result := firstByte.append suffixBytes (by change 1+count < 2^64; omega)
+      intro lane small
+      exact excluded lane (by rwa [sizeEq])
+  have result := firstByte.append suffixBytes (by rw [sizeEq]; change 1+count < 2^64; omega)
   refine ⟨after, _, (lead.append init).append digits, by simp [digitSize]; omega,
     atEnd, liveEnd, mapEnd, ?_, result⟩
   rw [endCursor, startDigits, BitVec.ofNat_add, BitVec.add_assoc]
-  rfl
 
 end Rlp.ARM64

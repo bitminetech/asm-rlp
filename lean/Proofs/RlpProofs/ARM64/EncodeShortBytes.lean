@@ -5,6 +5,7 @@ import RlpProofs.ARM64.EncodeByteDelta
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
 
+set_option maxRecDepth 16384 in
 /-- A classified short byte string emits its exact 0x80-biased prefix
 before entering the real copy loop with source and length untouched. -/
 theorem encode_short_bytes_enter_copy {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}

@@ -44,8 +44,12 @@ theorem encode_entry_facts (s : Arm64.State) (base : Addr) :
   let t := encodeEntryState base s
   have stack := (encodeFramePushed_facts s).1
   obtain ⟨savedRegs, savedVectors⟩ := encodeFramePushed_registers s
-  have fpSp : fp.sp = encodeStack s := stack
-  have fpMem : fp.mem = encodeInitialFrame s := (encodeFramePushed_facts s).2.2.1
+  have installed (q : Arm64.State) :
+      (q.writeReg64 .x29 q.sp).advancePC.sp = q.sp ∧
+      (q.writeReg64 .x29 q.sp).advancePC.mem = q.mem ∧
+      (q.writeReg64 .x29 q.sp).advancePC.vregs = q.vregs := ⟨rfl, rfl, rfl⟩
+  have fpSp : fp.sp = encodeStack s := (installed pushed).1.trans stack
+  have fpMem : fp.mem = encodeInitialFrame s := (installed pushed).2.1.trans (encodeFramePushed_facts s).2.2.1
   have argsSp : args.sp = fp.sp := (save_facts .args fp).2.2.1
   have argsMem : args.mem = EncodeFrameSave.args.memory fp := (save_facts .args fp).2.2.2
   have framedSp : framed.sp = args.sp := (save_facts .scratchOutput args).2.2.1
@@ -84,7 +88,7 @@ theorem encode_entry_facts (s : Arm64.State) (base : Addr) :
   have retainedV : t.vregs = s.vregs := by
     have frameV : framed.vregs = args.vregs := (save_facts .scratchOutput args).2.1
     have argsV : args.vregs = fp.vregs := (save_facts .args fp).2.1
-    have fpV : fp.vregs = pushed.vregs := rfl
+    have fpV : fp.vregs = pushed.vregs := (installed pushed).2.2
     exact vectors.trans (vreg.trans (frameV.trans (argsV.trans (fpV.trans savedVectors))))
   refine ⟨?_, retainedSP, retainedV,
     (preserve 0 (by decide)).trans (a0.trans (frame_keep 0 (by decide))),

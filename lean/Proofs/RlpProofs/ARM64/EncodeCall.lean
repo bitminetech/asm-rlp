@@ -58,6 +58,6 @@ theorem encode_measure_entry
   apply readable a
   rcases h with inp | header
   · exact .inl inp
-  · exact .inr (.inl header)
+  · exact .inr (.inl (.inl header))
 
 end Rlp.ARM64
