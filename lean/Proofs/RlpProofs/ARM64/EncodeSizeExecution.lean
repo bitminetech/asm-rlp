@@ -206,7 +206,13 @@ theorem encode_size_scheduled_result
     let addr := output.base + BitVec.ofNat 64 lane.val
     have same : final.mem.read8 addr = serial.mem.read8 addr := by
       simp only [Arm64.Memory.read8, agrees addr owned]
-    have expected : epilogue.mem.read8 addr = BitVec.ofNat 8 (size / 256 ^ lane.val) := word.2 lane
-    exact same.trans (by rw [finalMem]; exact expected)
+    have expected := word.2 lane
+    change epilogue.mem.read8 (output.base + BitVec.ofNat 64 (0 + lane.val)) = _ at expected
+    rw [Nat.zero_add] at expected
+    change final.mem.read8 (output.base + BitVec.ofNat 64 (0 + lane.val)) = _
+    rw [Nat.zero_add]
+    change final.mem.read8 addr = _
+    rw [same, finalMem]
+    exact expected
 
 end Rlp.ARM64

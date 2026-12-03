@@ -175,6 +175,7 @@ rlp_encode_size(items, data, scratch, size) -> status
 ### Proofs
 
 - `equal` covers status and required ByteList size, including overflow and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). Expected statements by ISA: [x86-64](../../lean/Proofs/RlpProofs/X86_64/Expected.lean#L7), [ARM64](../../lean/Proofs/RlpProofs/ARM64/Expected.lean#L7), [RISC-V](../../lean/Proofs/RlpProofs/RISCV64/Expected.lean#L7).
+- The x86-64 proof follows the internal call to `rlp_measure` through its return. It covers every scratch capacity, overflow when adding the 24-byte header, and the final eight-byte size store on success. The x86-64 receipt checks the linked Linux, Windows and macOS builds. [x86-64 proof](../../lean/Proofs/RlpProofs/X86_64/EncodeSizeEqual.lean) · [Receipt checker](../../tests/runner/check_equal_receipt.py)
 
 ## Function `rlp_encode`
 
