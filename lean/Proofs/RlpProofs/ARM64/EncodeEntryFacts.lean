@@ -20,6 +20,15 @@ private theorem pc_mem (s : Arm64.State) (pc : Addr) (value : Addr) :
       ((s.writeReg64 .x30 value).setPC pc).sp = s.sp ∧
       ((s.writeReg64 .x30 value).setPC pc).vregs = s.vregs := ⟨rfl, rfl, rfl⟩
 
+private theorem pc_register (s : Arm64.State) (pc value : Addr) (i : BitVec 5)
+    (different : i ≠ 30#5) :
+    ((s.writeReg64 .x30 value).setPC pc).readReg64 (.gpr i) = s.readReg64 (.gpr i) := by
+  change (s.writeReg64 .x30 value).readReg64 (.gpr i) = _
+  by_cases zero : i = 31#5
+  · subst i
+    rfl
+  · simp [Arm64.Reg.x30, different, zero]
+
 set_option maxRecDepth 16384 in
 set_option maxHeartbeats 2000000 in
 /-- The nested measure call sees the original ABI arguments, the caller's
@@ -78,11 +87,8 @@ theorem encode_entry_facts (s : Arm64.State) (base : Addr) :
   obtain ⟨a0,a1,a2,a3,a19,a20,a21,a22,sp,mem,vreg⟩ := encode_saved_arguments base framed
   have preserve (i : BitVec 5) (different : i ≠ 30#5) :
       t.readReg64 (.gpr i) = saved.readReg64 (.gpr i) := by
-    change (saved.writeReg64 .x30 (base + 0x3b4#64)).readReg64 (.gpr i) = _
-    by_cases zero : i = 31#5
-    · subst i
-      rfl
-    · simp [Arm64.Reg.x30, different, zero]
+    unfold t encodeEntryState encodeLinkedState
+    exact pc_register saved (base + 0x240#64) (base + 0x3b4#64) i different
   obtain ⟨m, st, vectors⟩ := pc_mem saved (base + 0x240#64) (base + 0x3b4#64)
   have retainedMem : t.mem = framed.mem := m.trans mem
   have retainedSP : t.sp = encodeStack s := st.trans (sp.trans (framedSp.trans (argsSp.trans fpSp)))

@@ -29,7 +29,6 @@ theorem copy_loop_write_kept (q : Arm64.State) (r : BitVec 5) (value : Addr)
   have different := outsideCopy lo hi r temporary
   have notZero := outsideCopy lo hi 31#5 (by decide)
   simp [different, notZero]
-  split <;> rfl
 
 theorem copy_loop_mem_kept (q : Arm64.State) (m : Arm64.Memory) :
     CopyKeepsLoop q (q.setMem m) := by

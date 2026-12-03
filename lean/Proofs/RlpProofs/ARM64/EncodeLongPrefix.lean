@@ -34,7 +34,10 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
       after.pc = base + BitVec.ofNat 64 (site.head + 16) ∧
       after.status = .Running ∧ (program base).CodeLoaded after.mem ∧
       after.readReg64 .x11 = s.readReg64 .x11 + BitVec.ofNat 64 (1+count) ∧
-      ByteDelta s.mem after.mem (s.readReg64 .x11) expected := by
+      ByteDelta s.mem after.mem (s.readReg64 .x11) expected ∧
+      after.readReg64 .x3 = s.readReg64 .x3 ∧ after.readReg64 .x4 = s.readReg64 .x4 ∧
+      (∀ a n, after.mem.canWrite a n = s.mem.canWrite a n) ∧
+      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) := by
   let count := byteLength payload
   let headerByte := UInt8.ofNat (site.kind.offset + 55 + count)
   let addr := s.readReg64 .x11
@@ -100,7 +103,7 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
   have positive : 0 < count := byteLength_pos (by omega)
   have bounded : count ≤ 8 := byteLength_le_of_lt (show payload < 256^8 from fits)
   obtain ⟨after, trail, digits, digitSize, atEnd, liveEnd, mapEnd, endCursor, endValue, endStack,
-    endSIMD, endRegs, exactDigit, untouched⟩ :=
+    endSIMD, endRegs, exactDigit, untouched, sourceAfter, countAfter, writableAfter, readableAfter⟩ :=
     site.emit_digits (s := initialized) (ret := ret) positive bounded countSet digitPC prefixMapped
       (active.trans running) code canDigit ownDigit
   have byte : raw.truncate 8 = headerByte.toBitVec := by
@@ -134,8 +137,32 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
       intro lane small
       exact excluded lane (by rwa [sizeEq])
   have result := firstByte.append suffixBytes (by rw [sizeEq]; change 1+count < 2^64; omega)
+  have initialSource : initialized.readReg64 .x3 = s.readReg64 .x3 := by
+    have keptAfterStore : stored.readReg64 .x3 = s.readReg64 .x3 := by
+      refine (kept 3 (by decide)).trans ?_
+      cases site <;> simp [formed, EncodeLengthSite.prefixSite, EncodePrefixSite.dest, Arm64.Reg.x3]
+    have same : initialized.readReg64 .x3 = stored.readReg64 .x3 := by
+      cases site <;> simp [initialized, EncodeLengthSite.counter, Arm64.Reg.x3]
+    exact same.trans keptAfterStore
+  have initialCount : initialized.readReg64 .x4 = s.readReg64 .x4 := by
+    have keptAfterStore : stored.readReg64 .x4 = s.readReg64 .x4 := by
+      refine (kept 4 (by decide)).trans ?_
+      cases site <;> simp [formed, EncodeLengthSite.prefixSite, EncodePrefixSite.dest, Arm64.Reg.x4]
+    have same : initialized.readReg64 .x4 = stored.readReg64 .x4 := by
+      cases site <;> simp [initialized, EncodeLengthSite.counter, Arm64.Reg.x4]
+    exact same.trans keptAfterStore
+  have initialMemory : initialized.mem = s.mem.write8 addr (raw.truncate 8) := by
+    have unchanged : initialized.mem = stored.mem := rfl
+    exact unchanged.trans changed
   refine ⟨after, _, (lead.append init).append digits, by simp [digitSize]; omega,
-    atEnd, liveEnd, mapEnd, ?_, result⟩
-  rw [endCursor, startDigits, BitVec.ofNat_add, BitVec.add_assoc]
+    atEnd, liveEnd, mapEnd, ?_, result, sourceAfter.trans initialSource, countAfter.trans initialCount, ?_, ?_⟩
+  · rw [endCursor, startDigits, BitVec.ofNat_add, BitVec.add_assoc]
+  · intro a n
+    rw [writableAfter, initialMemory]
+    exact canWrite_writeSized s.mem .B8 addr raw a n
+  · intro a n read
+    apply readableAfter
+    rw [initialMemory]
+    exact canRead_write8 _ _ _ _ _ read
 
 end Rlp.ARM64

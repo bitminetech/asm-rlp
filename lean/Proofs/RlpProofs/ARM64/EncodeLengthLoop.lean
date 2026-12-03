@@ -31,7 +31,10 @@ theorem EncodeLengthSite.emit_digits (site : EncodeLengthSite)
       (∀ i : Fin width, final.mem.read8 (cursor + BitVec.ofNat 64 i.val) =
         (EthLib.Base.ByteOrder.toBE width value.toNat)[i.val].toBitVec) ∧
       (∀ addr, (∀ lane < width, addr ≠ cursor + BitVec.ofNat 64 lane) →
-        final.mem.read8 addr = s.mem.read8 addr) := by
+        final.mem.read8 addr = s.mem.read8 addr) ∧
+      final.readReg64 .x3 = s.readReg64 .x3 ∧ final.readReg64 .x4 = s.readReg64 .x4 ∧
+      (∀ a n, final.mem.canWrite a n = s.mem.canWrite a n) ∧
+      (∀ a n, s.mem.canRead a n = true → final.mem.canRead a n = true) := by
   induction width generalizing s with
   | zero => omega
   | succ n ih =>
@@ -43,11 +46,18 @@ theorem EncodeLengthSite.emit_digits (site : EncodeLengthSite)
     have own0 : P cursor := by
       simpa only [show BitVec.ofNat 64 0 = 0#64 from rfl, BitVec.add_zero] using owned 0 positive
     obtain ⟨step, mappedAfter, stored⟩ := site.iteration bits positive fits pc mapped live code w0 own0
-    obtain ⟨cursorAfter, count, valueAfter, pcAfter, active, stack, simd, regs, memory⟩ :=
+    obtain ⟨cursorAfter, count, valueAfter, pcAfter, active, stack, simd, regs, leavesSource, leavesCount, memory⟩ :=
       site.state_facts s (n+1) base
     change after.mem.read8 cursor = _ at stored
     have cap : n < 8 := by omega
     have activeAfter : after.status = .Running := active.trans live
+    have writableAfter (a : Addr) (bytes : Nat) : after.mem.canWrite a bytes = s.mem.canWrite a bytes := by
+      rw [memory]
+      exact canWrite_writeSized s.mem .B8 cursor (value >>> (8*(n+1-1))) a bytes
+    have readableAfter (a : Addr) (count : Nat) (read : s.mem.canRead a count = true) :
+        after.mem.canRead a count = true := by
+      rw [memory]
+      exact canRead_write8 _ _ _ _ _ read
     have exactDigit :
         after.mem.read8 cursor = (EthLib.Base.ByteOrder.toBE (n+1) value.toNat)[0].toBitVec := by
       rw [stored]
@@ -55,7 +65,7 @@ theorem EncodeLengthSite.emit_digits (site : EncodeLengthSite)
     by_cases done : n = 0
     · subst n
       refine ⟨after, _, step, rfl, pcAfter, activeAfter, mappedAfter, cursorAfter, valueAfter, stack,
-        simd, regs, ?_, ?_⟩
+        simd, regs, ?_, ?_, leavesSource, leavesCount, writableAfter, readableAfter⟩
       · intro i
         have equal : i.val = 0 := by have := i.isLt; omega
         have unique : i = ⟨0, by decide⟩ := Fin.ext equal
@@ -81,10 +91,13 @@ theorem EncodeLengthSite.emit_digits (site : EncodeLengthSite)
       have nextOwn (i : Nat) (hi : i < n) :
           P (after.readReg64 .x11 + BitVec.ofNat 64 i) := address i ▸ owned (i+1) (by omega)
       obtain ⟨final, trace, more, len, atEnd, running, codeLoaded, progressed, sameValue,
-        sameSP, sameSIMD, sameGPR, digits, unchanged⟩ :=
+        sameSP, sameSIMD, sameGPR, digits, unchanged, sameSource, sameCount, finalWrite, finalRead⟩ :=
         ih (s := after) (by omega) (by omega) nextCount nextPC mappedAfter activeAfter nextWrite nextOwn
       refine ⟨final, _, step.append more, by simp [len]; omega, atEnd, running, codeLoaded,
-        ?_, sameValue.trans valueAfter, sameSP.trans stack, sameSIMD.trans simd, sameGPR.trans regs, ?_, ?_⟩
+        ?_, sameValue.trans valueAfter, sameSP.trans stack, sameSIMD.trans simd, sameGPR.trans regs, ?_, ?_,
+        sameSource.trans leavesSource, sameCount.trans leavesCount,
+        (fun a n => (finalWrite a n).trans (writableAfter a n)),
+        (fun a n read => finalRead a n (readableAfter a n read))⟩
       · exact progressed.trans (by simpa [BitVec.add_assoc, Nat.add_comm n] using address n)
       · intro i
         have inside := i.isLt

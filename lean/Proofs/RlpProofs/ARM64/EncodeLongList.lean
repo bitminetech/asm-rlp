@@ -37,7 +37,7 @@ theorem encode_long_list {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
       have same : first.readReg64 .x11 = s.readReg64 .x11 := by
         simp [first, Arm64.Reg.x11, Arm64.Reg.x5]
       exact heldCursor.trans same
-  obtain ⟨after, bytes, body, bodyCount, done, finished, codeLoaded, _, delta⟩ :=
+  obtain ⟨after, bytes, body, bodyCount, done, finished, codeLoaded, _, delta, _⟩ :=
     EncodeLengthSite.list.long_prefix (ret := ret) long payloadFits width amount ready
       (memory.symm ▸ mapped) active code
       (fun i h => by rw [cursor, memory]; exact writable i h)

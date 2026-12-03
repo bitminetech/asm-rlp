@@ -27,15 +27,15 @@ theorem EncodeLengthSite.state_facts (site : EncodeLengthSite) (s : Arm64.State)
     t.readReg64 (.gpr site.value) = s.readReg64 (.gpr site.value) ∧
     t.pc = base + BitVec.ofNat 64 (if remaining = 1 then site.head + 16 else site.head) ∧
     t.status = s.status ∧ t.sp = s.sp ∧ t.vregs = s.vregs ∧
-    nonvolatile t = nonvolatile s ∧
-    t.mem = s.mem.write8 (s.readReg64 .x11) ((s.readReg64 (.gpr site.value) >>> shift).truncate 8) := by
+    nonvolatile t = nonvolatile s ∧ t.readReg64 .x3 = s.readReg64 .x3 ∧
+    t.readReg64 .x4 = s.readReg64 .x4 ∧ t.mem = s.mem.write8 (s.readReg64 .x11) ((s.readReg64 (.gpr site.value) >>> shift).truncate 8) := by
   have regMem (q : Arm64.State) (m : Arm64.Memory) (p : Addr) (i : BitVec 5) :
       ((q.setMem m).setPC p).readReg64 (.gpr i) = q.readReg64 (.gpr i) := by cases q; rfl
   have nvMem (q : Arm64.State) (m : Arm64.Memory) (p : Addr) :
       nonvolatile ((q.setMem m).setPC p) = nonvolatile q := by cases q; rfl
   cases site <;>
     simp (config := {decide := true}) [EncodeLengthSite.resumedState, EncodeLengthSite.emittedState,
-      EncodeLengthSite.counter, EncodeLengthSite.digit, EncodeLengthSite.value, Arm64.Reg.x11,
+      EncodeLengthSite.counter, EncodeLengthSite.digit, EncodeLengthSite.value, Arm64.Reg.x11, Arm64.Reg.x3, Arm64.Reg.x4,
       regMem, nvMem] <;> rfl
 
 end Rlp.ARM64
