@@ -30,9 +30,8 @@ jobs:
         with:
           path: |
             .lake/packages/asm-crypto/.lake/build
-            .lake/packages/arm64/.lake/build
             .lake/packages/x86lean/.lake/build
-            .lake/packages/sail-riscv-lean/.lake/build
+            .lake/packages/Sail/.lake/build
           key: proof-development-RISCV64-v1-${{ hashFiles('lake-manifest.json','lean-toolchain') }}
       - name: Restore incremental proof build
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
@@ -43,16 +42,15 @@ jobs:
       - name: Elaborate the selected proof modules
         run: |
           set -o pipefail
-          lake build RlpProofs.RISCV64.EncodeSizeExecution 2>&1 | tee "$RUNNER_TEMP/proof-build.log"
+          lake build RlpProofs.RISCV64.EncodeSizeCPU 2>&1 | tee "$RUNNER_TEMP/proof-build.log"
       - name: Save compiled dependencies
         if: always() && !cancelled()
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: |
             .lake/packages/asm-crypto/.lake/build
-            .lake/packages/arm64/.lake/build
             .lake/packages/x86lean/.lake/build
-            .lake/packages/sail-riscv-lean/.lake/build
+            .lake/packages/Sail/.lake/build
           key: proof-development-RISCV64-v1-${{ hashFiles('lake-manifest.json','lean-toolchain') }} 
       - name: Retain completed proof modules for the next snapshot
         if: always() && !cancelled()
