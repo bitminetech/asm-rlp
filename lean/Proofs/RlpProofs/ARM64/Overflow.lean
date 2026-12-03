@@ -126,11 +126,11 @@ theorem CarrySite.trace (site : CarrySite) {P : Addr → Prop} {base ret : Addr}
 /-- Each overflow guard executes the recorded ADDS and conditional branch. The
 decision comes from the live input registers and the real architectural carry
 flag, and the two instructions preserve memory. -/
-theorem CarrySite.step (site : CarrySite) {base : Addr} {state : Arm64.State}
+theorem CarrySite.step_with_vectors (site : CarrySite) {base : Addr} {state : Arm64.State}
     (pc : state.pc = base + BitVec.ofNat 64 site.offset)
     (loaded : (program base).CodeLoaded state.mem) (running : state.status = .Running) :
     ∃ after, Arm64.Steps (program base) state after ∧ after.mem = state.mem ∧
-      after.status = .Running ∧ after.sp = state.sp ∧
+      after.status = .Running ∧ after.sp = state.sp ∧ after.vregs = state.vregs ∧
       after.regs = (state.writeReg64 site.destination
         (state.readReg64 site.leftRegister + site.right state)).regs ∧
       after.pc = (if 2 ^ 64 ≤ (state.readReg64 site.leftRegister).toNat + (site.right state).toNat
@@ -200,8 +200,35 @@ theorem CarrySite.step (site : CarrySite) {base : Addr} {state : Arm64.State}
       change base + (BitVec.ofNat 64 (site.offset + 4) + BitVec.ofNat 64 4) = _
       rw [← BitVec.ofNat_add]
 
+  have vectors : after.vregs = state.vregs := by
+    have beforeBranch : added.vregs = state.vregs := by cases state; rfl
+    have afterBranch : after.vregs = added.vregs := by
+      change (if Arm64.ConditionHolds .CS added.pstate then added.setPC (added.pc + site.displacement)
+        else added.advancePC).vregs = added.vregs
+      split <;> cases added <;> rfl
+    exact afterBranch.trans beforeBranch
   obtain ⟨memory, active, stack, regs, next⟩ := physical
-  exact ⟨after, .step first (.step second (.refl _)), memory, active, stack, regs, next,
+  exact ⟨after, .step first (.step second (.refl _)), memory, active, stack, vectors, regs, next,
     fun {_ _} code => site.trace pc loaded running code⟩
+
+/-- Each overflow guard executes the recorded ADDS and conditional branch. The
+decision comes from the live input registers and the real architectural carry
+flag, and the two instructions preserve memory. -/
+theorem CarrySite.step (site : CarrySite) {base : Addr} {state : Arm64.State}
+    (pc : state.pc = base + BitVec.ofNat 64 site.offset)
+    (loaded : (program base).CodeLoaded state.mem) (running : state.status = .Running) :
+    ∃ after, Arm64.Steps (program base) state after ∧ after.mem = state.mem ∧
+      after.status = .Running ∧ after.sp = state.sp ∧
+      after.regs = (state.writeReg64 site.destination
+        (state.readReg64 site.leftRegister + site.right state)).regs ∧
+      after.pc = (if 2 ^ 64 ≤ (state.readReg64 site.leftRegister).toNat + (site.right state).toNat
+        then base + BitVec.ofNat 64 site.overflowOffset else base + BitVec.ofNat 64 (site.offset + 8)) ∧
+      (∀ {P : Addr → Prop} {ret : Addr}, CodeProtected P base →
+        ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 2 ∧
+          (∀ event ∈ trace, event.reads = [] ∧ event.writes = []) ∧
+          trace = scalarEvents base state.sp site.offset 2) := by
+  obtain ⟨after, path, memory, live, sp, _, regs, next, trace⟩ :=
+    site.step_with_vectors pc loaded running
+  exact ⟨after, path, memory, live, sp, regs, next, trace⟩
 
 end Rlp.ARM64

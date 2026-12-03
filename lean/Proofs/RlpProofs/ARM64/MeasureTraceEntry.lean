@@ -145,76 +145,72 @@ private theorem header_valid {r : Region} {n : Nat}
   omega
 
 
-/-- Protect the six actual header retirements from the portable measure
-entry and recover all pointer and count registers used by the loop. -/
-theorem measure_loads_trace_of_entry
+/-- Read the ABI headers at the actual measure entry. The return link can
+belong to another linked routine when invoked by an internal BL. -/
+theorem measure_loads_trace_of_layout
     {items data scratch : Region} {itemsOffset dataOffset : Nat}
-    {records : Array Record} {bytes : ByteArray} {p : Placement} {authority : Authority}
-    {state : Arm64.State}
-    (entry : Rlp.Baseline.Entry target .measure
-      (.measure items data scratch itemsOffset dataOffset records bytes) p authority state) :
-    let P := p.footprint (.measure items data scratch itemsOffset dataOffset records bytes)
-    ∃ after trace, ProtectedPrefix P p.code.base p.returnAddress state trace after ∧
-      trace.length = 6 ∧ MeasureRegisters p.code.base state after ∧ after.vregs = state.vregs ∧
+    {records : Array Record} {bytes : ByteArray} {state : Arm64.State}
+    {P : Addr → Prop} {base ret : Addr}
+    (layout : (Call.measure items data scratch itemsOffset dataOffset records bytes).valid
+      (machineMemory state))
+    (pc : state.pc = base + 0x240) (codeLoaded : (program base).CodeLoaded state.mem)
+    (running : state.status = .Running) (borrowedCode : CodeProtected P base)
+    (arg0 : state.readReg64 .x0 = items.base)
+    (arg1 : state.readReg64 .x1 = data.base)
+    (arg2 : state.readReg64 .x2 = scratch.base)
+    (readable : ∀ addr,
+      (Call.measure items data scratch itemsOffset dataOffset records bytes).inputReadable addr ∨
+      (Call.measure items data scratch itemsOffset dataOffset records bytes).headerReadable addr →
+      state.mem.canRead addr 1 = true)
+    (itemsGrant : ∀ addr, items.Contains addr → P addr)
+    (dataGrant : ∀ addr, data.Contains addr → P addr)
+    (scratchGrant : ∀ addr, scratch.Contains addr → P addr) :
+    ∃ after trace, ProtectedPrefix P base ret state trace after ∧
+      trace.length = 6 ∧ MeasureRegisters base state after ∧ after.vregs = state.vregs ∧
       after.readReg64 .x3 = items.base + BitVec.ofNat 64 itemsOffset ∧
       after.readReg64 .x4 = BitVec.ofNat 64 records.size ∧
       after.readReg64 .x5 = data.base + BitVec.ofNat 64 dataOffset ∧
       after.readReg64 .x6 = BitVec.ofNat 64 scratch.bytes ∧
       (after.readReg64 .x4).toNat = records.size ∧ (after.readReg64 .x6).toNat = scratch.bytes ∧
-      records.size < 2 ^ 59 ∧ CodeProtected P p.code.base ∧
+      records.size < 2 ^ 59 ∧ CodeProtected P base ∧
       (∀ event ∈ trace, event.writes = [] ∧ event.sp = state.sp) ∧
-      trace = measureEntryEvents p.code.base state.sp items.base data.base scratch.base := by
-  obtain ⟨itemsAt, dataAt, _, scratchAt⟩ := entry.2.1
+      trace = measureEntryEvents base state.sp items.base data.base scratch.base := by
+  obtain ⟨itemsAt, dataAt, _, scratchAt⟩ := layout
   obtain ⟨itemsSized, itemsLower, _, itemsSpan, itemsOffsetWord, itemsCount⟩ := itemsAt.1
   obtain ⟨dataSized, dataLower, _, _, dataOffsetWord, _⟩ := dataAt.1
-  have native : NativeEntry _ p authority state := entry.2.2.2.2
-  have placed := entry.2.2.1
-  obtain ⟨codeValid, _, _, _, _, _, _, readable, _⟩ := placed
   have itemsValid := header_valid itemsSized.1 (by omega : 24 ≤ items.bytes)
   have dataValid := header_valid dataSized.1 (by omega : 24 ≤ data.bytes)
   have scratchValid := header_valid scratchAt.1 scratchAt.2.2.1
-  let call := Call.measure items data scratch itemsOffset dataOffset records bytes
-  let P := p.footprint call
-  have borrowedCode : CodeProtected P p.code.base := by
-    intro off hi
-    exact ⟨p.code, by simp [P, Rlp.Baseline.Placement.footprint],
-      caller_region_contains_offset p.code codeValid off (by rw [native.codeSize]; exact hi)⟩
-  have arg0 : state.readReg64 .x0 = items.base :=
-    native.arguments ⟨0, by simp [Call.argumentPointers]⟩
-  have arg1 : state.readReg64 .x1 = data.base :=
-    native.arguments ⟨1, by simp [Call.argumentPointers]⟩
-  have arg2 : state.readReg64 .x2 = scratch.base :=
-    native.arguments ⟨2, by simp [Call.argumentPointers]⟩
   have readsItems (off : Nat) (fits : off + 8 ≤ 24) :
       state.mem.canRead (state.readReg64 .x0 + BitVec.ofNat 64 off) 8 = true := by
     rw [arg0]
     exact caller_region_read _ (Region.mk items.base 24) itemsValid
-      (fun addr h => native.readable addr (readable addr (.inl (.inl (.inl h))))) off 8 fits
+      (fun addr h => readable addr (.inl (.inl (.inl h)))) off 8 fits
   have readsData : state.mem.canRead (state.readReg64 .x1 + 8) 8 = true := by
     rw [arg1]
     exact caller_region_read _ (Region.mk data.base 24) dataValid
-      (fun addr h => native.readable addr (readable addr (.inl (.inr (.inl h))))) 8 8 (by change 8 + 8 ≤ 24; decide)
+      (fun addr h => readable addr (.inl (.inr (.inl h)))) 8 8 (by change 8 + 8 ≤ 24; decide)
   have readsScratch : state.mem.canRead (state.readReg64 .x2) 8 = true := by
     rw [arg2, ← BitVec.add_zero scratch.base]
     exact caller_region_read _ (Region.mk scratch.base 8) scratchValid
-      (fun addr h => native.readable addr (readable addr (.inr (.inl h)))) 0 8 (by change 0 + 8 ≤ 8; decide)
+      (fun addr h => readable addr (.inr h)) 0 8 (by change 0 + 8 ≤ 8; decide)
   have grantItems (off : Nat) (fits : off + 8 ≤ 24) (lane : Nat) (hi : lane < 8) :
       P (state.readReg64 .x0 + BitVec.ofNat 64 off + BitVec.ofNat 64 lane) := by
     rw [arg0, BitVec.add_assoc, ← BitVec.ofNat_add]
-    exact ⟨items, by simp [call, Call.inputs], caller_region_contains_offset items itemsSized.1 _ (by omega)⟩
+    exact itemsGrant _ (caller_region_contains_offset items itemsSized.1 _ (by omega))
   have grantData (lane : Nat) (hi : lane < 8) :
       P (state.readReg64 .x1 + 8 + BitVec.ofNat 64 lane) := by
     rw [arg1, BitVec.add_assoc]
     change P (data.base + (BitVec.ofNat 64 8 + BitVec.ofNat 64 lane))
     rw [← BitVec.ofNat_add]
-    exact ⟨data, by simp [call, Call.inputs], caller_region_contains_offset data dataSized.1 _ (by omega)⟩
+    exact dataGrant _ (caller_region_contains_offset data dataSized.1 _ (by omega))
   have grantScratch (lane : Nat) (hi : lane < 8) :
       P (state.readReg64 .x2 + BitVec.ofNat 64 lane) := by
     rw [arg2]
-    exact ⟨scratch, by simp [call, Call.mutableRegions], caller_region_contains_offset scratch scratchAt.1 _
-      (by have := scratchAt.2.2.1; omega)⟩
+    exact scratchGrant _ (caller_region_contains_offset scratch scratchAt.1 _
+      (by have := scratchAt.2.2.1; omega))
   obtain ⟨s, first, loadPath, loadLen, loaded, vec, loads, loadEvents⟩ :=
-    measure_loads_trace (ret := p.returnAddress) native.pc native.loaded native.status borrowedCode
+    measure_loads_trace (ret := ret) pc codeLoaded running borrowedCode
       (readsItems 8 (by decide)) (readsItems 16 (by decide)) readsData readsScratch
       (grantItems 8 (by decide)) (grantItems 16 (by decide)) grantData grantScratch
   have count : s.readReg64 .x4 = BitVec.ofNat 64 records.size := by
@@ -237,5 +233,41 @@ theorem measure_loads_trace_of_entry
     exact congrArg (data.base + ·) (read_word_at dataOffsetWord)
   exact ⟨s, first, loadPath, loadLen, loaded, vec, itemsPtr, count, dataPtr, scratchWord,
     countNat, scratchNat, countFits, borrowedCode, loads, by simpa [arg0, arg1, arg2] using loadEvents⟩
+
+/-- Protect the six actual header retirements from the portable measure
+entry and recover all pointer and count registers used by the loop. -/
+theorem measure_loads_trace_of_entry
+    {items data scratch : Region} {itemsOffset dataOffset : Nat}
+    {records : Array Record} {bytes : ByteArray} {p : Placement} {authority : Authority}
+    {state : Arm64.State}
+    (entry : Rlp.Baseline.Entry target .measure
+      (.measure items data scratch itemsOffset dataOffset records bytes) p authority state) :
+    let P := p.footprint (.measure items data scratch itemsOffset dataOffset records bytes)
+    ∃ after trace, ProtectedPrefix P p.code.base p.returnAddress state trace after ∧
+      trace.length = 6 ∧ MeasureRegisters p.code.base state after ∧ after.vregs = state.vregs ∧
+      after.readReg64 .x3 = items.base + BitVec.ofNat 64 itemsOffset ∧
+      after.readReg64 .x4 = BitVec.ofNat 64 records.size ∧
+      after.readReg64 .x5 = data.base + BitVec.ofNat 64 dataOffset ∧
+      after.readReg64 .x6 = BitVec.ofNat 64 scratch.bytes ∧
+      (after.readReg64 .x4).toNat = records.size ∧ (after.readReg64 .x6).toNat = scratch.bytes ∧
+      records.size < 2 ^ 59 ∧ CodeProtected P p.code.base ∧
+      (∀ event ∈ trace, event.writes = [] ∧ event.sp = state.sp) ∧
+      trace = measureEntryEvents p.code.base state.sp items.base data.base scratch.base := by
+  let call := Call.measure items data scratch itemsOffset dataOffset records bytes
+  let P := p.footprint call
+  have native : NativeEntry call p authority state := entry.2.2.2.2
+  obtain ⟨codeValid, _, _, _, _, _, _, readable, _⟩ := entry.2.2.1
+  have borrowedCode : CodeProtected P p.code.base := by
+    intro off hi
+    exact ⟨p.code, by simp [P, Rlp.Baseline.Placement.footprint],
+      caller_region_contains_offset p.code codeValid off (by rw [native.codeSize]; exact hi)⟩
+  exact measure_loads_trace_of_layout (ret := p.returnAddress) entry.2.1
+    native.pc native.loaded native.status borrowedCode
+    (native.arguments ⟨0, by change 0 < 3; decide⟩) (native.arguments ⟨1, by change 1 < 3; decide⟩)
+    (native.arguments ⟨2, by change 2 < 3; decide⟩)
+    (fun addr h => native.readable addr (readable addr (by rcases h with inp | head; exacts [.inl inp, .inr (.inl head)])))
+    (fun addr h => ⟨items, by simp [call, Call.inputs], h⟩)
+    (fun addr h => ⟨data, by simp [call, Call.inputs], h⟩)
+    (fun addr h => ⟨scratch, by simp [call, Call.mutableRegions], h⟩)
 
 end Rlp.ARM64

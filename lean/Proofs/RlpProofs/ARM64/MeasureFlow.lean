@@ -212,17 +212,17 @@ theorem protected_measure_path_frame {P : Addr → Prop} {base link : Addr} {s t
     · obtain ⟨off, valid, site, fetch, stack⟩ := all e later
       exact ⟨off, valid, site, fetch, stack.trans sp⟩
 
-theorem protected_measure_path_unwritten {P : Addr → Prop} {base link : Addr} {s t : Arm64.State}
+theorem protected_measure_path_unwritten_cell {P : Addr → Prop} {base link : Addr} {s t : Arm64.State}
     {trace : List Rlp.Baseline.Event} (path : ProtectedPath P base link s trace t)
     {off : Nat} (inside : off ∈ measureOffsets) (site : s.pc = base + BitVec.ofNat 64 off)
     (sameLink : s.readReg64 .x30 = link) (address : Addr) (noWrite : address ∉ trace.flatMap (·.writes)) :
-    t.mem.read8 address = s.mem.read8 address := by
+    t.mem.cells address = s.mem.cells address := by
   induction path generalizing off with
   | finish one _ =>
     obtain ⟨decoded, _, _, _, _⟩ := protected_measure_step inside site sameLink one
     have kept := (from_image inside decoded).1
     rw [retire_evaluates one]
-    exact measure_frame_class_unwritten kept base _ address (by simpa using noWrite)
+    exact measure_frame_class_unwritten_cell kept base _ address (by simpa using noWrite)
   | more one continues _ ih =>
     obtain ⟨decoded, regs, _, _, next⟩ := protected_measure_step inside site sameLink one
     obtain ⟨target, inTarget, targetSite⟩ := next continues
@@ -230,7 +230,32 @@ theorem protected_measure_path_unwritten {P : Addr → Prop} {base link : Addr} 
     have here : address ∉ _ := fun h => noWrite (List.mem_append.mpr (Or.inl h))
     have later : address ∉ _ := fun h => noWrite (List.mem_append.mpr (Or.inr h))
     exact (ih inTarget targetSite ((nonvolatile_link regs).trans sameLink) later).trans
-      (by rw [retire_evaluates one]; exact measure_frame_class_unwritten kept base _ address here)
+      (by rw [retire_evaluates one]; exact measure_frame_class_unwritten_cell kept base _ address here)
+
+theorem protected_measure_path_unwritten {P : Addr → Prop} {base link : Addr} {s t : Arm64.State}
+    {trace : List Rlp.Baseline.Event} (path : ProtectedPath P base link s trace t)
+    {off : Nat} (inside : off ∈ measureOffsets) (site : s.pc = base + BitVec.ofNat 64 off)
+    (sameLink : s.readReg64 .x30 = link) (address : Addr) (noWrite : address ∉ trace.flatMap (·.writes)) :
+    t.mem.read8 address = s.mem.read8 address := by
+  simp only [Arm64.Memory.read8, protected_measure_path_unwritten_cell path inside site sameLink address noWrite]
+
+theorem protected_measure_path_readable {P : Addr → Prop} {base link : Addr} {s t : Arm64.State}
+    {trace : List Rlp.Baseline.Event} (path : ProtectedPath P base link s trace t)
+    {off : Nat} (inside : off ∈ measureOffsets) (site : s.pc = base + BitVec.ofNat 64 off)
+    (sameLink : s.readReg64 .x30 = link) (address : Addr) (count : Nat)
+    (readable : s.mem.canRead address count = true) :
+    t.mem.canRead address count = true := by
+  induction path generalizing off with
+  | finish one _ =>
+    obtain ⟨decoded, _, _, _, _⟩ := protected_measure_step inside site sameLink one
+    rw [retire_evaluates one]
+    exact measure_frame_class_readable (from_image inside decoded).1 base _ address count readable
+  | more one continues _ ih =>
+    obtain ⟨decoded, regs, _, _, next⟩ := protected_measure_step inside site sameLink one
+    obtain ⟨target, inTarget, targetSite⟩ := next continues
+    apply ih inTarget targetSite ((nonvolatile_link regs).trans sameLink)
+    rw [retire_evaluates one]
+    exact measure_frame_class_readable (from_image inside decoded).1 base _ address count readable
 
 set_option maxRecDepth 16384 in
 theorem protected_measure_path_profile {P : Addr → Prop} {base link : Addr} {s t : Arm64.State}

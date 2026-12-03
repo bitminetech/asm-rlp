@@ -7,6 +7,98 @@ namespace Rlp.ARM64
 open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
 open Crypto.Baseline (Region Authority)
 
+/-- The measure loop borrows the declared input regions and scratch slots.
+This interface also applies when the caller is another linked routine. -/
+theorem measure_loop_memory_of_layout
+    {items data scratch : Region} {itemsOffset dataOffset : Nat}
+    {records : Array Record} {bytes : ByteArray} {state : Arm64.State} {P : Addr → Prop}
+    (layout : (Call.measure items data scratch itemsOffset dataOffset records bytes).valid (machineMemory state))
+    (capacity : scratchSize records.size ≤ scratch.bytes)
+    (apartItems : scratch.Disjoint items)
+    (apartData : scratch.Disjoint data)
+    (inputRead : ∀ a, (Call.measure items data scratch itemsOffset dataOffset records bytes).inputReadable a →
+      state.mem.canRead a 1 = true)
+    (scratchRead : ∀ a, scratch.Contains a → state.mem.canRead a 1 = true)
+    (scratchWrite : ∀ a, scratch.Contains a → state.mem.canWrite a 1 = true)
+    (itemsGrant : ∀ a, items.Contains a → P a)
+    (dataGrant : ∀ a, data.Contains a → P a)
+    (scratchGrant : ∀ a, scratch.Contains a → P a) :
+    MeasureLoopMemory items.base (data.base + BitVec.ofNat 64 dataOffset) scratch itemsOffset
+      records bytes state.mem ∧
+    (∀ i, i < records.size → ∀ lane, lane < 32 →
+      ¬scratch.Contains (items.base + BitVec.ofNat 64 (itemsOffset + 32 * i + lane))) ∧
+    (∀ i, i < records.size → (recordAt records i).kind = .bytes →
+      (recordAt records i).length = 1 →
+      ¬scratch.Contains (data.base + BitVec.ofNat 64 dataOffset +
+        BitVec.ofNat 64 (recordAt records i).offset)) ∧
+    MeasureIterationGrants P
+      items.base (data.base + BitVec.ofNat 64 dataOffset) scratch itemsOffset records := by
+  obtain ⟨itemsAt, bytesAt, wf, sizedScratch⟩ := layout
+  obtain ⟨⟨itemsSized, _, _, itemsFits, _, _⟩, itemsWords⟩ := itemsAt
+  obtain ⟨⟨dataSized, _, _, dataFits, _, _⟩, dataBytes⟩ := bytesAt
+  have dataIndex (i : Nat) (inside : i < records.size)
+      (kind : (recordAt records i).kind = .bytes) (one : (recordAt records i).length = 1) :
+      (recordAt records i).offset < bytes.size := by
+    have span := (wf.record i inside).2.2
+    rw [kind] at span
+    have := span.2
+    omega
+  have regionItem : (Region.mk (items.base + BitVec.ofNat 64 itemsOffset) (32 * records.size)).Valid :=
+    (subregion itemsSized.1 itemsFits (by have := wf.nonempty; omega)).1
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
+  · intro i inside
+    have value := itemsWords ⟨i, inside⟩
+    simpa [machineMemory, recordAt, Array.getElem?_eq_getElem inside] using value
+  · intro i inside lane member
+    have laneFits : lane + 8 ≤ 32 := by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+      rcases member with rfl | rfl | rfl | rfl <;> decide
+    change state.mem.canRead (items.base + BitVec.ofNat 64 (itemsOffset + 32 * i + lane)) 8 = true
+    rw [Nat.add_assoc, BitVec.ofNat_add, ← BitVec.add_assoc]
+    apply caller_region_read _ _ regionItem _ (32 * i + lane) 8 (by change 32 * i + lane + 8 ≤ 32 * records.size; omega)
+    intro a contained
+    exact inputRead a (.inl (.inr contained))
+  · intro i inside kind one
+    have byteInside := dataIndex i inside kind one
+    let j := (recordAt records i).offset
+    have regionData : (Region.mk (data.base + BitVec.ofNat 64 dataOffset) (1 * bytes.size)).Valid :=
+      (subregion dataSized.1 dataFits (by omega)).1
+    change state.mem.canRead (data.base + BitVec.ofNat 64 dataOffset + BitVec.ofNat 64 j) 1 = true ∧
+      (state.mem.read8 (data.base + BitVec.ofNat 64 dataOffset + BitVec.ofNat 64 j)).toNat = bytes[j]!.toNat
+    constructor
+    · have contains := caller_region_contains_offset _ regionData j (by change j < 1 * bytes.size; dsimp [j]; omega)
+      exact inputRead _ (.inr (.inr contains))
+    · have value := dataBytes ⟨j, byteInside⟩
+      rw [BitVec.add_assoc, ← BitVec.ofNat_add, getElem!_pos bytes j byteInside]
+      exact congrArg BitVec.toNat value
+  · intro i inside
+    exact caller_region_read _ scratch sizedScratch.1
+      scratchRead (8 + 8 * i) 8
+      (by unfold scratchSize at capacity; omega)
+  · intro i inside
+    exact caller_region_write _ scratch sizedScratch.1
+      scratchWrite (8 + 8 * i) 8
+      (by unfold scratchSize at capacity; omega)
+  · intro i inside lane laneFits h
+    exact apartItems _ ⟨h, caller_region_contains_offset _ itemsSized.1 _ (by omega)⟩
+  · intro i inside kind one h
+    have byteInside := dataIndex i inside kind one
+    apply apartData _ ⟨h, ?_⟩
+    rw [BitVec.add_assoc, ← BitVec.ofNat_add]
+    exact caller_region_contains_offset _ dataSized.1 _ (by omega)
+  · constructor
+    · intro i inside lane laneFits
+      exact itemsGrant _ (caller_region_contains_offset items itemsSized.1 _ (by omega))
+    · intro i inside lane laneFits
+      exact scratchGrant _ (caller_region_contains_offset scratch sizedScratch.1 _
+        (by unfold scratchSize at capacity; omega))
+    · intro i inside kind one
+      have byteInside := dataIndex i inside kind one
+      apply dataGrant
+      rw [BitVec.add_assoc, ← BitVec.ofNat_add]
+      exact caller_region_contains_offset data dataSized.1 _ (by omega)
+
+
 /-- Caller permissions and the portable layout provide the exact loop reads
 and writes, along with separation from the scratch stores. -/
 theorem measure_loop_memory_of_entry
@@ -26,81 +118,22 @@ theorem measure_loop_memory_of_entry
         BitVec.ofNat 64 (recordAt records i).offset)) ∧
     MeasureIterationGrants (place.footprint (.measure items data scratch itemsOffset dataOffset records bytes))
       items.base (data.base + BitVec.ofNat 64 dataOffset) scratch itemsOffset records := by
-  obtain ⟨itemsAt, bytesAt, wf, sizedScratch⟩ := entry.2.1
-  obtain ⟨⟨itemsSized, _, _, itemsFits, _, _⟩, itemsWords⟩ := itemsAt
-  obtain ⟨⟨dataSized, _, _, dataFits, _, _⟩, dataBytes⟩ := bytesAt
   have native : NativeEntry _ place authority state := entry.2.2.2.2
-  have placed := entry.2.2.1
-  obtain ⟨_, _, _, _, _, separation, _, readable, writable⟩ := placed
+  obtain ⟨_, _, _, _, _, separation, _, readable, writable⟩ := entry.2.2.1
   have separated := separation.2
   have apartItems : scratch.Disjoint items :=
     separated scratch (by simp [Call.mutableRegions]) items (by simp [Call.inputs])
   have apartData : scratch.Disjoint data :=
     separated scratch (by simp [Call.mutableRegions]) data (by simp [Call.inputs])
-  have dataIndex (i : Nat) (inside : i < records.size)
-      (kind : (recordAt records i).kind = .bytes) (one : (recordAt records i).length = 1) :
-      (recordAt records i).offset < bytes.size := by
-    have span := (wf.record i inside).2.2
-    rw [kind] at span
-    have := span.2
-    omega
-  have regionItem : (Region.mk (items.base + BitVec.ofNat 64 itemsOffset) (32 * records.size)).Valid :=
-    (subregion itemsSized.1 itemsFits (by have := wf.nonempty; omega)).1
-  have scratchRead (a : Addr) (h : scratch.Contains a) := writable a (.inr ⟨scratch, by simp [Call.mutableRegions], h⟩)
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
-  · intro i inside
-    have value := itemsWords ⟨i, inside⟩
-    simpa [machineMemory, recordAt, Array.getElem?_eq_getElem inside] using value
-  · intro i inside lane member
-    have laneFits : lane + 8 ≤ 32 := by
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-      rcases member with rfl | rfl | rfl | rfl <;> decide
-    change state.mem.canRead (items.base + BitVec.ofNat 64 (itemsOffset + 32 * i + lane)) 8 = true
-    rw [Nat.add_assoc, BitVec.ofNat_add, ← BitVec.add_assoc]
-    apply caller_region_read _ _ regionItem _ (32 * i + lane) 8 (by change 32 * i + lane + 8 ≤ 32 * records.size; omega)
-    intro a contained
-    exact native.readable a (readable a (.inl (.inl (.inr contained))))
-  · intro i inside kind one
-    have byteInside := dataIndex i inside kind one
-    let j := (recordAt records i).offset
-    have regionData : (Region.mk (data.base + BitVec.ofNat 64 dataOffset) (1 * bytes.size)).Valid :=
-      (subregion dataSized.1 dataFits (by omega)).1
-    change state.mem.canRead (data.base + BitVec.ofNat 64 dataOffset + BitVec.ofNat 64 j) 1 = true ∧
-      (state.mem.read8 (data.base + BitVec.ofNat 64 dataOffset + BitVec.ofNat 64 j)).toNat = bytes[j]!.toNat
-    constructor
-    · have contains := caller_region_contains_offset _ regionData j (by change j < 1 * bytes.size; dsimp [j]; omega)
-      exact native.readable _ (readable _ (.inl (.inr (.inr contains))))
-    · have value := dataBytes ⟨j, byteInside⟩
-      rw [BitVec.add_assoc, ← BitVec.ofNat_add, getElem!_pos bytes j byteInside]
-      exact congrArg BitVec.toNat value
-  · intro i inside
-    exact caller_region_read _ scratch sizedScratch.1
-      (fun a h => native.readable a (scratchRead a h).1) (8 + 8 * i) 8
-      (by unfold scratchSize at capacity; omega)
-  · intro i inside
-    exact caller_region_write _ scratch sizedScratch.1
-      (fun a h => native.writable a (scratchRead a h).2) (8 + 8 * i) 8
-      (by unfold scratchSize at capacity; omega)
-  · intro i inside lane laneFits h
-    exact apartItems _ ⟨h, caller_region_contains_offset _ itemsSized.1 _ (by omega)⟩
-  · intro i inside kind one h
-    have byteInside := dataIndex i inside kind one
-    apply apartData _ ⟨h, ?_⟩
-    rw [BitVec.add_assoc, ← BitVec.ofNat_add]
-    exact caller_region_contains_offset _ dataSized.1 _ (by omega)
-  · constructor
-    · intro i inside lane laneFits
-      exact ⟨items, by simp [Call.inputs],
-        caller_region_contains_offset items itemsSized.1 _ (by omega)⟩
-    · intro i inside lane laneFits
-      exact ⟨scratch, by simp [Call.mutableRegions],
-        caller_region_contains_offset scratch sizedScratch.1 _ (by unfold scratchSize at capacity; omega)⟩
-    · intro i inside kind one
-      have byteInside := dataIndex i inside kind one
-      refine ⟨data, by simp [Call.inputs], ?_⟩
-      rw [BitVec.add_assoc, ← BitVec.ofNat_add]
-      exact caller_region_contains_offset data dataSized.1 _ (by omega)
-
+  have writeGrant (a : Addr) (h : scratch.Contains a) :=
+    writable a (.inr ⟨scratch, by simp [Call.mutableRegions], h⟩)
+  exact measure_loop_memory_of_layout entry.2.1 capacity apartItems apartData
+    (fun a h => native.readable a (readable a (.inl h)))
+    (fun a h => native.readable a (writeGrant a h).1)
+    (fun a h => native.writable a (writeGrant a h).2)
+    (fun a h => ⟨items, by simp [Call.inputs], h⟩)
+    (fun a h => ⟨data, by simp [Call.inputs], h⟩)
+    (fun a h => ⟨scratch, by simp [Call.mutableRegions], h⟩)
 
 /-- The actual entry loads and successful capacity check initialize the reverse
 loop with the caller's model-backed pointers and preserved input bytes. -/
