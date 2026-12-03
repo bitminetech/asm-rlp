@@ -23,9 +23,9 @@ theorem encode_payload_slice_byte {data : ByteArray} {m : Crypto.Baseline.Memory
 canonical prefix byte because the total includes the one-byte header. -/
 theorem encode_short_list_prefix_spec {payload : Nat} (short : payload < 56) :
     lengthPrefix .list payload = .ok ⟨#[UInt8.ofNat (payload + 1 + 0xbf)]⟩ := by
-  simp [lengthPrefix, PayloadKind.offset, if_pos short, Nat.add_comm 192]
-  congr 2
-  omega
+  rw [lengthPrefix, if_pos short]
+  change Except.ok (⟨#[UInt8.ofNat (192 + payload)]⟩ : ByteArray) = _
+  rw [show 192 + payload = payload + 1 + 0xbf by omega]
 
 theorem encode_short_bytes_prefix_spec {payload : Nat} (short : payload < 56) :
     lengthPrefix .bytes payload = .ok ⟨#[UInt8.ofNat (payload + 0x80)]⟩ := by
@@ -35,6 +35,6 @@ theorem encode_long_prefix_spec (kind : PayloadKind) {payload : Nat}
     (long : 56 ≤ payload) (fits : payload < 2^64) :
     lengthPrefix kind payload = .ok
       (⟨#[UInt8.ofNat (kind.offset + 55 + byteLength payload)]⟩ ++ bigEndian payload) := by
-  simp [lengthPrefix, if_neg (Nat.not_lt_of_ge long), if_pos fits, bigEndian, ByteArray.size]
+  simp [lengthPrefix, if_neg (Nat.not_lt_of_ge long), bigEndian, ByteArray.size, show payload < 18446744073709551616 from fits]
 
 end Rlp.ARM64

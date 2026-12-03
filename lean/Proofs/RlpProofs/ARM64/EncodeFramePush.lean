@@ -16,6 +16,23 @@ def encodeFramePushed (s : Arm64.State) : Arm64.State :=
 private theorem pushWith_running {s : Arm64.State} (memory : Arm64.Memory) (stack : Addr)
     (live : s.status = .Running) : (pushWith s memory stack).status = .Running := live
 
+private theorem pushWith_facts (s : Arm64.State) (memory : Arm64.Memory) (stack : Addr) :
+    (pushWith s memory stack).sp = stack ∧ (pushWith s memory stack).pc = s.pc + 4#64 ∧
+      (pushWith s memory stack).mem = memory ∧ (pushWith s memory stack).status = s.status :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+theorem encodeFramePushed_facts (s : Arm64.State) :
+    (encodeFramePushed s).sp = encodeStack s ∧ (encodeFramePushed s).pc = s.pc + 4#64 ∧
+      (encodeFramePushed s).mem = encodeInitialFrame s ∧ (encodeFramePushed s).status = s.status :=
+  pushWith_facts s (encodeInitialFrame s) (encodeStack s)
+
+theorem encodeFramePushed_writable (s : Arm64.State) (addr : Addr) (n : Nat) :
+    (encodeFramePushed s).mem.canWrite addr n = s.mem.canWrite addr n := by
+  rw [(encodeFramePushed_facts s).2.2.1]
+  simp only [encodeInitialFrame, writePair, canWrite_writeSized]
+  change ((s.mem.writeSized .X64 _ _).writeSized .X64 _ _).canWrite addr n = _
+  simp only [canWrite_writeSized]
+
 private def encodePush : Arm64.Instr := .stp .W64 .x29 .x30 (.PreIndex .sp (-48#64))
 
 set_option maxRecDepth 8192 in
@@ -57,6 +74,11 @@ theorem encode_push_frame {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   have keep0 := codeLoaded_writeSized (prog := program base) mapped .X64 (encodeStack s) (s.readReg64 .x29) write0
   have keep8 := codeLoaded_writeSized (prog := program base) keep0 .X64 (encodeStack s + 8#64)
     (s.readReg64 .x30) (by simpa only [canWrite_writeSized] using write8)
-  exact ⟨.next retirement rfl (.empty _), keep8⟩
+  refine ⟨.next retirement rfl (.empty _), ?_⟩
+  rw [(encodeFramePushed_facts s).2.2.1]
+  change (program base).CodeLoaded
+    ((s.mem.writeSized .X64 (encodeStack s) (s.readReg64 .x29)).writeSized .X64
+      (encodeStack s + 8#64) (s.readReg64 .x30))
+  exact keep8
 
 end Rlp.ARM64
