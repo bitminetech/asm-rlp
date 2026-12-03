@@ -75,7 +75,8 @@ theorem encode_scheduled_result
     · intro a written
       obtain ⟨i,lane,whereAt,value⟩ := scratchEffects.value a written
       exact ⟨i,lane,whereAt,(kept a (ownScratch a (scratchWritten a written))).trans value⟩
-  have top : state.sp = p.stack.base+48#64 := by rw [native.stackTop, entry.2.2.2.1]
+  have stackSize : p.stack.bytes = 48 := entry.2.2.2.1
+  have top : state.sp = p.stack.base+48#64 := by rw [native.stackTop, stackSize] <;> rfl
   have safe : Rlp.Baseline.SafeTrace call p authority [] trace :=
     path.wrapper_safety entry.2.2.1 native.codeSize
       (observations.symm ▸ encode_access_trace entry measureEvents access effects)

@@ -63,11 +63,16 @@ theorem encode_serial
     obtain ⟨wire, exactWire, located⟩ := inside
     have layoutOut := result
     rw [Call.resultAt, exactWire] at layoutOut
-    have room : 24+wire.size ≤ output.bytes := layoutOut.2.1.2.2.2.1
+    have room : 24+wire.size ≤ output.bytes := by
+      simpa only [Nat.one_mul] using layoutOut.2.1.2.2.2.1
     apply (subregion (start := 8) (len := 16+wire.size) outValid (by omega) (by omega)).2
     exact located
   have wroteOnlyOutput (a : Addr) (outside : ¬output.Contains a) :
       body.mem.read8 a = measured.mem.read8 a := bodyOutput a (fun h => outside (footprintOut h))
+  have measuredByte (a : Addr) (outside : ¬scratch.Contains a) :
+      measured.mem.read8 a = callee.mem.read8 a := by
+    have exactCells : measured.mem.cells a = callee.mem.cells a := cells a outside
+    simp only [Arm64.Memory.read8, exactCells]
   have finalSP : body.sp = p.stack.base := bodySP.trans (measuredSP.trans stackBase)
   obtain ⟨calleeMem, calleeSP, calleeVectors, _, _, _, _, _, _, _, _, calleeRegs⟩ :=
     encode_entry_facts state p.code.base
@@ -80,7 +85,7 @@ theorem encode_serial
       body.mem.read8 (body.sp+BitVec.ofNat 64 i) = callee.mem.read8 (body.sp+BitVec.ofNat 64 i) := by
     have h := frame i fits
     rw [wroteOnlyOutput _ (fun hout => stackOut _ ⟨h,hout⟩)]
-    simp only [Arm64.Memory.read8, cells _ (fun hs => stackScratch _ ⟨h,hs⟩)]
+    exact measuredByte _ (fun hs => stackScratch _ ⟨h,hs⟩)
   have stackRead (i : Nat) (fits : i+8 ≤ 48) : body.mem.canRead (body.sp+BitVec.ofNat 64 i) 8 = true := by
     apply bodyReadable
     apply readable
@@ -88,7 +93,7 @@ theorem encode_serial
     rw [calleeMem, finalSP]
     apply encode_frame_readable
     exact caller_region_read state.mem p.stack stackValid
-      (fun a h => native.readable a (read a (.inr h))) i 8 (by omega)
+      (fun a h => native.readable a (read a (.inr (.inr h)))) i 8 (by omega)
   have stackReads (off : Addr) (listed : off ∈ [0#64, 8#64, 16#64, 24#64, 32#64, 40#64]) :
       body.mem.canRead (body.sp+off) 8 = true := by
     simp only [List.mem_cons,List.not_mem_nil,or_false] at listed
@@ -106,11 +111,18 @@ theorem encode_serial
   have reg (i : BitVec 5) (lo : 18 ≤ i.toNat)
       (a : i ≠ 19#5) (b : i ≠ 20#5) (c : i ≠ 21#5) (d : i ≠ 22#5) (e : i ≠ 29#5) (f : i ≠ 30#5) :
       body.readReg64 (.gpr i) = state.readReg64 (.gpr i) := by
+    by_cases zero : i = 31#5
+    · subst i
+      rfl
     have lt := i.isLt
+    have below : i.toNat < 31 := by
+      have ne : i.toNat ≠ 31 := fun h => zero (BitVec.eq_of_toNat_eq h)
+      omega
     let k : Fin 13 := ⟨i.toNat-18, by omega⟩
     have index : BitVec.ofNat 5 (18+k.val) = i := by
       have exactIndex : 18+k.val = i.toNat := by dsimp [k]; omega
-      rw [exactIndex, BitVec.ofNat_toNat]
+      rw [exactIndex]
+      simpa only [BitVec.setWidth_eq] using BitVec.ofNat_toNat 5 i
     have equal := congrFun (bodyRegs.trans measuredRegs) k
     change body.readReg64 (.gpr (BitVec.ofNat 5 (18+k.val))) =
       callee.readReg64 (.gpr (BitVec.ofNat 5 (18+k.val))) at equal
@@ -146,14 +158,11 @@ theorem encode_serial
     rfl
   · intro a outsideStack outsideScratch outsideOut
     rw [mem, wroteOnlyOutput a outsideOut]
-    have same : measured.mem.read8 a = callee.mem.read8 a := by
-      simp only [Arm64.Memory.read8, cells a outsideScratch]
-    exact same.trans (beforeFrame a outsideStack)
+    exact (measuredByte a outsideScratch).trans (beforeFrame a outsideStack)
   · intro a inside untouched
     rw [mem, bodyOutput a untouched]
-    have same : measured.mem.read8 a = callee.mem.read8 a := by
-      simp only [Arm64.Memory.read8, cells a (fun h => scratchOut a ⟨h,inside⟩)]
-    exact same.trans (beforeFrame a (fun h => stackOut a ⟨h,inside⟩))
+    exact (measuredByte a (fun h => scratchOut a ⟨h,inside⟩)).trans
+      (beforeFrame a (fun h => stackOut a ⟨h,inside⟩))
   · have actual : StoredMeasureWords scratch records bytes final middle := by
       intro a wrote
       obtain ⟨i,lane,position,original⟩ := measureWords a wrote
