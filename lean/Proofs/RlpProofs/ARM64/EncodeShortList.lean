@@ -14,7 +14,9 @@ theorem encode_short_list_write {P : Addr → Prop} {base ret : Addr} {s : Arm64
     ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length = 3 ∧
       after.pc = base + 0x4fc#64 ∧ (program base).CodeLoaded after.mem ∧ after.status = .Running ∧
       after.readReg64 .x11 = s.readReg64 .x11 + 1#64 ∧
-      ByteDelta s.mem after.mem (s.readReg64 .x11) ⟨#[headerByte]⟩ := by
+      ByteDelta s.mem after.mem (s.readReg64 .x11) ⟨#[headerByte]⟩ ∧
+      CopyKeepsLoop s after ∧ (∀ a n, after.mem.canWrite a n = s.mem.canWrite a n) ∧
+      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) := by
   let value := s.readReg64 .x4 + 0xbf#64
   let byte := value.truncate 8
   let formed := (s.writeReg64 .x5 value).advancePC
@@ -47,6 +49,19 @@ theorem encode_short_list_write {P : Addr → Prop} {base ret : Addr} {s : Arm64
   have mappedAfter : (program base).CodeLoaded after.mem := by
     have mem : after.mem = stored.mem := memory
     exact mem.symm ▸ loaded
-  exact ⟨after, _, step.append branch, rfl, rfl, mappedAfter, status.trans running, cursor, byteEffect⟩
+  have keeps1 : CopyKeepsLoop s formed :=
+    (copy_loop_write_kept s 5 _ (by decide)).trans (copy_loop_advance_kept _)
+  have keeps2 : CopyKeepsLoop formed stored :=
+    ((copy_loop_mem_kept formed _).trans (copy_loop_write_kept _ 11 _ (by decide))).trans
+      (copy_loop_advance_kept _)
+  have keeps3 : CopyKeepsLoop stored after := copy_loop_pc_kept _ _
+  refine ⟨after, _, step.append branch, rfl, rfl, mappedAfter, status.trans running, cursor,
+    byteEffect, (keeps1.trans keeps2).trans keeps3, ?_, ?_⟩
+  · intro a n
+    rw [show after.mem = _ from memory]
+    exact canWrite_writeSized s.mem .B8 addr value a n
+  · intro a n read
+    rw [show after.mem = _ from memory]
+    exact canRead_write8 _ _ _ _ _ read
 
 end Rlp.ARM64

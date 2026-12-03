@@ -112,7 +112,10 @@ theorem encode_entry_facts (s : Arm64.State) (base : Addr) :
   change writePair (writePair (encodeInitialFrame s) (encodeStack s + 16#64)
       (fp.readReg64 .x19) (fp.readReg64 .x20)) (encodeStack s + 32#64)
       (args.readReg64 .x21) (args.readReg64 .x22) = _
-  rw [fp_keep 19 (by decide), fp_keep 20 (by decide), arg_keep 21 (by decide), arg_keep 22 (by decide)]
+  rw [show fp.readReg64 .x19 = s.readReg64 .x19 from fp_keep 19 (by decide),
+    show fp.readReg64 .x20 = s.readReg64 .x20 from fp_keep 20 (by decide),
+    show args.readReg64 .x21 = s.readReg64 .x21 from arg_keep 21 (by decide),
+    show args.readReg64 .x22 = s.readReg64 .x22 from arg_keep 22 (by decide)]
   rfl
 
 end Rlp.ARM64

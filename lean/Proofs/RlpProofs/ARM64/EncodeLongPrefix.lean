@@ -37,7 +37,8 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
       ByteDelta s.mem after.mem (s.readReg64 .x11) expected ∧
       after.readReg64 .x3 = s.readReg64 .x3 ∧ after.readReg64 .x4 = s.readReg64 .x4 ∧
       (∀ a n, after.mem.canWrite a n = s.mem.canWrite a n) ∧
-      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) := by
+      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) ∧
+      CopyKeepsLoop s after := by
   let count := byteLength payload
   let headerByte := UInt8.ofNat (site.kind.offset + 55 + count)
   let addr := s.readReg64 .x11
@@ -103,7 +104,7 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
   have positive : 0 < count := byteLength_pos (by omega)
   have bounded : count ≤ 8 := byteLength_le_of_lt (show payload < 256^8 from fits)
   obtain ⟨after, trail, digits, digitSize, atEnd, liveEnd, mapEnd, endCursor, endValue, endStack,
-    endSIMD, endRegs, exactDigit, untouched, sourceAfter, countAfter, writableAfter, readableAfter⟩ :=
+    endSIMD, endRegs, exactDigit, untouched, sourceAfter, countAfter, writableAfter, readableAfter, preservesLoop⟩ :=
     site.emit_digits (s := initialized) (ret := ret) positive bounded countSet digitPC prefixMapped
       (active.trans running) code canDigit ownDigit
   have byte : raw.truncate 8 = headerByte.toBitVec := by
@@ -155,7 +156,7 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
     have unchanged : initialized.mem = stored.mem := rfl
     exact unchanged.trans changed
   refine ⟨after, _, (lead.append init).append digits, by simp [digitSize]; omega,
-    atEnd, liveEnd, mapEnd, ?_, result, sourceAfter.trans initialSource, countAfter.trans initialCount, ?_, ?_⟩
+    atEnd, liveEnd, mapEnd, ?_, result, sourceAfter.trans initialSource, countAfter.trans initialCount, ?_, ?_, ?_⟩
   · rw [endCursor, startDigits, BitVec.ofNat_add, BitVec.add_assoc]
   · intro a n
     rw [writableAfter, initialMemory]
@@ -164,5 +165,15 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
     apply readableAfter
     rw [initialMemory]
     exact canRead_write8 _ _ _ _ _ read
+  · have r1 : CopyKeepsLoop s formed :=
+      (copy_loop_write_kept s site.prefixSite.dest _ (by cases site <;> decide)).trans
+        (copy_loop_advance_kept _)
+    have r2 : CopyKeepsLoop formed stored :=
+      ((copy_loop_mem_kept formed _).trans (copy_loop_write_kept _ 11 _ (by decide))).trans
+        (copy_loop_advance_kept _)
+    have r3 : CopyKeepsLoop stored initialized :=
+      (copy_loop_write_kept stored site.counter _ (by cases site <;> decide)).trans
+        (copy_loop_advance_kept _)
+    exact ((r1.trans r2).trans r3).trans preservesLoop
 
 end Rlp.ARM64

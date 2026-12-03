@@ -1,4 +1,5 @@
 import RlpProofs.ARM64.EncodeListAdvance
+import RlpProofs.ARM64.EncodeCopyState
 
 namespace Rlp.ARM64
 open Rlp.Reference Crypto.ARM64.Imported EthLib.Base.ByteOrder
@@ -16,7 +17,8 @@ theorem encode_list_infer {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length ≤ 9*(byteLength payload-guess+1) ∧
       after.pc = base + 0x4e0#64 ∧ after.mem = s.mem ∧ after.status = .Running ∧
       after.readReg64 .x5 = BitVec.ofNat 64 (byteLength payload) ∧
-      after.readReg64 .x6 = BitVec.ofNat 64 payload ∧ after.readReg64 .x11 = s.readReg64 .x11 := by
+      after.readReg64 .x6 = BitVec.ofNat 64 payload ∧ after.readReg64 .x11 = s.readReg64 .x11 ∧
+      CopyKeepsLoop s after := by
   let length := prefixSize payload + payload
   have payloadFit : payload < wordLimit := by omega
   have limit : byteLength payload ≤ 8 := byteLength_le_of_lt (show payload < 256^8 from payloadFit)
@@ -43,6 +45,14 @@ theorem encode_list_infer {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   have cursor : checked.readReg64 .x11 = s.readReg64 .x11 := by
     change candidate.readReg64 .x11 = _
     simp [candidate, one, Arm64.Reg.x11, Arm64.Reg.x6]
+  have keepsCandidate : CopyKeepsLoop s candidate := by
+    have first : CopyKeepsLoop s one :=
+      (copy_loop_write_kept s 6 _ (by decide)).trans (copy_loop_advance_kept _)
+    have second : CopyKeepsLoop one candidate :=
+      (copy_loop_write_kept one 6 _ (by decide)).trans (copy_loop_advance_kept _)
+    exact first.trans second
+  have keepsChecked : CopyKeepsLoop s checked :=
+    (keepsCandidate.trans (copy_loop_flags_kept candidate _)).trans (copy_loop_pc_kept _ _)
   have atLimit : s.readReg64 .x5 = 8#64 ↔ guess = 8 := by
     rw [guessed, ← BitVec.toNat_inj, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
     rfl
@@ -52,7 +62,7 @@ theorem encode_list_infer {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
       rw [atNext]
       exact if_pos (atLimit.mpr full)
     exact ⟨checked, checkTrace, checks, by omega, pcTerminal, sameMem, running,
-      accepted.1 ▸ checkedGuess, accepted.2 ▸ candidateNat, cursor⟩
+      accepted.1 ▸ checkedGuess, accepted.2 ▸ candidateNat, cursor, keepsChecked⟩
   · have notFull : guess < 8 := by omega
     have atCheckFit : checked.pc = base + 0x4cc#64 := by
       rw [atNext]
@@ -81,13 +91,19 @@ theorem encode_list_infer {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
         (tested.setPC target).readReg64 .x11 = s.readReg64 .x11 := by
       change tested.readReg64 .x11 = _
       simpa [tested, shifted, Arm64.Reg.x11, Arm64.Reg.x7] using cursor
+    have keepsTested (target : Addr) : CopyKeepsLoop s (tested.setPC target) := by
+      have stage1 : CopyKeepsLoop checked shifted :=
+        (copy_loop_write_kept checked 7 _ (by decide)).trans (copy_loop_advance_kept _)
+      have stage2 : CopyKeepsLoop shifted tested :=
+        (copy_loop_write_kept shifted 7 _ (by decide)).trans (copy_loop_advance_kept _)
+      exact ((keepsChecked.trans stage1).trans stage2).trans (copy_loop_pc_kept _ _)
     rw [candidateValue] at fit
     by_cases small : length - 1 - guess < 256^guess
     · rw [if_pos small] at fit
       have accepted := encode_list_candidate_exact long payloadFit within (.inr small)
       let finished := tested.setPC (base + 0x4e0#64)
       refine ⟨finished, _, checks.append fit, ?_, rfl, sameMem, running,
-        accepted.1 ▸ unchangedGuess _, accepted.2 ▸ unchangedCandidate _, unchangedCursor _⟩
+        accepted.1 ▸ unchangedGuess _, accepted.2 ▸ unchangedCandidate _, unchangedCursor _, keepsTested _⟩
       simp only [List.length_append, count, List.length_cons, List.length_nil]
       omega
     · rw [if_neg small] at fit
@@ -111,11 +127,13 @@ theorem encode_list_infer {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
         rw [show (rejecting.writeReg64 .x5 (rejecting.readReg64 .x5 + 1#64)).readReg64 .x11 =
           rejecting.readReg64 .x11 by simp [Arm64.Reg.x5, Arm64.Reg.x11]]
         exact unchangedCursor _
-      obtain ⟨finished, tail, remainder, steps, done, same, finalLive, width, rawPayload, finalCursor⟩ :=
+      have keepsAgain : CopyKeepsLoop s again :=
+        ((keepsTested _).trans (copy_loop_write_kept rejecting 5 _ (by decide))).trans (copy_loop_pc_kept _ _)
+      obtain ⟨finished, tail, remainder, steps, done, same, finalLive, width, rawPayload, finalCursor, finalKept⟩ :=
         encode_list_infer (s := again) (guess := guess+1) long totalFit (by omega) (by omega)
           nextTotal nextGuess rfl loaded running code
       refine ⟨finished, _, ((checks.append fit).append advance).append remainder, ?_,
-        done, same.trans sameMem, finalLive, width, rawPayload, finalCursor.trans cursorAgain⟩
+        done, same.trans sameMem, finalLive, width, rawPayload, finalCursor.trans cursorAgain, keepsAgain.trans finalKept⟩
       simp only [List.length_append, count, List.length_cons, List.length_nil]
       omega
 termination_by byteLength payload - guess

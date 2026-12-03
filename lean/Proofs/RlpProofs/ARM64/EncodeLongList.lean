@@ -19,7 +19,10 @@ theorem encode_long_list {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     let header : ByteArray := ⟨#[UInt8.ofNat (247 + byteLength payload)]⟩ ++ bigEndian payload
     ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length ≤ 108 ∧
       after.pc = base + 0x4fc#64 ∧ after.status = .Running ∧
-      (program base).CodeLoaded after.mem ∧ ByteDelta s.mem after.mem (s.readReg64 .x11) header := by
+      (program base).CodeLoaded after.mem ∧ ByteDelta s.mem after.mem (s.readReg64 .x11) header ∧
+      after.readReg64 .x11 = s.readReg64 .x11 + BitVec.ofNat 64 (1 + byteLength payload) ∧
+      CopyKeepsLoop s after ∧ (∀ a n, after.mem.canWrite a n = s.mem.canWrite a n) ∧
+      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) := by
   let first := (s.writeReg64 .x5 1#64).advancePC
   have lead : ProtectedPrefix P base ret s [measureEvent s.pc s.sp] first :=
     encode_movz 5 1#16 (by rw [imageBytes_eq]; decide) (by decide +kernel) pc mapped live code
@@ -28,7 +31,7 @@ theorem encode_long_list {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
   have size : first.readReg64 .x4 = s.readReg64 .x4 := by simp [first, Arm64.Reg.x4, Arm64.Reg.x5]
   have payloadFits : payload < wordLimit := by omega
   have least : 1 ≤ byteLength payload := byteLength_pos (by omega)
-  obtain ⟨widthState, search, inferred, count, ready, memory, active, width, amount, heldCursor⟩ :=
+  obtain ⟨widthState, search, inferred, count, ready, memory, active, width, amount, heldCursor, keptLoop⟩ :=
     encode_list_infer (ret := ret) (guess := 1) long totalFits (by decide) least
       (size.trans total) guess begin mapped live code
   -- The search modifies only the width and payload temporaries.
@@ -37,15 +40,26 @@ theorem encode_long_list {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
       have same : first.readReg64 .x11 = s.readReg64 .x11 := by
         simp [first, Arm64.Reg.x11, Arm64.Reg.x5]
       exact heldCursor.trans same
-  obtain ⟨after, bytes, body, bodyCount, done, finished, codeLoaded, _, delta, _⟩ :=
+  obtain ⟨after, bytes, body, bodyCount, done, finished, codeLoaded, endCursor, delta, _, _, writePerms, readPerms, keptAfter⟩ :=
     EncodeLengthSite.list.long_prefix (ret := ret) long payloadFits width amount ready
       (memory.symm ▸ mapped) active code
       (fun i h => by rw [cursor, memory]; exact writable i h)
       (fun i h => by rw [cursor]; exact owned i h)
   have bound : byteLength payload ≤ 8 := byteLength_le_of_lt (show payload < 256^8 from payloadFits)
-  refine ⟨after, _, (lead.append inferred).append body, ?_, done, finished, codeLoaded, ?_⟩
+  have keptFirst : CopyKeepsLoop s first :=
+    (copy_loop_write_kept s 5 _ (by decide)).trans (copy_loop_advance_kept _)
+  refine ⟨after, _, (lead.append inferred).append body, ?_, done, finished, codeLoaded, ?_, ?_,
+    (keptFirst.trans keptLoop).trans keptAfter, ?_, ?_⟩
   · simp only [List.length_append, List.length_singleton, bodyCount]
     omega
   · simpa only [memory, cursor, EncodeLengthSite.kind, PayloadKind.offset] using delta
+  · simpa only [cursor] using endCursor
+  · intro a n
+    rw [writePerms, memory]
+    rfl
+  · intro a n read
+    apply readPerms
+    rw [memory]
+    exact read
 
 end Rlp.ARM64

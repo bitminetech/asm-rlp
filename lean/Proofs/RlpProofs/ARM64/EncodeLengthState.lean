@@ -1,4 +1,5 @@
 import RlpProofs.ARM64.EncodeLengthIteration
+import RlpProofs.ARM64.EncodeCopyState
 
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
@@ -15,6 +16,26 @@ def EncodeLengthSite.resumedState (site : EncodeLengthSite) (s : Arm64.State) (r
     Arm64.State :=
   (site.emittedState s remaining).setPC (base + BitVec.ofNat 64
     (if remaining = 1 then site.head + 16 else site.head))
+
+theorem EncodeLengthSite.keeps_loop (site : EncodeLengthSite) (s : Arm64.State)
+    (remaining : Nat) (base : Addr) :
+    CopyKeepsLoop s (site.resumedState s remaining base) := by
+  let shift := 8 * (remaining - 1)
+  let counter := s.writeReg64 (.gpr site.counter) (BitVec.ofNat 64 shift)
+  let cursor := s.readReg64 .x11
+  let value := s.readReg64 (.gpr site.value) >>> shift
+  let digit := counter.advancePC.writeReg64 (.gpr site.digit) value
+  let stored := digit.advancePC.setMem (s.mem.write8 cursor (value.truncate 8))
+  let next := stored.writeReg64 .x11 (cursor+1#64)
+  have r1 : CopyKeepsLoop s counter :=
+    copy_loop_write_kept s site.counter _ (by cases site <;> decide)
+  have r2 : CopyKeepsLoop counter.advancePC digit :=
+    copy_loop_write_kept _ site.digit _ (by cases site <;> decide)
+  have r3 : CopyKeepsLoop digit.advancePC stored := copy_loop_mem_kept _ _
+  have r4 : CopyKeepsLoop stored next := copy_loop_write_kept _ 11 _ (by decide)
+  exact (((((r1.trans (copy_loop_advance_kept _)).trans r2).trans
+    (copy_loop_advance_kept _)).trans r3).trans r4).trans
+    ((copy_loop_advance_kept _).trans (copy_loop_pc_kept _ _))
 
 /-- These native state projections carry the output cursor and input length
 through repeated length-digit emission. -/

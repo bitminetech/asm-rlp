@@ -50,7 +50,10 @@ theorem encode_short_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.St
     rw [byteWrite, read8_write8, if_neg]
     intro eq
     apply loan.separate addr
-    exact ⟨dest, eq ▸ inside⟩
+    refine ⟨dest, ?_⟩
+    change src.Contains (s.readReg64 .x11)
+    rw [← eq]
+    exact inside
   obtain ⟨after, rest, copy, copied, done, live, loaded, finalCursor, _, body⟩ :=
     encode_copy_payload (ret := ret) follow (layout.transport unchanged) fits atCopy startCode active code
   have firstByte : ByteDelta s.mem started.mem addr ⟨#[header]⟩ := by

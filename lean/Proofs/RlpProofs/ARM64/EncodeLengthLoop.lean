@@ -34,7 +34,8 @@ theorem EncodeLengthSite.emit_digits (site : EncodeLengthSite)
         final.mem.read8 addr = s.mem.read8 addr) ∧
       final.readReg64 .x3 = s.readReg64 .x3 ∧ final.readReg64 .x4 = s.readReg64 .x4 ∧
       (∀ a n, final.mem.canWrite a n = s.mem.canWrite a n) ∧
-      (∀ a n, s.mem.canRead a n = true → final.mem.canRead a n = true) := by
+      (∀ a n, s.mem.canRead a n = true → final.mem.canRead a n = true) ∧
+      CopyKeepsLoop s final := by
   induction width generalizing s with
   | zero => omega
   | succ n ih =>
@@ -65,7 +66,7 @@ theorem EncodeLengthSite.emit_digits (site : EncodeLengthSite)
     by_cases done : n = 0
     · subst n
       refine ⟨after, _, step, rfl, pcAfter, activeAfter, mappedAfter, cursorAfter, valueAfter, stack,
-        simd, regs, ?_, ?_, leavesSource, leavesCount, writableAfter, readableAfter⟩
+        simd, regs, ?_, ?_, leavesSource, leavesCount, writableAfter, readableAfter, site.keeps_loop s _ _⟩
       · intro i
         have equal : i.val = 0 := by have := i.isLt; omega
         have unique : i = ⟨0, by decide⟩ := Fin.ext equal
@@ -91,13 +92,14 @@ theorem EncodeLengthSite.emit_digits (site : EncodeLengthSite)
       have nextOwn (i : Nat) (hi : i < n) :
           P (after.readReg64 .x11 + BitVec.ofNat 64 i) := address i ▸ owned (i+1) (by omega)
       obtain ⟨final, trace, more, len, atEnd, running, codeLoaded, progressed, sameValue,
-        sameSP, sameSIMD, sameGPR, digits, unchanged, sameSource, sameCount, finalWrite, finalRead⟩ :=
+        sameSP, sameSIMD, sameGPR, digits, unchanged, sameSource, sameCount, finalWrite, finalRead, keptLoop⟩ :=
         ih (s := after) (by omega) (by omega) nextCount nextPC mappedAfter activeAfter nextWrite nextOwn
       refine ⟨final, _, step.append more, by simp [len]; omega, atEnd, running, codeLoaded,
         ?_, sameValue.trans valueAfter, sameSP.trans stack, sameSIMD.trans simd, sameGPR.trans regs, ?_, ?_,
         sameSource.trans leavesSource, sameCount.trans leavesCount,
         (fun a n => (finalWrite a n).trans (writableAfter a n)),
-        (fun a n read => finalRead a n (readableAfter a n read))⟩
+        (fun a n read => finalRead a n (readableAfter a n read)),
+        (site.keeps_loop s _ _).trans keptLoop⟩
       · exact progressed.trans (by simpa [BitVec.add_assoc, Nat.add_comm n] using address n)
       · intro i
         have inside := i.isLt

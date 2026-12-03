@@ -29,7 +29,7 @@ theorem encode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
   let width := byteLength n
   have count : (s.readReg64 .x4).toNat = n := by
     rw [loan.counter, BitVec.toNat_ofNat, Nat.mod_eq_of_lt loan.countFits]
-  obtain ⟨lead, prelude, computeWidth, ready, live, same, emittedWidth, x3, x4, x11⟩ :=
+  obtain ⟨lead, computeWidth, prelude, ready, live, same, emittedWidth, x3, x4, x11⟩ :=
     encode_byte_width (ret := ret) pc mapped running code (by rw [count]; exact long)
   let prepared := executeFragment (program base) s encodeByteWidthInstructions
   have countWidth : prepared.readReg64 .x5 = BitVec.ofNat 64 width := by rw [emittedWidth, count]
@@ -40,7 +40,7 @@ theorem encode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     rw [x11, loan.destArg, BitVec.add_assoc, ← BitVec.ofNat_add]
     exact caller_region_contains_offset dst loan.validDestination _ (by omega)
   obtain ⟨atCopy, headerTrace, emit, instructions, bodyPC, active, startCode, prefixCursor, header,
-    keepSource, keepCount, writePerms, readPerms⟩ :=
+    keepSource, keepCount, writePerms, readPerms, _⟩ :=
     EncodeLengthSite.bytes.long_prefix (s := prepared) (ret := ret) long loan.countFits countWidth
       (x4.trans loan.counter) ready (same.symm ▸ mapped) live code
       (fun i hi => by rw [same]; exact loan.writable _ (location i hi))
@@ -49,7 +49,8 @@ theorem encode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     refine ⟨loan.validSource, loan.validDestination, loan.separate, loan.sourceRoom, space,
       loan.countFits, keepSource.trans (x3.trans loan.sourceArg), ?_,
       keepCount.trans (x4.trans loan.counter), ?_, ?_, loan.sourceLoan, loan.destLoan⟩
-    · rw [prefixCursor, x11, loan.destArg, BitVec.ofNat_add, BitVec.add_assoc]
+    · rw [prefixCursor, x11, loan.destArg]
+      simp only [BitVec.ofNat_add, BitVec.add_assoc, width]
     · intro a inside
       apply readPerms
       rw [same]
