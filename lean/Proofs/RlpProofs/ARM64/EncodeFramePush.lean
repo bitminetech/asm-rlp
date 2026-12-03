@@ -1,5 +1,6 @@
 import RlpProofs.ARM64.DecodePair
 import Proofs.ARM64.ImportedFetchMemory
+import Proofs.ARM64.ImportedZeroPad
 
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
@@ -29,9 +30,7 @@ theorem encodeFramePushed_facts (s : Arm64.State) :
 theorem encodeFramePushed_writable (s : Arm64.State) (addr : Addr) (n : Nat) :
     (encodeFramePushed s).mem.canWrite addr n = s.mem.canWrite addr n := by
   rw [(encodeFramePushed_facts s).2.2.1]
-  simp only [encodeInitialFrame, writePair, canWrite_writeSized]
-  change ((s.mem.writeSized .X64 _ _).writeSized .X64 _ _).canWrite addr n = _
-  simp only [canWrite_writeSized]
+  simp only [encodeInitialFrame, writePair, canWrite_write64]
 
 private def encodePush : Arm64.Instr := .stp .W64 .x29 .x30 (.PreIndex .sp (-48#64))
 

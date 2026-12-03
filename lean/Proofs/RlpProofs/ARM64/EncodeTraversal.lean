@@ -1,0 +1,66 @@
+import RlpProofs.ARM64.EncodeRecordLoad
+import RlpProofs.EncodedPrefix
+
+namespace Rlp.ARM64
+open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
+open Crypto.Baseline (Region)
+open Rlp.Baseline (Event)
+
+/-- At the actual forward-loop head, the output cursor follows the bytes
+committed so far and all three read bases refer to their original ABI regions. -/
+structure EncodeRecordCursor (base : Addr) (items data scratch output : Region)
+    (itemsOffset dataOffset : Nat) (records : Array Record) (bytes : ByteArray)
+    (before state : Arm64.State) (i : Nat) : Prop where
+  pc : state.pc = base + 0x3f8#64
+  index : state.readReg64 .x16 = BitVec.ofNat 64 i
+  count : state.readReg64 .x13 = BitVec.ofNat 64 records.size
+  table : state.readReg64 .x12 = items.base + BitVec.ofNat 64 itemsOffset
+  payload : state.readReg64 .x14 = data.base + BitVec.ofNat 64 dataOffset
+  scratchWords : state.readReg64 .x15 = scratch.base + 8#64
+  cursor : state.readReg64 .x11 = output.base +
+    BitVec.ofNat 64 (24 + (wireSpan (wirePiece records bytes) 0 i).size)
+  sourceTable : ItemsAt (machineMemory state) items itemsOffset records
+  sourcePayload : ByteListAt (machineMemory state) data dataOffset bytes
+  measured : ScratchSuffix state.mem scratch records bytes 0
+  outputBytes : Rlp.Layout.EncodedPrefix (machineMemory before) (machineMemory state) output records bytes i
+  codeLoaded : (program base).CodeLoaded state.mem
+  live : state.status = .Running
+
+/-- Compose one protected execution fragment per preorder record, then use
+the fetched CMP and conditional branch to leave the loop at its real success gate. -/
+theorem encode_traverse {P : Addr → Prop} {base ret : Addr} {items data scratch output : Region}
+    {itemsOffset dataOffset : Nat} {records : Array Record} {bytes : ByteArray} {i : Nat}
+    {before state : Arm64.State}
+    (cursor : EncodeRecordCursor base items data scratch output itemsOffset dataOffset records bytes before state i)
+    (code : CodeProtected P base) (cost : Nat → Nat)
+    (retireRecord : ∀ j < records.size, ∀ s,
+      EncodeRecordCursor base items data scratch output itemsOffset dataOffset records bytes before s j →
+      ∃ next trace, ProtectedPrefix P base ret s trace next ∧ trace.length ≤ cost j ∧
+        EncodeRecordCursor base items data scratch output itemsOffset dataOffset records bytes before next (j+1)) :
+    ∃ endLoop trace, ProtectedPrefix P base ret state trace endLoop ∧
+      trace.length ≤ 2 + ((List.range' i (records.size - i)).map cost).sum ∧
+      endLoop.pc = base + 0x504#64 ∧ endLoop.status = .Running ∧
+      (program base).CodeLoaded endLoop.mem ∧
+      Rlp.Layout.EncodedPrefix (machineMemory before) (machineMemory endLoop) output records bytes records.size := by
+  by_cases more : i < records.size
+  · obtain ⟨next, head, step, headCount, stepped⟩ := retireRecord i more state cursor
+    obtain ⟨endLoop, tail, body, tailCount, exit, live, mapped, outputBytes⟩ :=
+      encode_traverse stepped code cost retireRecord
+    refine ⟨endLoop, _, step.append body, ?_, exit, live, mapped, outputBytes⟩
+    have count : records.size - i = (records.size - (i+1)) + 1 := by omega
+    rw [List.length_append, count, List.range'_succ]
+    simp only [List.map_cons, List.sum_cons, Nat.succ_eq_add_one]
+    omega
+  · have stop : i = records.size := by have := cursor.outputBytes.inside; omega
+    subst i
+    have actual := encode_record_check (ret := ret) cursor.pc cursor.codeLoaded cursor.live code
+    rw [cursor.index, cursor.count, if_pos (Nat.le_refl _)] at actual
+    let final := (comparedState state 16 (.reg 13)).setPC (base + 0x504#64)
+    have unchanged : machineMemory final = machineMemory state := by rfl
+    refine ⟨final, _, actual, by simp, rfl, cursor.live, cursor.codeLoaded, ?_⟩
+    rw [unchanged]
+    exact cursor.outputBytes
+termination_by records.size - i
+decreasing_by omega
+
+end Rlp.ARM64

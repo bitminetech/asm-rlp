@@ -63,4 +63,24 @@ theorem encode_measure_link {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
   change (saved.writeReg64 .x30 (base + 0x3b4#64)).readReg64 .x30 = _
   simp [Arm64.Reg.x30]
 
+set_option maxRecDepth 8192 in
+/-- The linked argument moves retain the caller's live ABI arguments and
+copy each of them into the designated callee-saved register. -/
+theorem encode_saved_arguments (base : Addr) (s : Arm64.State) :
+    let next := executeFragment (program base) s encodeSaveArguments
+    next.readReg64 .x0 = s.readReg64 .x0 ∧
+    next.readReg64 .x1 = s.readReg64 .x1 ∧
+    next.readReg64 .x2 = s.readReg64 .x2 ∧
+    next.readReg64 .x3 = s.readReg64 .x3 ∧
+    next.readReg64 .x19 = s.readReg64 .x0 ∧
+    next.readReg64 .x20 = s.readReg64 .x1 ∧
+    next.readReg64 .x21 = s.readReg64 .x2 ∧
+    next.readReg64 .x22 = s.readReg64 .x3 ∧
+    next.sp = s.sp ∧ next.mem = s.mem ∧ next.vregs = s.vregs := by
+  simp (config := {decide := true}) [executeFragment, encodeSaveArguments, copyArg,
+    Arm64.Program.evalInst, Arm64.execInstWithSvc, Arm64.evalLogical, Arm64.shiftVal,
+    Arm64.shift64, Arm64.State.readReg, Arm64.State.writeReg, Arm64.Reg.x0, Arm64.Reg.x1,
+    Arm64.Reg.x2, Arm64.Reg.x3, Arm64.Reg.x19, Arm64.Reg.x20, Arm64.Reg.x21, Arm64.Reg.x22] <;>
+    exact ⟨rfl, rfl, rfl⟩
+
 end Rlp.ARM64
