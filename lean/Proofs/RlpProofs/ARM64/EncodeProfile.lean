@@ -1,6 +1,9 @@
 import RlpProofs.ARM64.EncodeSafe
 
 namespace Rlp.ARM64
+
+set_option maxRecDepth 16384
+set_option maxHeartbeats 1200000
 open Rlp.Layout Rlp.Reference EthLib.Base.ByteOrder Crypto.ARM64.Imported
 open Rlp.Baseline (Event)
 open Crypto.Baseline (Region)
