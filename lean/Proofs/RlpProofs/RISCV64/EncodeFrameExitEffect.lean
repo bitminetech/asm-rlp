@@ -75,42 +75,62 @@ private theorem saved_not_sp (slot : Reg × Addr) (inFrame : slot ∈ encodeSave
   have all : encodeSavedSlots.all (fun slot => decide (slot.1 ≠ 2)) = true := by decide
   exact of_decide_eq_true (List.all_eq_true.mp all slot inFrame)
 
-set_option maxRecDepth 32768 in
-set_option maxHeartbeats 850000 in
+set_option maxRecDepth 32768
+set_option maxHeartbeats 850000
+
+private theorem pop_preserves (s : CPU) (r : Reg) (apart : r ≠ 2#5) :
+    (popFrame s).reg r = (encodeSavedSlots.foldl restoreSlot s).reg r := by
+  let restored := encodeSavedSlots.foldl restoreSlot s
+  change ((restored.advance 2).put 2 (restored.reg 2 + 48)).reg r = _
+  by_cases zero : r = 0
+  · simp only [zero, reg_zero]
+  · have nonStack : r ≠ (2 : Reg) := apart
+    simp only [reg_put, if_neg zero, if_neg nonStack, reg_advance] <;> rfl
+
+private theorem pop_saved (s : CPU) (slot : Reg × Addr) (member : slot ∈ encodeSavedSlots) :
+    (popFrame s).reg slot.1 = s.mem.read64 (s.reg 2#5 + slot.2) :=
+  (pop_preserves s _ (saved_not_sp slot member)).trans
+    (restored_words s encodeSavedSlots saved_not_zero saved_not_sp (by decide) slot member)
+
+private theorem pop_sp (s : CPU) : (popFrame s).reg 2#5 = s.reg 2#5 + 48#64 := by
+  let restored := encodeSavedSlots.foldl restoreSlot s
+  have sp : restored.reg 2#5 = s.reg 2#5 :=
+    reg_after_loads s _ _ (fun slot seen => Ne.symm (saved_not_sp slot seen))
+  change ((restored.advance 2).put 2 (restored.reg 2 + 48)).reg 2#5 = _
+  simp only [reg_put, if_neg (show 2#5 ≠ 0 by decide), if_true]
+  exact congrArg (· + 48#64) sp
+
+private theorem exit_pc (s : CPU) :
+    (applySites s encodeFrameExit).pc = s.mem.read64 (s.reg 2#5) &&& ~~~(1#64) := by
+  have link : (popFrame s).reg 1#5 = s.mem.read64 (s.reg 2#5) := by
+    simpa only [BitVec.add_zero] using pop_saved s (1#5,0#64) (by decide)
+  have pc : (applySites s encodeFrameExit).pc = (popFrame s).reg 1 &&& ~~~(1#64) :=
+    congrArg CPU.pc (exit_as s)
+  exact pc.trans (congrArg (· &&& ~~~(1#64)) link)
+
+private theorem exit_reg (s : CPU) (r : Reg) :
+    (applySites s encodeFrameExit).reg r = (popFrame s).reg r := by
+  have projected := congrArg (fun cpu : CPU => cpu.reg r) (exit_as s)
+  exact projected
+
+private theorem exit_memory (s : CPU) : (applySites s encodeFrameExit).mem = s.mem := by
+  have projected := congrArg CPU.mem (exit_as s)
+  have before : (popFrame s).mem = s.mem := by
+    change (encodeSavedSlots.foldl restoreSlot s).mem = s.mem
+    exact mem_after_loads s encodeSavedSlots
+  have equality : (applySites s encodeFrameExit).mem = (popFrame s).mem := projected
+  exact equality.trans before
+
 theorem encode_frame_exit_effect (s : CPU) :
     let out := applySites s encodeFrameExit
     out.pc = s.mem.read64 (s.reg 2#5) &&& ~~~(1#64) ∧
       out.mem = s.mem ∧ out.reg 2#5 = s.reg 2#5 + 48#64 ∧
       (∀ slot ∈ encodeSavedSlots, out.reg slot.1 = s.mem.read64 (s.reg 2#5 + slot.2)) ∧
-      (∀ r, r ≠ 2#5 → (∀ slot ∈ encodeSavedSlots, r ≠ slot.1) → out.reg r = s.reg r) := by
-  let restored := encodeSavedSlots.foldl restoreSlot s
-  have mmap : restored.mem = s.mem := mem_after_loads s _
-  have sp : restored.reg 2#5 = s.reg 2#5 :=
-    reg_after_loads s _ _ (fun slot seen => Ne.symm (saved_not_sp slot seen))
-  have saved := restored_words s encodeSavedSlots saved_not_zero saved_not_sp (by decide)
-  have afterPop (r : Reg) (apart : r ≠ 2#5) : (popFrame s).reg r = restored.reg r := by
-    change ((restored.advance 2).put 2 (restored.reg 2 + 48)).reg r = _
-    by_cases zero : r = 0
-    · simp only [zero, reg_zero]
-    · have nonStack : r ≠ (2 : Reg) := apart
-      simp only [reg_put, if_neg zero, if_neg nonStack, reg_advance]
-  have link : (popFrame s).reg 1#5 = s.mem.read64 (s.reg 2#5) := by
-    have fetched : restored.reg 1#5 = s.mem.read64 (s.reg 2#5) := by
-      simpa only [BitVec.add_zero] using saved (1#5,0#64) (by decide)
-    exact (afterPop _ (by decide)).trans fetched
-  have memPop : (popFrame s).mem = s.mem := mmap
-  have spPop : (popFrame s).reg 2#5 = s.reg 2#5 + 48#64 := by
-    change ((restored.advance 2).put 2 (restored.reg 2 + 48)).reg 2#5 = _
-    simp only [reg_put, if_neg (show 2#5 ≠ 0 by decide), if_true]
-    exact congrArg (· + 48#64) sp
-  have restoredPop (slot : Reg × Addr) (member : slot ∈ encodeSavedSlots) :
-      (popFrame s).reg slot.1 = s.mem.read64 (s.reg 2#5 + slot.2) :=
-    (afterPop _ (saved_not_sp slot member)).trans (saved slot member)
-  have unchangedPop (r : Reg) (apart : r ≠ 2#5) (outside : ∀ slot ∈ encodeSavedSlots, r ≠ slot.1) :
-      (popFrame s).reg r = s.reg r :=
-    (afterPop r apart).trans (reg_after_loads s _ r outside)
-  simp only [exit_as]
-  exact ⟨congrArg (· &&& ~~~(1#64)) link, memPop, spPop, restoredPop, unchangedPop⟩
+      (∀ r, r ≠ 2#5 → (∀ slot ∈ encodeSavedSlots, r ≠ slot.1) → out.reg r = s.reg r) :=
+  ⟨exit_pc s, exit_memory s, (exit_reg s _).trans (pop_sp s),
+    fun slot member => (exit_reg s _).trans (pop_saved s slot member),
+    fun r apart outside => (exit_reg s _).trans
+      ((pop_preserves s r apart).trans (reg_after_loads s _ r outside))⟩
 
 #print axioms encode_frame_exit_effect
 

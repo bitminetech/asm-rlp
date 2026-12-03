@@ -55,6 +55,21 @@ theorem encode_admission_forward (s : CPU) {base : Addr}
   refine ⟨.cons pc encode_admission_sites.1 (.nil _), ?_, e.2.1, e.2.2⟩
   rw [e.1, if_neg failure, pc, BitVec.add_assoc] <;> rfl
 
+private theorem capacity_sub_preserves (s : CPU) (r : Reg) (other : r ≠ 6#5) :
+    (applySites s encodeCheckPayloadCapacity).reg r = s.reg r := by
+  let next := (s.advance 4).put 6 (s.reg 6 - s.reg 7)
+  have still : next.reg r = s.reg r := by
+    change ((s.advance 4).put 6 (s.reg 6 - s.reg 7)).reg r = _
+    by_cases zero : r = 0
+    · simp only [zero, Crypto.RISCV64.reg_zero]
+    · have apart : r ≠ (6 : Reg) := other
+      simp only [Crypto.RISCV64.reg_put, if_neg zero, if_neg apart, Crypto.RISCV64.reg_advance]
+  let tail := encodeCheckPayloadCapacity[1].2
+  have branch : (tail.step next).reg r = next.reg r :=
+    measure_frame_op _ _ _ (by change r ∉ ([] : List Reg); simp)
+  have form : applySites s encodeCheckPayloadCapacity = tail.step next := rfl
+  exact (congrArg (fun st : CPU => st.reg r) form).trans (branch.trans still)
+
 set_option maxHeartbeats 750000 in
 /-- Architectural overflow and output-capacity checks after a successful
 measurement. All three paths precede the linked stores to the output header. -/
@@ -146,12 +161,8 @@ theorem encode_admission_control (s : CPU) {base : Addr} {root capacity : Nat}
   have proceed : done.pc = Routine.encode.address base + 0x3a#64 := by
     change (applySites checked encodeCheckPayloadCapacity).pc = _
     rw [donePC, if_neg missing, nextBlock, BitVec.add_assoc] <;> rfl
-  have fixed (r : Reg) (none : r ≠ 6#5) : done.reg r = tested.reg r := by
-    refine Eq.trans (measure_frame_rows encodeCheckPayloadCapacity checked r ?_) (preserved r none)
-    have known : encodeCheckPayloadCapacity.all (fun row =>
-        (measureWrites row.2).all (fun j => decide (j = 6#5))) = true := by decide
-    intro row seen wrote
-    exact none (of_decide_eq_true (List.all_eq_true.mp (List.all_eq_true.mp known row seen) r wrote))
+  have fixed (r : Reg) (none : r ≠ 6#5) : done.reg r = tested.reg r :=
+    (capacity_sub_preserves checked r none).trans (preserved r none)
   refine ⟨_, done, considered, ?_, doneMem.trans (checkMem.trans source), ?_⟩
   · simp only [List.length_append, List.length_cons, List.length_nil, testLen, capLen, checkedLen]
     decide
