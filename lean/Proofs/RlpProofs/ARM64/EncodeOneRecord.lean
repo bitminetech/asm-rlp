@@ -35,7 +35,7 @@ private theorem transport_commit {base : Addr} {before selected after : Arm64.St
     (wrote : EncodeCommitted base selected after piece) : EncodeCommitted base before after piece := by
   refine ⟨wrote.pc, wrote.image, wrote.active, ?_, wrote.table.trans (kept 12 (by decide) (by decide)),
     wrote.count.trans (kept 13 (by decide) (by decide)), wrote.data.trans (kept 14 (by decide) (by decide)),
-    wrote.scratch.trans (kept 15 (by decide) (by decide)), wrote.index.trans (kept 16 (by decide) (by decide)), ?_⟩
+    wrote.scratch.trans (kept 15 (by decide) (by decide)), wrote.index.trans (kept 16 (by decide) (by decide)), ?_, kept.trans wrote.frame⟩
   · rw [wrote.cursor, cursor]
   · simpa only [memory, cursor] using wrote.writes
 
@@ -57,7 +57,8 @@ theorem encode_one_record {P : Addr → Prop} {base ret : Addr} {items data scra
     (itemsGrant : ∀ a, items.Contains a → P a) (dataGrant : ∀ a, data.Contains a → P a)
     (scratchGrant : ∀ a, scratch.Contains a → P a) (outGrant : ∀ a, out.Contains a → P a) :
     ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length ≤ encodeRecordCost records i ∧
-      EncodeRecordCursor base items data scratch out itemsOffset dataOffset records bytes before after (i+1) := by
+      EncodeRecordCursor base items data scratch out itemsOffset dataOffset records bytes before after (i+1) ∧
+      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) := by
   let row := recordAt records i
   let offset := 24 + (wireSpan (wirePiece records bytes) 0 i).size
   let piece := wirePiece records bytes i
@@ -85,14 +86,15 @@ theorem encode_one_record {P : Addr → Prop} {base ret : Addr} {items data scra
       (writes : ∀ a n, t.mem.canWrite a n = picked.mem.canWrite a n)
       (reads : ∀ a n, picked.mem.canRead a n = true → t.mem.canRead a n = true) :
       ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length ≤ encodeRecordCost records i ∧
-        EncodeRecordCursor base items data scratch out itemsOffset dataOffset records bytes before after (i+1) := by
+        EncodeRecordCursor base items data scratch out itemsOffset dataOffset records bytes before after (i+1) ∧
+      (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) := by
     have finalWrite (a : Addr) (n : Nat) : t.mem.canWrite a n = s.mem.canWrite a n := by rw [writes,same]
     have finalRead (a : Addr) (n : Nat) (h : s.mem.canRead a n = true) : t.mem.canRead a n = true :=
       reads a n (by rwa [same])
     obtain ⟨last, next⟩ := encode_record_commit (ret := ret) cursor within code outValid outFits
       scratchValid enoughScratch apartItems apartData apartScratch measureRoom
       (transport_commit same ptr kept wrote) finalWrite finalRead
-    refine ⟨_, _, (select.append raw).append last, ?_, next⟩
+    refine ⟨_, _, (select.append raw).append last, ?_, next, finalRead⟩
     simp only [List.length_append, firstLen, List.length_cons, List.length_nil]
     omega
   cases shape : row.kind with

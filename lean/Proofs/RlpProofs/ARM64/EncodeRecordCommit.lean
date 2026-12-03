@@ -21,6 +21,7 @@ structure EncodeCommitted (base : Addr) (s t : Arm64.State) (piece : ByteArray) 
   scratch : t.readReg64 .x15 = s.readReg64 .x15
   index : t.readReg64 .x16 = s.readReg64 .x16
   writes : ByteDelta s.mem t.mem (s.readReg64 .x11) piece
+  frame : CopyKeepsLoop s t
 
 set_option maxRecDepth 16384 in
 /-- A complete native record slice preserves the three borrowed inputs and
@@ -103,7 +104,7 @@ theorem encode_record_commit {P : Addr → Prop} {base ret : Addr} {items data s
     · simp [Arm64.Reg.x16, neq, zero]
   refine ⟨path, ⟨rfl, advancedIndex, ?_, ?_, ?_, ?_, advanceCursor,
     head.sourceTable.transport (kept itemsApart), head.sourcePayload.transport (kept dataApart),
-    readScratch, ?_, recordBytes.image, recordBytes.active, ?_, ?_⟩⟩
+    readScratch, ?_, recordBytes.image, recordBytes.active, ?_, ?_, ?_, ?_, ?_⟩⟩
   · exact (unchangedRegister 13 (by decide)).trans (recordBytes.count.trans head.count)
   · exact (unchangedRegister 12 (by decide)).trans (recordBytes.table.trans head.table)
   · exact (unchangedRegister 14 (by decide)).trans (recordBytes.data.trans head.payload)
@@ -121,5 +122,11 @@ theorem encode_record_commit {P : Addr → Prop} {base ret : Addr} {items data s
     change t.mem.canWrite a 1 = true
     rw [writePerms]
     exact head.writable a inside
+  · exact recordBytes.frame.stack.trans head.stack
+  · exact recordBytes.frame.vectors.trans head.vectors
+  · have onlyPC : nonvolatile final = nonvolatile (t.writeReg64 .x16 (t.readReg64 .x16 + 1#64)) := by
+      funext j
+      rfl
+    exact onlyPC.trans ((nv_write_gpr t 16 _ (by decide)).trans (recordBytes.frame.nonvolatile.trans head.preserved))
 
 end Rlp.ARM64

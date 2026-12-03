@@ -94,7 +94,7 @@ theorem encode_list_record {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
   have kept : CopyKeepsLoop s after := keptReady.trans keep
   refine ⟨after, _, (first.append load).append emit, by simp only [List.length_append, List.length_cons, List.length_nil]; omega,
     ⟨done, mappedAfter, live, ?_, kept 12 (by decide) (by decide), kept 13 (by decide) (by decide),
-      kept 14 (by decide) (by decide), kept 15 (by decide) (by decide), kept 16 (by decide) (by decide), ?_⟩,
+      kept 14 (by decide) (by decide), kept 15 (by decide) (by decide), kept 16 (by decide) (by decide), ?_, kept⟩,
     ?_, ?_⟩
   · simpa only [cursor, size] using up
   · rw [piece]

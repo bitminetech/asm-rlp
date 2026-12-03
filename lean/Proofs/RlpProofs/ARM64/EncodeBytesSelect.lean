@@ -106,11 +106,13 @@ theorem encode_bytes_select {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
         [measureEvent sampled.pc sampled.sp, measureEvent (sampled.pc+4#64) sampled.sp]
         ((comparedState sampled 5 (.imm 128)).setPC
           (if byte < 0x80 then base+0x42c#64 else base+0x434#64)) := by
-      have testByte : (128 ≤ byte.toNat) ↔ ¬byte < 0x80 := by
-        change (128 ≤ byte.toNat) ↔ ¬byte.toNat < 128
-        omega
-      simpa [EncodeDispatch.test, EncodeDispatch.reg, EncodeDispatch.threshold, EncodeDispatch.displacement,
-        UnsignedTest.test, Arm64.Reg.x5, sampledNat, samplePC, BitVec.add_assoc, ite_not, testByte] using test
+      by_cases low : byte < 0x80
+      · have notHigh : ¬(128 : UInt8) ≤ byte := UInt8.not_le.mpr low
+        simpa [EncodeDispatch.test, EncodeDispatch.reg, EncodeDispatch.threshold, EncodeDispatch.displacement,
+          UnsignedTest.test, Arm64.Reg.x5, sampledNat, samplePC, BitVec.add_assoc, low, notHigh] using test
+      · have high : (128 : UInt8) ≤ byte := UInt8.le_of_not_lt low
+        simpa [EncodeDispatch.test, EncodeDispatch.reg, EncodeDispatch.threshold, EncodeDispatch.displacement,
+          UnsignedTest.test, Arm64.Reg.x5, sampledNat, samplePC, BitVec.add_assoc, low, high] using test
     by_cases low : byte < 0x80
     · rw [if_pos low] at branch
       let after := (comparedState sampled 5 (.imm 128)).setPC (base+0x42c#64)

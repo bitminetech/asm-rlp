@@ -76,7 +76,7 @@ theorem encode_byte_record {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
     (copy_loop_write_kept lengthRead 3 _ (by decide)).trans (copy_loop_advance_kept _)
   have kept := (kept0.trans kept1).trans kept2
   refine ⟨after, _, (head.append descriptor).append emit, ?_,
-    ⟨record.pc,record.image,record.active,?_,?_,?_,?_,?_,?_,?_⟩, writes, reads⟩
+    ⟨record.pc,record.image,record.active,?_,?_,?_,?_,?_,?_,?_,kept.trans record.frame⟩, writes, reads⟩
   · simp only [List.length_append,List.length_cons,List.length_nil]
     omega
   · simpa only [destination] using record.cursor

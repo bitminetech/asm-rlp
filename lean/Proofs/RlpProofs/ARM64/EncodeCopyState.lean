@@ -5,72 +5,103 @@ namespace Rlp.ARM64
 
 open Crypto.ARM64.Imported
 
-/-- Registers holding the immutable record-loop bases and bound. -/
-def CopyKeepsLoop (before after : Arm64.State) : Prop :=
-  ∀ i : BitVec 5, 12 ≤ i.toNat → i.toNat ≤ 16 →
+/-- The live loop registers and ABI callee-saved registers are retained
+through data emission. X17 is a temporary for the record address. -/
+structure CopyKeepsLoop (before after : Arm64.State) : Prop where
+  regs : ∀ i : BitVec 5, 12 ≤ i.toNat → i ≠ 17#5 →
     after.readReg64 (.gpr i) = before.readReg64 (.gpr i)
+  stack : after.sp = before.sp
+  vectors : after.vregs = before.vregs
+
+instance {before after : Arm64.State} : CoeFun (CopyKeepsLoop before after)
+    (fun _ => ∀ i : BitVec 5, 12 ≤ i.toNat → i ≠ 17#5 →
+      after.readReg64 (.gpr i) = before.readReg64 (.gpr i)) := ⟨CopyKeepsLoop.regs⟩
 
 theorem CopyKeepsLoop.trans {a b c : Arm64.State}
     (head : CopyKeepsLoop a b) (tail : CopyKeepsLoop b c) : CopyKeepsLoop a c :=
-  fun i lo hi => (tail i lo hi).trans (head i lo hi)
+  ⟨fun i lo hi => (tail i lo hi).trans (head i lo hi),
+    tail.stack.trans head.stack, tail.vectors.trans head.vectors⟩
 
-private theorem outsideCopy {i : BitVec 5} (lo : 12 ≤ i.toNat) (hi : i.toNat ≤ 16)
-    (k : BitVec 5) (outside : k.toNat < 12 ∨ 16 < k.toNat) : i ≠ k := by
-  intro equal
-  have := congrArg BitVec.toNat equal
+theorem CopyKeepsLoop.nonvolatile {before after : Arm64.State} (kept : CopyKeepsLoop before after) :
+    nonvolatile after = nonvolatile before := by
+  funext i
+  let r := BitVec.ofNat 5 (18+i.val)
+  change after.readReg64 (.gpr r) = before.readReg64 (.gpr r)
+  have num : r.toNat = 18+i.val := by
+    rw [show r = BitVec.ofNat 5 (18+i.val) from rfl, BitVec.toNat_ofNat,
+      Nat.mod_eq_of_lt (by have := i.isLt; omega)]
+  apply kept r (by omega)
+  intro h
+  have q := congrArg BitVec.toNat h
+  change r.toNat = 17 at q
   omega
+
+private theorem outsideCopy {i : BitVec 5} (lo : 12 ≤ i.toNat) (hi : i ≠ 17#5)
+    (k : BitVec 5) (outside : k.toNat < 12 ∨ k = 17#5) : i ≠ k := by
+  intro equal
+  rcases outside with below | tmp
+  · have := congrArg BitVec.toNat equal
+    omega
+  · exact hi (equal.trans tmp)
 
 /-- Scalar temporaries, memory updates and control flow do not change
 the live loop registers. -/
 theorem copy_loop_write_kept (q : Arm64.State) (r : BitVec 5) (value : Addr)
-    (temporary : r.toNat < 12 ∨ 16 < r.toNat) :
+    (temporary : r.toNat < 12 ∨ r = 17#5) :
     CopyKeepsLoop q (q.writeReg64 (.gpr r) value) := by
+  refine ⟨?_, rfl, rfl⟩
   intro i lo hi
   have different := outsideCopy lo hi r temporary
-  have notZero := outsideCopy lo hi 31#5 (by decide)
-  simp [different, notZero]
+  by_cases zero : i = 31#5
+  · subst i
+    simp
+  · simp [different, zero]
 
 theorem copy_loop_mem_kept (q : Arm64.State) (m : Arm64.Memory) :
     CopyKeepsLoop q (q.setMem m) := by
+  refine ⟨?_, rfl, rfl⟩
   intro i _ _
   cases q
   rfl
 
 theorem copy_loop_advance_kept (q : Arm64.State) :
     CopyKeepsLoop q q.advancePC := by
-  intro i _ _
-  exact reg_advance q _
+  exact ⟨fun i _ _ => reg_advance q _, rfl, rfl⟩
 
 theorem copy_loop_pc_kept (q : Arm64.State) (pc : Addr) :
     CopyKeepsLoop q (q.setPC pc) := by
+  refine ⟨?_, rfl, rfl⟩
   intro i _ _
   cases q
   rfl
 
 theorem copy_loop_flags_kept (q : Arm64.State) (flags : Arm64.PState) :
     CopyKeepsLoop q (q.setPState flags) := by
+  refine ⟨?_, rfl, rfl⟩
   intro i _ _
   cases q
   rfl
 
 theorem EncodeCopyWidth.pair_keeps_loop (kind : EncodeCopyWidth) (s : Arm64.State) :
     CopyKeepsLoop s (kind.stored (kind.loaded s)) := by
+  refine ⟨?_, ?_, ?_⟩
+  case refine_2 => cases kind <;> rfl
+  case refine_3 => cases kind <;> rfl
   intro i lo hi
   have a := outsideCopy lo hi 3#5 (by decide)
   have b := outsideCopy lo hi 5#5 (by decide)
   have c := outsideCopy lo hi 11#5 (by decide)
-  have d := outsideCopy lo hi 31#5 (by decide)
-  cases kind <;>
+  by_cases zero : i = 31#5 <;> cases kind <;>
     simp (config := {decide := true}) [EncodeCopyWidth.stored, EncodeCopyWidth.loaded,
-      EncodeCopyWidth.width, Arm64.State.writeReg, Arm64.Reg.x3, Arm64.Reg.x5, Arm64.Reg.x11, a, b, c, d] <;> rfl
+      EncodeCopyWidth.width, Arm64.State.writeReg, Arm64.Reg.x3, Arm64.Reg.x5, Arm64.Reg.x11, a, b, c, zero] <;> rfl
 
 theorem copy_keeps_loop_counter (s : Arm64.State) (bits newPC : Addr) :
     CopyKeepsLoop s ((s.writeReg64 .x4 bits).setPC newPC) := by
+  refine ⟨?_, rfl, rfl⟩
   intro i lo hi
   change (s.writeReg64 .x4 bits).readReg64 (.gpr i) = _
   have a := outsideCopy lo hi 4#5 (by decide)
-  have b := outsideCopy lo hi 31#5 (by decide)
-  simp [Arm64.Reg.x4, a, b]
+  by_cases zero : i = 31#5 <;> simp [Arm64.Reg.x4, a, zero]
 
 /-- The native post-index pair advances both pointers during one block transfer. -/
 theorem EncodeCopyWidth.pair_state (kind : EncodeCopyWidth) (s : Arm64.State) :

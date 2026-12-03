@@ -23,16 +23,11 @@ private theorem CopyLoan.apart {P : Addr → Prop} {src dst : Region} {i j n : N
   exact loan.separate _ ⟨dest, equal ▸ source⟩
 
 private theorem copy_loop_setpc (s : Arm64.State) (pc : Addr) :
-    CopyKeepsLoop s (s.setPC pc) := by
-  intro i _ _
-  cases s
-  rfl
+    CopyKeepsLoop s (s.setPC pc) := copy_loop_pc_kept s pc
 
 private theorem copy_loop_compare (s : Arm64.State) (pc : Addr) :
-    CopyKeepsLoop s ((comparedState s 4 (.imm 8)).setPC pc) := by
-  intro i _ _
-  cases s
-  rfl
+    CopyKeepsLoop s ((comparedState s 4 (.imm 8)).setPC pc) :=
+  (copy_loop_flags_kept s _).trans (copy_loop_pc_kept _ _)
 
 set_option maxRecDepth 4096 in
 /-- Each byte-tail visit copies one byte and decreases the machine counter,

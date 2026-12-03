@@ -77,18 +77,17 @@ theorem encode_byte_width {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
       BitVec.sub_eq_add_neg, BitVec.add_comm, Arm64.Reg.x4, Arm64.Reg.x5]
       using widthArith (s.readReg64 .x4) long
   case refine_5 =>
+    refine ⟨?_, ?_, ?_⟩
+    case refine_2 => rfl
+    case refine_3 => rfl
     intro index lo hi
     have five : index ≠ 5#5 := by
       intro h
       subst index
       change 12 ≤ 5 at lo
       omega
-    have zero : index ≠ 31#5 := by
-      intro h
-      subst index
-      change 31 ≤ 16 at hi
-      omega
-    simp (config := {decide := true}) [executeFragment, encodeByteWidthInstructions, Arm64.Program.evalInst,
+    by_cases zero : index = 31#5 <;>
+      simp (config := {decide := true}) [executeFragment, encodeByteWidthInstructions, Arm64.Program.evalInst,
       Arm64.execInstWithSvc, Arm64.evalAddSub, Arm64.shiftVal, Arm64.shift64, Arm64.State.readReg,
       Arm64.State.writeReg, Arm64.Reg.x3, Arm64.Reg.x4, Arm64.Reg.x5, Arm64.Reg.x11, five, zero]
   all_goals

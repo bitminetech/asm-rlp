@@ -15,6 +15,11 @@ private theorem writeNext_facts (s : Arm64.State) (r : BitVec 5) (value : Addr) 
   cases s
   exact ⟨rfl, rfl, rfl⟩
 
+private theorem writeNext_frame (s : Arm64.State) (r : BitVec 5) (value : Addr) (low : r.toNat < 18) :
+    (writeNext s r value).sp = s.sp ∧ (writeNext s r value).vregs = s.vregs ∧
+      nonvolatile (writeNext s r value) = nonvolatile s :=
+  ⟨rfl, rfl, (nv_advance _).trans (nv_write_gpr _ r _ low)⟩
+
 private theorem writeNext_reg (s : Arm64.State) (r : BitVec 5) (bits : Addr) (real : r ≠ 31#5) :
     (writeNext s r bits).readReg64 (.gpr r) = bits := by
   simp [writeNext, real]
@@ -184,10 +189,18 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   have initial : EncodedPrefix (machineMemory s) (machineMemory after) out records bytes 0 := by
     rw [noWrite]
     exact EncodedPrefix.start _ _ _ _
+  have f1 := writeNext_frame s 11 (out.base+24#64) (by decide)
+  have f2 := writeNext_frame s1 12 (BitVec.ofNat 64 itemsOffset) (by decide)
+  have f3 := writeNext_frame s2 12 (items.base+BitVec.ofNat 64 itemsOffset) (by decide)
+  have f4 := writeNext_frame s3 13 (BitVec.ofNat 64 records.size) (by decide)
+  have f5 := writeNext_frame s4 14 (BitVec.ofNat 64 dataOffset) (by decide)
+  have f6 := writeNext_frame s5 14 (data.base+BitVec.ofNat 64 dataOffset) (by decide)
+  have f7 := writeNext_frame s6 15 (scratch.base+8#64) (by decide)
+  have f8 := writeNext_frame s7 16 0#64 (by decide)
   refine ⟨after, _, ((((((p1.append p2).append p3).append p4).append p5).append p6).append p7).append p8,
     rfl, mf, ⟨atEnd, writeNext_reg s7 16 _ (by decide), ?_, ?_, ?_, ?_, ?_,
       noWrite.symm ▸ table, noWrite.symm ▸ payload, mf.symm ▸ measured,
-      initial, mf.symm ▸ mapped, lf, ?_, ?_⟩⟩
+      initial, mf.symm ▸ mapped, lf, ?_, ?_, ?_, ?_, ?_⟩⟩
   · simp [after,s7,s6,s5,s4,writeNext,Arm64.Reg.x13]
   · simp [after,s7,s6,s5,s4,s3,writeNext,Arm64.Reg.x12]
   · simp [after,s7,s6,writeNext,Arm64.Reg.x14]
@@ -199,5 +212,8 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   · intro a h
     rw [mf]
     exact writeOut a h
+  · exact f8.1.trans (f7.1.trans (f6.1.trans (f5.1.trans (f4.1.trans (f3.1.trans (f2.1.trans f1.1))))))
+  · exact f8.2.1.trans (f7.2.1.trans (f6.2.1.trans (f5.2.1.trans (f4.2.1.trans (f3.2.1.trans (f2.2.1.trans f1.2.1))))))
+  · exact f8.2.2.trans (f7.2.2.trans (f6.2.2.trans (f5.2.2.trans (f4.2.2.trans (f3.2.2.trans (f2.2.2.trans f1.2.2))))))
 
 end Rlp.ARM64

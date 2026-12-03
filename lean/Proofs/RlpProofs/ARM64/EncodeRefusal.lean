@@ -21,6 +21,7 @@ private theorem rejected_capacity {records : Array Record} {bytes : ByteArray}
   simp [rlp_encode,size, short, bind, Except.bind]
 
 set_option maxRecDepth 16384 in
+set_option maxHeartbeats 1800000 in
 /-- Every sizing or capacity refusal reaches the native restore sequence
 without touching the output. The exact status also follows the portable
 encoder's size and capacity checks. -/
@@ -52,7 +53,7 @@ theorem encode_refusal {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     obtain ⟨event, path, _⟩ := branch
     have size : rlp_encode_size records bytes scratch.bytes = .error .bufferTooSmall := by
       simp [rlp_encode_size, rlp_measure, short, bind, Except.bind]
-    exact ⟨rejectEarly, [event], .bufferTooSmall, path, by decide +revert, rfl, active, mapped,
+    exact ⟨rejectEarly, [event], .bufferTooSmall, path, by simp, rfl, active, mapped,
       rfl, rfl, status, rejected_size size⟩
   · have enough := Nat.le_of_not_gt short
     have size := encode_size_exact records bytes scratch.bytes enough
@@ -60,15 +61,17 @@ theorem encode_refusal {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
       (if wordLimit ≤ 24+root then .error .lengthOverflow else .ok (24+root)) at size
     by_cases overflow : wordLimit ≤ root
     · have status : s.readReg64 .x0 = 7#64 := by
-        simpa only [EncodeSizeMeasureResult, if_neg short, if_pos overflow] using measured
+        have rootOverflow : wordLimit ≤ subtreeLength records bytes 0 := overflow
+        simpa only [EncodeSizeMeasureResult, if_neg short, if_pos rootOverflow] using measured
       have nz : s.readReg64 .x0 ≠ 0#64 := status ▸ (by decide : 7#64 ≠ 0#64)
       rw [if_neg nz] at branch
       obtain ⟨event, path, _⟩ := branch
       rw [if_pos (by omega : wordLimit ≤ 24+root)] at size
-      exact ⟨rejectEarly, [event], .lengthOverflow, path, by decide +revert, rfl, active, mapped,
+      exact ⟨rejectEarly, [event], .lengthOverflow, path, by simp, rfl, active, mapped,
         rfl, rfl, status, rejected_size size⟩
     · have ok : s.readReg64 .x0 = 0#64 ∧ ScratchSuffix s.mem scratch records bytes 0 := by
-        simpa only [EncodeSizeMeasureResult, if_neg short, if_neg overflow] using measured
+        have noOverflow : ¬wordLimit ≤ subtreeLength records bytes 0 := overflow
+        simpa only [EncodeSizeMeasureResult, if_neg short, if_neg noOverflow] using measured
       have word : WordAt (machineMemory s) scratch.base 8 root := by
         simpa only [Nat.mul_zero,Nat.add_zero] using ok.2 0 (Nat.le_refl _) nonempty
       rw [if_pos ok.1] at branch

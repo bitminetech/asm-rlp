@@ -96,7 +96,7 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
       encode_literal_write (ret := ret) atLiteral selectedCode active code
         (readyLoan.writable _ outputOwn) (readyLoan.destLoan _ outputOwn)
     refine ⟨_, _, selected.append stored, by simp only [List.length_append, List.length_cons, List.length_nil]; omega,
-      ⟨rfl, mappedAfter, live, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩
+      ⟨rfl, mappedAfter, live, ?_, ?_, ?_, ?_, ?_, ?_, ?_, kept.trans keep⟩, ?_, ?_⟩
     · rw [pieceSize, outputArg]
       exact cursor
     · exact (kept.trans keep) 12 (by decide) (by decide)
@@ -137,7 +137,7 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
       obtain ⟨after, body, copy, steps, done, live, mappedAfter, advanced, delta, keeps, permits, reads⟩ :=
         encode_short_payload (ret := ret) readyLoan view fits room short notLiteral readyPC selectedCode active code
       refine ⟨after, _, selected.append copy, ?_,
-        ⟨done,mappedAfter,live,?_,?_,?_,?_,?_,?_,?_⟩, ?_, ?_⟩
+        ⟨done,mappedAfter,live,?_,?_,?_,?_,?_,?_,?_,kept.trans keeps⟩, ?_, ?_⟩
       · simp only [List.length_append]; omega
       · rw [pieceSize,prefixSize,if_pos short,outputArg] at advanced ⊢
         exact advanced
@@ -157,7 +157,7 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
         encode_long_payload (ret := ret) readyLoan view fits (pieceSize ▸ outputRoom) outputFits (by omega)
           readyPC selectedCode active code
       refine ⟨after, _, selected.append copy, ?_,
-        ⟨done,mappedAfter,live,?_,?_,?_,?_,?_,?_,?_⟩, ?_, ?_⟩
+        ⟨done,mappedAfter,live,?_,?_,?_,?_,?_,?_,?_,kept.trans keeps⟩, ?_, ?_⟩
       · simp only [List.length_append]; omega
       · simpa only [pieceSize, outputArg] using advanced
       · exact (kept.trans keeps) 12 (by decide) (by decide)
