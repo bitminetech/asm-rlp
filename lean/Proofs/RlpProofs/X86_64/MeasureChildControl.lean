@@ -1,4 +1,5 @@
 import RlpProofs.X86_64.MeasureChild
+import RlpProofs.X86_64.MeasureTraceShape
 
 namespace Rlp.X86_64
 
@@ -21,7 +22,7 @@ theorem measure_child_test {base : Val} {state : Cpu} {allowed : Access → Bool
         base + 0x313 else base + 0x327) →
       next.mem = state.mem → next.ms = none → next.regs = state.regs →
       ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 2) next = some (out, tail) ∧ post out tail) :
-    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧ traceReads leading = [] ∧ traceShape leading = childTestShape base ∧
       runUntilReturn base allowed sequential (fuel + 2) 0 tick state = some (out, leading ++ tail) ∧ post out tail := by
   let compared : Cpu := { state with
     flags := Flags.sub .q (state.regs.get .rcx) (state.regs.get .r11) state.flags
@@ -58,9 +59,10 @@ theorem measure_child_test {base : Val} {state : Cpu} {allowed : Access → Bool
   rw [sem0] at first
   rw [sem1] at second
   obtain ⟨out, tail, run, result⟩ := continues { compared with rip := nextPC } rfl rfl live rfl
-  refine ⟨out, [observation checkChild 3 state, observation doneChildren 2 compared], tail, rfl, ?_, result⟩
-  exact runUntilReturn_prepend first (.inl (by decide))
-    (runUntilReturn_prepend second (.inl (by decide)) run)
+  refine ⟨out, [observation checkChild 3 state, observation doneChildren 2 compared], tail, rfl, rfl, ?_, ?_, result⟩
+  · simp [traceShape, Event.normalized, childTestShape, traceMark, observation, pc, compared, checkChild, doneChildren] <;> rfl
+  · exact runUntilReturn_prepend first (.inl (by decide))
+      (runUntilReturn_prepend second (.inl (by decide)) run)
 
 private def copyChildCursor : Form := .move .q (.reg .rax) (.reg .rcx)
 private def scaleChildCursor : Form := .shift .shl .q (.reg .rax) (.imm8 5)
@@ -89,6 +91,8 @@ theorem measure_child_advance {base : Val} {state : Cpu} {allowed : Access → B
       (∀ r, r ≠ .rcx → r ≠ .rax → next.regs.get r = state.regs.get r) →
       ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 4) next = some (out, tail) ∧ post out tail) :
     ∃ (out : Cpu) (leading tail : List Event), leading.length = 4 ∧
+      traceReads leading = (Access.mk .read (measureChildRecord state + 24) 8).addresses ∧
+      traceShape leading = childAdvanceShape base (measureChildRecord state) ∧
       runUntilReturn base allowed sequential (fuel + 4) 0 tick state = some (out, leading ++ tail) ∧ post out tail := by
   let cursor := state.regs.get .rcx
   let scaled := cursor <<< 5
@@ -170,10 +174,18 @@ theorem measure_child_advance {base : Val} {state : Cpu} {allowed : Access → B
     simp [four, three, two, one, Regs.get_set_ne, Ne.symm notC, Ne.symm notA]
   obtain ⟨out, tail, next, promise⟩ := continues four rfl rfl live result kept
   refine ⟨out, [observation copyChildCursor 3 state, observation scaleChildCursor 4 one,
-    observation advanceChildCursor 5 two, observation jumpChildTest 2 three], tail, rfl, ?_, promise⟩
-  exact runUntilReturn_prepend step0 (.inl (by decide))
-    (runUntilReturn_prepend step1 (.inl (by decide))
-      (runUntilReturn_prepend step2 (.inl (by decide))
-        (runUntilReturn_prepend step3 (.inl (by decide)) next)))
+    observation advanceChildCursor 5 two, observation jumpChildTest 2 three], tail, rfl, ?_, ?_, ?_, promise⟩
+  · change (Access.mk .read (childSpanAddress.addr two (two.rip + 5)) 8).addresses = _
+    rw [address]
+  · have firstPC : one.rip = base + 0x31c := rfl
+    have scaledPC : two.rip = base + 0x320 := rfl
+    have lastPC : three.rip = base + 0x325 := rfl
+    simp [traceShape, Event.normalized, childAdvanceShape, traceMark, observation, pc,
+      copyChildCursor, scaleChildCursor, advanceChildCursor, jumpChildTest, firstPC, scaledPC, lastPC,
+      address, Size.bytes]
+  · exact runUntilReturn_prepend step0 (.inl (by decide))
+      (runUntilReturn_prepend step1 (.inl (by decide))
+        (runUntilReturn_prepend step2 (.inl (by decide))
+          (runUntilReturn_prepend step3 (.inl (by decide)) next)))
 
 end Rlp.X86_64

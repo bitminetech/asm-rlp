@@ -1,4 +1,6 @@
 import RlpProofs.X86_64.MeasureReturn
+import RlpProofs.X86_64.TraceMemory
+import RlpProofs.X86_64.MeasureTraceShape
 
 namespace Rlp.X86_64
 
@@ -21,7 +23,7 @@ theorem measure_loop_guard {base : Val} {state : Cpu} {allowed : Access → Bool
       next.mem = state.mem → next.ms = none → next.regs = state.regs →
       ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 2) next =
         some (out, tail) ∧ post out tail) :
-    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧ traceReads leading = [] ∧ traceShape leading = measureGuardShape base ∧
       runUntilReturn base allowed sequential (fuel + 2) 0 tick state =
         some (out, leading ++ tail) ∧ post out tail := by
   let tested := X86.step ⟨countTest.operation, 3⟩ state
@@ -65,9 +67,10 @@ theorem measure_loop_guard {base : Val} {state : Cpu} {allowed : Access → Bool
   have testMem : tested.mem = state.mem := by rw [testSem]
   have testRegs : tested.regs = state.regs := by rw [testSem]
   obtain ⟨out, tail, run, result⟩ := continues {tested with rip := nextPC} rfl testMem testedLive testRegs
-  refine ⟨out, [observation countTest 3 state, observation exitBranch 6 tested], tail, rfl, ?_, result⟩
-  exact runUntilReturn_prepend first (.inl (by decide))
-    (runUntilReturn_prepend second (.inl (by decide)) run)
+  refine ⟨out, [observation countTest 3 state, observation exitBranch 6 tested], tail, rfl, rfl, ?_, ?_, result⟩
+  · simp [traceShape, Event.normalized, measureGuardShape, traceMark, observation, pc, testedPC, countTest, exitBranch] <;> rfl
+  · exact runUntilReturn_prepend first (.inl (by decide))
+      (runUntilReturn_prepend second (.inl (by decide)) run)
 
 private def scratchAdvance : Form := .binary .add .q (.reg .rdx) (.imm 8)
 
@@ -85,7 +88,8 @@ theorem measure_start_loop {base : Val} {state : Cpu} {allowed : Access → Bool
         regs := state.regs.set .rdx (state.regs.get .rdx + 8)
         flags := Flags.add .q (state.regs.get .rdx) 8 state.flags
         rip := base + 0x2a7 } = some (out, tail) ∧ post out tail) :
-    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧ traceReads leading = [] ∧
+      traceShape leading = [traceMark base 0x29d 6, traceMark base 0x2a3 4] ∧
       runUntilReturn base allowed sequential (fuel + 2) 0 tick state = some (out, leading ++ tail) ∧
       post out tail := by
   let jump : Form := .branch .b 0xae
@@ -123,9 +127,10 @@ theorem measure_start_loop {base : Val} {state : Cpu} {allowed : Access → Bool
     (by rw [addSem]; exact live)
   rw [addSem] at second
   obtain ⟨out, tail, run, result⟩ := continues
-  refine ⟨out, [observation jump 6 state, observation scratchAdvance 4 afterBranch], tail, rfl, ?_, result⟩
-  exact runUntilReturn_prepend first (.inl (by decide))
-    (runUntilReturn_prepend second (.inl (by decide)) run)
+  refine ⟨out, [observation jump 6 state, observation scratchAdvance 4 afterBranch], tail, rfl, rfl, ?_, ?_, result⟩
+  · simp [traceShape, Event.normalized, traceMark, observation, pc, afterBranch, jump, scratchAdvance] <;> rfl
+  · exact runUntilReturn_prepend first (.inl (by decide))
+      (runUntilReturn_prepend second (.inl (by decide)) run)
 
 private def nextIndex : Form := .count false .q (.reg .r9)
 private def copyIndex : Form := .move .q (.reg .r10) (.reg .r9)
@@ -150,7 +155,7 @@ theorem measure_index_record {base : Val} {state : Cpu} {allowed : Access → Bo
       (∀ r, r ≠ .r9 → r ≠ .r10 → next.regs.get r = state.regs.get r) →
       ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 4) next =
         some (out, tail) ∧ post out tail) :
-    ∃ (out : Cpu) (leading tail : List Event), leading.length = 4 ∧
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 4 ∧ traceReads leading = [] ∧ traceShape leading = measureIndexShape base ∧
       runUntilReturn base allowed sequential (fuel + 4) 0 tick state =
         some (out, leading ++ tail) ∧ post out tail := by
   let index := state.regs.get .r9 - 1
@@ -229,10 +234,11 @@ theorem measure_index_record {base : Val} {state : Cpu} {allowed : Access → Bo
     simp [four, three, two, one, Regs.get_set_ne, Ne.symm noIndex, Ne.symm noPointer]
   obtain ⟨out, tail, following, result⟩ := continues four rfl rfl live newIndex record keeps
   refine ⟨out, [observation nextIndex 3 state, observation copyIndex 3 one,
-    observation recordStride 4 two, observation recordBase 3 three], tail, rfl, ?_, result⟩
-  exact runUntilReturn_prepend first (.inl (by decide))
-    (runUntilReturn_prepend second (.inl (by decide))
-      (runUntilReturn_prepend third (.inl (by decide))
-        (runUntilReturn_prepend fourth (.inl (by decide)) following)))
+    observation recordStride 4 two, observation recordBase 3 three], tail, rfl, rfl, ?_, ?_, result⟩
+  · simp [traceShape, Event.normalized, measureIndexShape, traceMark, observation, pc, one, two, three, nextIndex, copyIndex, recordStride, recordBase] <;> rfl
+  · exact runUntilReturn_prepend first (.inl (by decide))
+      (runUntilReturn_prepend second (.inl (by decide))
+        (runUntilReturn_prepend third (.inl (by decide))
+          (runUntilReturn_prepend fourth (.inl (by decide)) following)))
 
 end Rlp.X86_64

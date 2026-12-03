@@ -41,3 +41,17 @@ audit_rlp_axioms Rlp.RISCV64.Routine.certified
   Rlp.RISCV64.measure_abi_operand_scope
   Rlp.RISCV64.measure_native_short
   Rlp.RISCV64.measure_execution
+  Rlp.RISCV64.measure_reverse_history
+  Rlp.RISCV64.measure_abi_read_history
+  Rlp.RISCV64.measure_safe_execution
+  Rlp.RISCV64.measure_publication
+  Rlp.RISCV64.measure_execution_field
+  Rlp.RISCV64.measure_frame_field
+  Rlp.RISCV64.measure_public_status
+  Rlp.RISCV64.measure_public_output_field
+  Rlp.RISCV64.measure_call_events_public
+  Rlp.RISCV64.measure_reverse_events
+  Rlp.RISCV64.measure_abi_event_sites
+  Rlp.RISCV64.measure_scheduled_events
+  Rlp.RISCV64.measure_public_trace_field
+  Rlp.RISCV64.rlp_measure.equal

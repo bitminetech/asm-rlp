@@ -1,5 +1,6 @@
 import RlpProofs.X86_64.MeasureLoop
 import RlpProofs.ChildSum
+import RlpProofs.X86_64.MeasureTraceShape
 
 namespace Rlp.X86_64
 
@@ -110,7 +111,9 @@ theorem measure_child_overflow {base : Val} {state : Cpu} {allowed : Access → 
     ∃ out trace, runUntilReturn base allowed sequential 3 0 tick state = some (out, trace) ∧
       out.regs.get .rax = 7 ∧ out.rip = state.mem.readSize .q (state.regs.get .rsp) ∧
       out.regs.get .rsp = state.regs.get .rsp + 8 ∧ out.mem = state.mem ∧
-      out.ms = none ∧ trace.length = 3 := by
+      out.ms = none ∧ trace.length = 3 ∧
+      traceReads trace = (Access.mk .read (state.regs.get .rsp) 8).addresses ∧
+      traceShape trace = traceMark base 0x317 2 :: measureExitShape base (state.regs.get .rsp) 0x357 5 := by
   let branch : Form := .branch .b 0x3e
   let destination : Cpu := { state with rip := base + 0x357 }
   have safe : Cc.b.eval state.flags = true →
@@ -128,12 +131,14 @@ theorem measure_child_overflow {base : Val} {state : Cpu} {allowed : Access → 
       simpa only [pc, Bool.and_true] using branchGrant)
     (by rw [sem]; exact live)
   rw [sem] at step
-  obtain ⟨out, tail, actual, length, rip, rax, sp, mem, running⟩ :=
+  obtain ⟨out, tail, actual, length, rip, rax, sp, mem, running, observedReads, exitShape⟩ :=
     MeasureExit.returns .overflow (state := destination) (tick + 1)
       rfl image live returnTarget statusGrant returnGrant linkGrant
   refine ⟨out, observation branch 2 state :: tail,
-    runUntilReturn_prepend step (.inl (by decide)) actual, rax, rip, sp, mem, running, ?_⟩
-  simp [length]
+    runUntilReturn_prepend step (.inl (by decide)) actual, rax, rip, sp, mem, running, by simp [length], observedReads, ?_⟩
+  change (observation branch 2 state).normalized :: traceShape tail = _
+  rw [exitShape]
+  simp [MeasureExit.offset, MeasureExit.width, destination, Event.normalized, observation, traceMark, pc, branch] <;> rfl
 
 /-- The actual child addition and carry branch return status 7 when a
 representable child cannot be added to the running payload length. -/
@@ -153,7 +158,10 @@ theorem measure_child_add_overflow {base : Val} {state : Cpu} {allowed : Access 
     ∃ out trace, runUntilReturn base allowed sequential 4 0 tick state = some (out, trace) ∧
       out.regs.get .rax = 7 ∧ out.rip = state.mem.readSize .q (state.regs.get .rsp) ∧
       out.regs.get .rsp = state.regs.get .rsp + 8 ∧ out.mem = state.mem ∧
-      out.ms = none ∧ trace.length = 4 := by
+      out.ms = none ∧ trace.length = 4 ∧
+      traceReads trace = (Access.mk .read (measureChildSlot state) 8).addresses ++
+        (Access.mk .read (state.regs.get .rsp) 8).addresses ∧
+      traceShape trace = childAddShape base (measureChildSlot state) ++ measureExitShape base (state.regs.get .rsp) 0x357 5 := by
   let added := childAccumulated base state (BitVec.ofNat 64 length)
   have first := measure_child_add_loaded pc image live addGrant readGrant word
   have carry : added.flags.cf = true := by
@@ -166,13 +174,19 @@ theorem measure_child_add_overflow {base : Val} {state : Cpu} {allowed : Access 
     rw [rsp]
     exact returnTarget
   have allowLink : allowed ⟨.read, added.regs.get .rsp, 8⟩ = true := by rwa [rsp]
-  obtain ⟨out, tail, run, status, rip, sp, mem, running, len⟩ :=
+  obtain ⟨out, tail, run, status, rip, sp, mem, running, len, readTrace, addShape⟩ :=
     measure_child_overflow (state := added) (tick + 1) rfl image live carry branchTarget
       canonicalLink branchGrant statusGrant returnGrant allowLink
   refine ⟨out, _ :: tail, runUntilReturn_prepend first (.inl (by decide)) run,
-    status, ?_, ?_, mem, running, by simp [len]⟩
+    status, ?_, ?_, mem, running, by simp [len], ?_, ?_⟩
   · simpa only [rsp] using rip
   · simpa only [rsp] using sp
+  · change (Access.mk .read (measureChildSlot state) 8).addresses ++ traceReads tail = _
+    rw [readTrace, rsp]
+  · change ({ pc := state.rip, sp := 0, length := 4, accesses :=
+      [⟨.fetch, state.rip, 4⟩, ⟨.read, measureChildSlot state, 8⟩] } : Event) :: traceShape tail = _
+    rw [addShape, rsp, pc]
+    rfl
 
 set_option maxRecDepth 10000 in
 /-- When the accumulated child sum fits a word, the loaded add and carry
@@ -191,6 +205,8 @@ theorem measure_child_continue {base : Val} {state : Cpu} {allowed : Access → 
       (∀ r, r ≠ .rdi → next.regs.get r = state.regs.get r) →
       ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 2) next = some (out, tail) ∧ post out tail) :
     ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧
+      traceReads leading = (Access.mk .read (measureChildSlot state) 8).addresses ∧
+      traceShape leading = childAddShape base (measureChildSlot state) ∧
       runUntilReturn base allowed sequential (fuel + 2) 0 tick state = some (out, leading ++ tail) ∧ post out tail := by
   let added := childAccumulated base state (BitVec.ofNat 64 length)
   let branch : Form := .branch .b 0x3e
@@ -228,8 +244,9 @@ theorem measure_child_continue {base : Val} {state : Cpu} {allowed : Access → 
   obtain ⟨out, tail, later, result⟩ := continues proceeded rfl rfl live accumulator kept
   refine ⟨out, [⟨state.rip, state.regs.get .rsp, 4,
       [⟨.fetch, state.rip, 4⟩, ⟨.read, measureChildSlot state, 8⟩], []⟩,
-    observation branch 2 added], tail, rfl, ?_, result⟩
-  exact runUntilReturn_prepend first (.inl (by decide))
-    (runUntilReturn_prepend second (.inl (by decide)) later)
+    observation branch 2 added], tail, rfl, rfl, ?_, ?_, result⟩
+  · simp [traceShape, Event.normalized, childAddShape, traceMark, observation, pc, branch, added, childAccumulated] <;> rfl
+  · exact runUntilReturn_prepend first (.inl (by decide))
+      (runUntilReturn_prepend second (.inl (by decide)) later)
 
 end Rlp.X86_64

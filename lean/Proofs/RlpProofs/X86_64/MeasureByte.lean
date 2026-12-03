@@ -1,4 +1,5 @@
 import RlpProofs.X86_64.MeasureLoop
+import RlpProofs.X86_64.MeasureTraceShape
 
 namespace Rlp.X86_64
 
@@ -25,7 +26,9 @@ theorem measure_single_byte_class {base : Val} {state : Cpu} {allowed : Access �
       next.mem = state.mem → next.ms = none → next.regs = state.regs →
       ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 2) next =
         some (out, tail) ∧ post out tail) :
-    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧ traceReads leading = (Access.mk .read (measureSingleByteAddress state) 1).addresses ∧
+      traceShape leading = [traceMark base 0x2d1 4 [⟨.read, measureSingleByteAddress state, 1⟩],
+        traceMark base 0x2d5 2] ∧
       runUntilReturn base allowed sequential (fuel + 2) 0 tick state =
         some (out, leading ++ tail) ∧ post out tail := by
   let compared := X86.step ⟨compareSingleByte.operation, 4⟩ state
@@ -79,9 +82,13 @@ theorem measure_single_byte_class {base : Val} {state : Cpu} {allowed : Access �
   have keeps : compared.regs = state.regs := by rw [cmpSem]
   obtain ⟨out, tail, run, result⟩ := continues { compared with rip := nextPC } rfl sameMem cmpLive keeps
   refine ⟨out, [observation compareSingleByte 4 state, observation longByteBranch 2 compared],
-    tail, rfl, ?_, result⟩
-  exact runUntilReturn_prepend first (.inl (by decide))
-    (runUntilReturn_prepend second (.inl (by decide)) run)
+    tail, rfl, ?_, ?_, ?_, result⟩
+  · change (Access.mk .read (byteAddress.addr state _) 1).addresses = _
+    rw [address]
+  · simp [traceShape, Event.normalized, traceMark, observation, compareSingleByte, longByteBranch,
+      pc, cmpPC, address, Size.bytes] <;> rfl
+  · exact runUntilReturn_prepend first (.inl (by decide))
+      (runUntilReturn_prepend second (.inl (by decide)) run)
 
 private def lengthAddress : Ea := { base := some .r10, disp := 16 }
 private def loadLength : Form := .move .q (.reg .r11) (.mem lengthAddress)
@@ -106,6 +113,8 @@ theorem measure_leaf_length {base : Val} {state : Cpu} {allowed : Access → Boo
       ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 3) next =
         some (out, tail) ∧ post out tail) :
     ∃ (out : Cpu) (leading tail : List Event), leading.length = 3 ∧
+      traceReads leading = (Access.mk .read (state.regs.get .r10 + 16) 8).addresses ∧
+      traceShape leading = leafLengthShape base (state.regs.get .r10) ∧
       runUntilReturn base allowed sequential (fuel + 3) 0 tick state = some (out, leading ++ tail) ∧
       post out tail := by
   let size := BitVec.ofNat 64 length
@@ -182,10 +191,14 @@ theorem measure_leaf_length {base : Val} {state : Cpu} {allowed : Access → Boo
   rw [sem2] at step2
   obtain ⟨out, tail, later, result⟩ := continues { compared with rip := nextPC } rfl rfl live rfl
   refine ⟨out, [observation loadLength 4 state, observation compareOne 4 loaded,
-    observation nonSingleton 2 compared], tail, rfl, ?_, result⟩
-  exact runUntilReturn_prepend step0 (.inl (by decide))
-    (runUntilReturn_prepend step1 (.inl (by decide))
-      (runUntilReturn_prepend step2 (.inl (by decide)) later))
+    observation nonSingleton 2 compared], tail, rfl, ?_, ?_, ?_, result⟩
+  · change (Access.mk .read (lengthAddress.addr state _) 8).addresses = _
+    simp [lengthAddress, Ea.addr, Ea.offset]
+  · simp [traceShape, Event.normalized, leafLengthShape, traceMark, observation, loadLength,
+      compareOne, nonSingleton, pc, loaded, compared, lengthAddress, Ea.addr, Ea.offset, Size.bytes] <;> rfl
+  · exact runUntilReturn_prepend step0 (.inl (by decide))
+      (runUntilReturn_prepend step1 (.inl (by decide))
+        (runUntilReturn_prepend step2 (.inl (by decide)) later))
 
 private def leafOffsetAddress : Ea := { base := some .r10, disp := 8 }
 def leafOffsetForm : Form := .move .q (.reg .rax) (.mem leafOffsetAddress)
@@ -221,6 +234,17 @@ theorem measure_leaf_offset {base : Val} {state : Cpu} {allowed : Access → Boo
   rw [sem] at actual
   exact actual
 
+theorem leafOffset_reads (state : Cpu) :
+    traceReads [observation leafOffsetForm 4 state] = (Access.mk .read (state.regs.get .r10 + 8) 8).addresses := by
+  change (Access.mk .read (leafOffsetAddress.addr state _) 8).addresses = _
+  simp [leafOffsetAddress, Ea.addr, Ea.offset]
+
+theorem leafOffset_shape {state : Cpu} {base : Val} (pc : state.rip = base + 0x2cd) :
+    traceShape [observation leafOffsetForm 4 state] =
+      [traceMark base 0x2cd 4 [⟨.read, state.regs.get .r10 + 8, 8⟩]] := by
+  simp [traceShape, Event.normalized, traceMark, observation, leafOffsetForm, leafOffsetAddress,
+    Ea.addr, Ea.offset, Size.bytes, pc] <;> rfl
+
 private def singletonSize : Form := .move .d (.reg .rdi) (.imm 1)
 private def singletonStoreJump : Form := .jump 0x67
 
@@ -237,7 +261,8 @@ theorem measure_leaf_singleton {base : Val} {state : Cpu} {allowed : Access → 
       next.regs = state.regs.set .rdi 1 →
       ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 2) next = some (out, tail) ∧
         post out tail) :
-    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧ traceReads leading = [] ∧
+      traceShape leading = [traceMark base 0x2d7 5, traceMark base 0x2dc 2] ∧
       runUntilReturn base allowed sequential (fuel + 2) 0 tick state = some (out, leading ++ tail) ∧
       post out tail := by
   let lengthSet : Cpu := { state with regs := state.regs.set .rdi 1, rip := base + 0x2dc }
@@ -268,8 +293,9 @@ theorem measure_leaf_singleton {base : Val} {state : Cpu} {allowed : Access → 
   rw [sem1] at second
   obtain ⟨out, tail, run, result⟩ := continues toStore rfl rfl live rfl
   refine ⟨out, [observation singletonSize 5 state, observation singletonStoreJump 2 lengthSet],
-    tail, rfl, ?_, result⟩
-  exact runUntilReturn_prepend first (.inl (by decide))
-    (runUntilReturn_prepend second (.inl (by decide)) run)
+    tail, rfl, rfl, ?_, ?_, result⟩
+  · simp [traceShape, Event.normalized, traceMark, observation, pc, lengthSet, singletonSize, singletonStoreJump] <;> rfl
+  · exact runUntilReturn_prepend first (.inl (by decide))
+      (runUntilReturn_prepend second (.inl (by decide)) run)
 
 end Rlp.X86_64

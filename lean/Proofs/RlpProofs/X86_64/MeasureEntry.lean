@@ -23,6 +23,9 @@ private theorem refusal_fetch_bounds :
     (measurePrefixForms ++ measureRefusalForms).all
       (fun row => decide (row.1 + row.2.2 ≤ image.size)) = true := by decide +kernel
 
+def entryReadable (call : Call) (place : Rlp.Baseline.Placement) (address : Val) : Prop :=
+  call.inputReadable address ∨ call.headerReadable address ∨ place.callerLink.Contains address
+
 /-- Capacity refusal borrows only the entry-readable headers and caller link. -/
 def refusalAuthority (place : Rlp.Baseline.Placement) (call : Call) (authority : Authority) : Authority where
   executable address := authority.executable address ∧ place.code.Contains address
@@ -61,7 +64,9 @@ theorem measure_insufficient_entry
       out.regs.get .rsp = state.regs.get .rsp + 8 ∧ out.rip = place.returnAddress ∧
       out.mem = state.mem ∧ out.ms = none ∧ trace.length = 10 ∧
       (∀ event ∈ trace, event.accesses.all (permits (refusalAuthority place
-        (.measure items data scratch itemsOffset dataOffset records bytes) authority)) = true) := by
+        (.measure items data scratch itemsOffset dataOffset records bytes) authority)) = true) ∧
+      traceShape trace = measureCallShape place.code.base items.base data.base scratch.base (state.regs.get .rsp)
+        itemsOffset dataOffset scratch.bytes records bytes := by
   let call := Call.measure items data scratch itemsOffset dataOffset records bytes
   let limited := refusalAuthority place call authority
   obtain ⟨_, layout, placement, _, native⟩ := entry
@@ -154,21 +159,37 @@ theorem measure_insufficient_entry
     rw [native.link]
     exact native.canonicalReturn
   have pc : state.rip = place.code.base + 0x280 := native.pc
-  obtain ⟨out, trace, run, result, sp, rip, mem, live, steps⟩ :=
+  obtain ⟨out, trace, run, result, sp, rip, mem, live, steps, observedShape⟩ :=
     measure_insufficient_loaded place.code.base (permits limited) state pc native.loaded native.live
       fetch (itemRead 8 (by decide)) (itemRead 16 (by decide)) dataRead scratchRead safe
       canonicalLink linkRead records.size scratch.bytes countWord scratchWord fits insufficient
   have wide : runUntilReturn place.code.base (permits authority) sequential 10 0 0 state = some (out, trace) :=
     runUntilReturn_widen run (fun _ permission => refusal_widen permission)
-  refine ⟨out, trace, wide, ?_, sp, rip.trans native.link, mem, live, steps, runUntilReturn_permits run⟩
-  have exactRef := measure_short records bytes scratch.bytes insufficient
-  have statusOne : status out = 1 := by
-    unfold status
-    rw [result]
+  refine ⟨out, trace, wide, ?_, sp, rip.trans native.link, mem, live, steps, runUntilReturn_permits run, ?_⟩
+  · have exactRef := measure_short records bytes scratch.bytes insufficient
+    have statusOne : status out = 1 := by
+      unfold status
+      rw [result]
+      rfl
+    change call.resultAt (memory out) (status out)
+    simp only [call, Call.resultAt, exactRef]
+    exact statusOne
+  · rw [observedShape, args.1, args.2.1, args.2.2, measureCallShape, if_pos insufficient, List.append_assoc]
     rfl
-  change call.resultAt (memory out) (status out)
-  simp only [call, Call.resultAt, exactRef]
-  exact statusOne
+
+private theorem refusal_trace_initialized {p : Rlp.Baseline.Placement} {c : Call} {a : Authority}
+    {events : List Event}
+    (scope : ∀ event ∈ events, event.accesses.all (permits (refusalAuthority p c a)) = true) :
+    TraceInitialized (entryReadable c p) (fun _ => False) events := by
+  apply traceInitialized_of_reads
+  intro addr read
+  obtain ⟨event, member, read⟩ := List.mem_flatMap.mp read
+  change addr ∈ (event.accesses.filter (fun access => decide (access.kind = .read))).flatMap Access.addresses at read
+  obtain ⟨access, chosen, lane⟩ := List.mem_flatMap.mp read
+  obtain ⟨accessMember, kind⟩ := List.mem_filter.mp chosen
+  have permission := permit_byte (List.all_eq_true.mp (scope event member) access accessMember) addr lane
+  rw [decide_eq_true_eq.mp kind] at permission
+  exact .inl permission.2
 
 /-- At the published instruction budget, the actual target returns the
 reference's insufficient-scratch result under the idle schedule. -/
@@ -185,9 +206,12 @@ theorem measure_insufficient_target
       call.resultAt (target.memory out) (target.status out) ∧
       out.rip = place.returnAddress ∧
       out.regs.get .rsp = state.regs.get .rsp + 8 ∧
-      out.mem = state.mem ∧ out.ms = none ∧ events.length = 10 := by
+      out.mem = state.mem ∧ out.ms = none ∧ events.length = 10 ∧
+      (∃ raw, raw.map Event.public = events ∧ TraceInitialized (entryReadable call place) (fun _ => False) raw ∧
+        traceShape raw = measureCallShape place.code.base items.base data.base scratch.base (state.regs.get .rsp)
+          itemsOffset dataOffset scratch.bytes records bytes) := by
   let call := Call.measure items data scratch itemsOffset dataOffset records bytes
-  obtain ⟨out, trace, actual, reference, stack, pc, preserved, live, length, _⟩ :=
+  obtain ⟨out, trace, actual, reference, stack, pc, preserved, live, length, scope, observedShape⟩ :=
     measure_insufficient_entry entry insufficient
   have enough : 10 ≤ call.instructionBound := by
     change 10 ≤ 2048 * (1 + records.size)
@@ -196,7 +220,7 @@ theorem measure_insufficient_target
     actual (call.instructionBound - 10)
   have atBound : 10 + (call.instructionBound - 10) = call.instructionBound := by omega
   rw [atBound] at run
-  refine ⟨out, trace.map Event.public, ?_, reference, pc, stack, preserved, live, by simpa using length⟩
+  refine ⟨out, trace.map Event.public, ?_, reference, pc, stack, preserved, live, by simpa using length, ⟨trace, rfl, refusal_trace_initialized scope, observedShape⟩⟩
   change scheduledRun place authority (fun _ m => m) call.instructionBound state = _
   rw [scheduledRun_idle, run]
   rfl

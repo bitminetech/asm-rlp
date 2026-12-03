@@ -21,3 +21,5 @@ import RlpProofs.X86_64.Schedule
 import RlpProofs.X86_64.MeasureScheduled
 import RlpProofs.X86_64.MeasureSumOverflow
 import RlpProofs.X86_64.MeasureBaselineFields
+import RlpProofs.X86_64.MeasureTraceScope
+import RlpProofs.X86_64.MeasureEqual

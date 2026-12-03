@@ -46,6 +46,34 @@ def audit_source(suite, claim):
     )
 
 
+def check_audit_imports(candidate, suite, audit_setup):
+    # The statement, theorem audit and replay must resolve every shared
+    # semantic module to the same compiled artifact.
+    build = candidate / ".lake/build"
+    expected_module = f"RlpProofs.{suite}.Expected"
+    supporting_module = f"RlpProofs.{suite}.Supporting"
+
+    def imports(setup):
+        return {name: (candidate / paths[0]).resolve(strict=True)
+                for name, paths in json.loads(setup.read_text())["importArts"].items()}
+
+    def local(module, directory, suffix):
+        return build / directory / Path(*module.split(".")).with_suffix(suffix)
+
+    expected = imports(local(expected_module, "ir", ".setup.json"))
+    expected[expected_module] = local(expected_module, "lib/lean", ".olean").resolve(strict=True)
+    supporting = imports(local(supporting_module, "ir", ".setup.json"))
+    for name, artifact in expected.items():
+        if supporting.get(name) != artifact:
+            raise ValueError(f"proof replay selected a different semantic module: {name}")
+    supporting[supporting_module] = local(supporting_module, "lib/lean", ".olean").resolve(strict=True)
+    supporting["RlpAxiomAudit"] = local("RlpAxiomAudit", "lib/lean", ".olean").resolve(strict=True)
+    audit = imports(audit_setup)
+    for name, artifact in supporting.items():
+        if audit.get(name) != artifact:
+            raise ValueError(f"the type audit and kernel replay disagree on {name}")
+
+
 def check_claim(candidate, trusted, revision, suite, function):
     check(candidate, trusted, revision, suite)
     content = subprocess.check_output([
@@ -58,6 +86,7 @@ def check_claim(candidate, trusted, revision, suite, function):
     setup = candidate / ".lake/build/ir" / f"Rlp{suite}Audit.setup.json"
     if not setup.is_file():
         raise ValueError(f"build the {suite} proof audit first")
+    check_audit_imports(candidate, suite, setup)
     with tempfile.TemporaryDirectory(prefix="rlp-type-check-") as directory:
         source = Path(directory, "Registered.lean")
         source.write_text(audit_source(suite, claims[0]))

@@ -31,6 +31,8 @@ theorem measure_list_setup {base : Val} {state : Cpu} {allowed : Access → Bool
       ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 4) next = some (out, tail) ∧
         post out tail) :
     ∃ (out : Cpu) (leading tail : List Event), leading.length = 4 ∧
+      traceReads leading = (Access.mk .read (state.regs.get .r10 + 24) 8).addresses ∧
+      traceShape leading = listSetupShape base (state.regs.get .r10) ∧
       runUntilReturn base allowed sequential (fuel + 4) 0 tick state = some (out, leading ++ tail) ∧
       post out tail := by
   let countWord := BitVec.ofNat 64 count
@@ -108,11 +110,15 @@ theorem measure_list_setup {base : Val} {state : Cpu} {allowed : Access → Bool
     simp [four, three, two, one, Regs.get_set_ne, Ne.symm r11, Ne.symm rcx, Ne.symm rdi]
   obtain ⟨out, tail, run, result⟩ := continues four rfl rfl live endPos startPos zero kept
   refine ⟨out, [observation loadSubtreeCount 4 state, observation addParentIndex 3 one,
-    observation firstChild 4 two, observation zeroAccumulator 2 three], tail, rfl, ?_, result⟩
-  exact runUntilReturn_prepend step0 (.inl (by decide))
-    (runUntilReturn_prepend step1 (.inl (by decide))
-      (runUntilReturn_prepend step2 (.inl (by decide))
-        (runUntilReturn_prepend step3 (.inl (by decide)) run)))
+    observation firstChild 4 two, observation zeroAccumulator 2 three], tail, rfl, ?_, ?_, ?_, result⟩
+  · change (Access.mk .read (countAddress.addr state _) 8).addresses = _
+    simp [countAddress, Ea.addr, Ea.offset]
+  · simp [traceShape, Event.normalized, listSetupShape, traceMark, observation, pc, one, two, three,
+      loadSubtreeCount, addParentIndex, firstChild, zeroAccumulator, countAddress, Ea.addr, Ea.offset, Size.bytes] <;> rfl
+  · exact runUntilReturn_prepend step0 (.inl (by decide))
+      (runUntilReturn_prepend step1 (.inl (by decide))
+        (runUntilReturn_prepend step2 (.inl (by decide))
+          (runUntilReturn_prepend step3 (.inl (by decide)) run)))
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 1500000 in
@@ -142,7 +148,12 @@ theorem measure_list_payload {base items scratch : Val} {state : Cpu} {allowed :
         (tick + (8 * (childrenOf records index).length + 6)) next = some (out, tail) ∧ post out tail) :
     ∃ out events, runUntilReturn base allowed sequential
       (fuel + (8 * (childrenOf records index).length + 6)) 0 tick state = some (out, events) ∧
-      TraceSuffix (8 * (childrenOf records index).length + 6) post out events := by
+      ReadTraceSuffix (8 * (childrenOf records index).length + 6)
+        ((Access.mk .read (state.regs.get .r10 + 24) 8).addresses ++
+          childReadAddresses items scratch records (index + 1) (index + (recordAt records index).items))
+        (listSetupShape base (state.regs.get .r10) ++
+          measureChildrenShape base items scratch (state.regs.get .rsp) records data (childrenOf records index) 0)
+        post out events := by
   let limit := index + (recordAt records index).items
   let payload := childSum records data (index + 1) limit
   let work := 8 * (childrenOf records index).length + 2
@@ -154,7 +165,8 @@ theorem measure_list_payload {base items scratch : Val} {state : Cpu} {allowed :
       (startPosition : ready.regs.get .rcx = state.regs.get .r9 + 1) (zero : ready.regs.get .rdi = 0)
       (kept : ∀ r, r ≠ .r11 → r ≠ .rcx → r ≠ .rdi → ready.regs.get r = state.regs.get r) :
       ∃ out events, runUntilReturn base allowed sequential (fuel + work) 0 (tick + 4) ready =
-        some (out, events) ∧ TraceSuffix work post out events := by
+        some (out, events) ∧ ReadTraceSuffix work (childReadAddresses items scratch records (index + 1) limit)
+          (measureChildrenShape base items scratch (state.regs.get .rsp) records data (childrenOf records index) 0) post out events := by
     have indexWord : state.regs.get .r9 = BitVec.ofNat 64 index := by
       rw [← pos, BitVec.ofNat_toNat, BitVec.setWidth_eq]
     have endNat : (ready.regs.get .r11).toNat = limit := by
@@ -186,10 +198,11 @@ theorem measure_list_payload {base items scratch : Val} {state : Cpu} {allowed :
     have table : ready.regs.get .r8 = items := by rwa [kept .r8 (by decide) (by decide) (by decide)]
     have slots : ready.regs.get .rdx = scratch := by rwa [kept .rdx (by decide) (by decide) (by decide)]
     have accum : (ready.regs.get .rdi).toNat = 0 := by rw [zero]; rfl
-    exact measure_child_sum_loaded (fuel := fuel) (tick := tick + 4)
-      (index + 1) limit 0 payload readyPC code isLive startNat endNat table slots accum part layout
+    obtain ⟨out, events, run, observed⟩ := measure_child_sum_loaded (fuel := fuel) (tick := tick + 4)
+      (index + 1) limit 0 payload (state.regs.get .rsp) readyPC code isLive startNat endNat table slots accum part layout
       (Nat.zero_add _) payloadFits back exit (fun pair member => fetch pair (by simp_all)) finish
-  obtain ⟨out, head, events, len, actual, result⟩ :=
+    exact ⟨out, events, run, observed⟩
+  obtain ⟨out, head, events, len, setupReads, setupShape, actual, result⟩ :=
     measure_list_setup (fuel := fuel + work) (tick := tick) pc image live
       (fetch (0x301, 4) (by simp)) (fetch (0x305, 3) (by simp))
       (fetch (0x308, 4) (by simp)) (fetch (0x30c, 2) (by simp)) read word first
@@ -197,9 +210,10 @@ theorem measure_list_payload {base items scratch : Val} {state : Cpu} {allowed :
   have fuelOrder : fuel + work + 4 = fuel + (8 * (childrenOf records index).length + 6) := by omega
   rw [fuelOrder] at actual
   refine ⟨out, head ++ events, actual, ?_⟩
-  obtain ⟨middle, tail, traceCount, eq, final⟩ := result
+  obtain ⟨middle, tail, traceCount, eq, final, childReads, childShape⟩ := result
   exact ⟨head ++ middle, tail, by rw [List.length_append, len, traceCount, Nat.add_comm 4 work, count],
-    by rw [eq, List.append_assoc], final⟩
+    by rw [eq, List.append_assoc], final, by rw [traceReads_append, setupReads, childReads],
+    by rw [traceShape_append, setupShape, childShape]⟩
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 2000000 in
@@ -229,6 +243,9 @@ theorem measure_list_record {base items scratch : Val} {state : Cpu} {allowed : 
       (∀ r, r ≠ .rax → r ≠ .rcx → r ≠ .rdi → r ≠ .r11 → next.regs.get r = state.regs.get r) →
       ∃ out tail, runUntilReturn base allowed sequential fuel 0 nextTick next = some (out, tail) ∧ post out tail) :
     ∃ (out : Cpu) (leading tail : List Event), leading.length ≤ 8 * (childrenOf records index).length + 14 ∧
+      traceReads leading = (Access.mk .read (state.regs.get .r10 + 24) 8).addresses ++
+        childReadAddresses items scratch records (index + 1) (index + (recordAt records index).items) ∧
+      traceShape leading = measureListShape base (state.regs.get .r10) items scratch (state.regs.get .rsp) records data index ∧
       runUntilReturn base allowed sequential (fuel + (8 * (childrenOf records index).length + 14))
         0 tick state = some (out, leading ++ tail) ∧ post out tail := by
   let payload := childSum records data (index + 1) (index + (recordAt records index).items)
@@ -241,8 +258,9 @@ theorem measure_list_record {base items scratch : Val} {state : Cpu} {allowed : 
   have payloadFits : payload < wordLimit := by
     change payload < 2 ^ 64
     omega
+  let expectedHeader := measureHeaderShape base 0x327 payload ++ [traceMark base 0x340 3, traceMark base 0x343 2]
   let completed : Cpu → List Event → Prop := fun out events =>
-    ∃ leading tail, leading.length ≤ 8 ∧ events = leading ++ tail ∧ post out tail
+    ∃ leading tail, leading.length ≤ 8 ∧ events = leading ++ tail ∧ post out tail ∧ traceReads leading = [] ∧ traceShape leading = expectedHeader
   have header (ready : Cpu) (readyPC : ready.rip = base + 0x327) (memReady : ready.mem = state.mem)
       (liveReady : ready.ms = none) (sum : (ready.regs.get .rdi).toNat = payload)
       (keptReady : ∀ r, r ≠ .rax → r ≠ .rcx → r ≠ .rdi → r ≠ .r11 →
@@ -256,7 +274,8 @@ theorem measure_list_record {base items scratch : Val} {state : Cpu} {allowed : 
         (headerLength : (bounded.regs.get .rax).toNat = prefixSize (ready.regs.get .rdi).toNat) :
         ∃ out events, runUntilReturn base allowed sequential (fuel + 2) 0
           ((tick + work) + count) bounded = some (out, events) ∧
-          (∃ head tail, head.length = 2 ∧ events = head ++ tail ∧ post out tail) := by
+          (∃ head tail, head.length = 2 ∧ events = head ++ tail ∧ post out tail ∧ traceReads head = [] ∧
+            traceShape head = [traceMark base 0x340 3, traceMark base 0x343 2]) := by
       have samePayload : (bounded.regs.get .rdi).toNat = payload := by
         rw [keptBounded .rdi (by decide), sum]
       have samePrefix : (bounded.regs.get .rax).toNat = prefixSize payload := by
@@ -276,13 +295,13 @@ theorem measure_list_record {base items scratch : Val} {state : Cpu} {allowed : 
           omega
         exact continues stored _ pcStored (memStored.trans (memBounded.trans memReady)) liveStored correct
           (fun r a c d e => (keptStored r d).trans ((keptBounded r a).trans (keptReady r a c d e)))
-      obtain ⟨out, head, tail, len, run, result⟩ :=
+      obtain ⟨out, head, tail, len, endReads, endShape, run, result⟩ :=
         measure_finish_fitting .list (fuel := fuel) (tick := tick + work + count) boundedPC
           (by rwa [memBounded, memReady]) liveBounded storePC
           (fetch (0x340, 3) (by simp)) (fetch (0x343, 2) (by simp)) (by intro impossible; cases impossible)
           arithmetic next
-      exact ⟨out, head ++ tail, run, head, tail, len, rfl, result⟩
-    obtain ⟨out, leading, events, count, run, head, tail, len, eq, result⟩ :=
+      exact ⟨out, head ++ tail, run, head, tail, len, rfl, result, endReads, by simpa [HeaderSite.addOffset] using endShape⟩
+    obtain ⟨out, leading, events, count, headerReads, headerShape, run, head, tail, len, eq, result, endReads, endShape⟩ :=
       measure_header_loaded .list (fuel := fuel + 2) (tick := tick + work)
         readyPC (by rwa [memReady]) liveReady addPC
         (fetch (0x327, 7) (by simp)) (fetch (0x32e, 4) (by simp)) (fetch (0x332, 2) (by simp))
@@ -293,21 +312,27 @@ theorem measure_list_record {base items scratch : Val} {state : Cpu} {allowed : 
     have enlarged := runUntilReturn_moreFuel base allowed sequential run (6 - leading.length)
     have fuelEq : fuel + 2 + leading.length + (6 - leading.length) = fuel + 8 := by omega
     rw [fuelEq] at enlarged
-    refine ⟨out, leading ++ events, enlarged, leading ++ head, tail, ?_, ?_, result⟩
+    refine ⟨out, leading ++ events, enlarged, leading ++ head, tail, ?_, ?_, result, by rw [traceReads_append, headerReads, endReads]; rfl, ?_⟩
     · rw [List.length_append, len]
       omega
     · rw [eq, List.append_assoc]
-  obtain ⟨out, events, actual, head, intermediate, len, eq, leading, tail, bound, eq', result⟩ :=
+    · rw [traceShape_append, headerShape, endShape]
+      simp only [HeaderSite.start, HeaderSite.lengthRegister, sum, expectedHeader]
+  obtain ⟨out, events, actual, head, intermediate, len, eq, combined, reads, bodyShape⟩ :=
     measure_list_payload (fuel := fuel + 8) (tick := tick)
       wf inside kind pc image live pos itemBase scratchBase word read tables fitsIndex payloadFits back exit
       (fun pair member => fetch pair (List.mem_append_left
         [(0x327, 7), (0x32e, 4), (0x332, 2), (0x334, 4), (0x338, 4), (0x33c, 4), (0x340, 3), (0x343, 2)]
         member)) header
+  obtain ⟨leading, tail, bound, eq', result, headerReads, headerShape⟩ := combined
   have fuelEq : fuel + 8 + (8 * (childrenOf records index).length + 6) =
       fuel + (8 * (childrenOf records index).length + 14) := by omega
   rw [fuelEq, eq, eq', ← List.append_assoc] at actual
-  refine ⟨out, head ++ leading, tail, ?_, actual, result⟩
-  rw [List.length_append, len]
-  omega
+  refine ⟨out, head ++ leading, tail, ?_, by rw [traceReads_append, reads, headerReads, List.append_nil], ?_, actual, result⟩
+  · rw [List.length_append, len]
+    omega
+  · have fitting : ¬ wordLimit ≤ prefixSize payload + payload := Nat.not_le_of_lt totalFits
+    rw [traceShape_append, bodyShape, headerShape, measureListShape, if_neg (Nat.not_le_of_lt payloadFits),
+      if_neg fitting, List.append_nil]
 
 end Rlp.X86_64

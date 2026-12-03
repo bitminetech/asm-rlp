@@ -9,6 +9,17 @@ open X86 Rlp.Layout Rlp.Reference
 def measureRecordBudget (records : Array Record) (index : Nat) : Nat :=
   18 + 8 * (childrenOf records index).length
 
+def recordBodyReadAddresses (record items data scratch : Val) (records : Array Record)
+    (index : Nat) : List Val :=
+  let r := recordAt records index
+  if r.kind = .bytes then leafReadAddresses record data r.length r.offset
+  else (Access.mk .read (record + 24) 8).addresses ++
+    childReadAddresses items scratch records (index + 1) (index + r.items)
+
+def recordReadAddresses (record items data scratch : Val) (records : Array Record)
+    (index : Nat) : List Val :=
+  (Access.mk .read record 8).addresses ++ recordBodyReadAddresses record items data scratch records index
+
 theorem boundedFetch {base : Val} {allowed : Access → Bool}
     (grant : ∀ offset length, offset + length ≤ image.size →
       allowed ⟨.fetch, base + BitVec.ofNat 64 offset, length⟩ = true)
@@ -54,12 +65,20 @@ theorem measure_record_fitting {base items scratch : Val} {state : Cpu} {allowed
       (∀ r, r ≠ .rax → r ≠ .rcx → r ≠ .rdi → r ≠ .r11 → next.regs.get r = state.regs.get r) →
       ∃ out tail, runUntilReturn base allowed sequential fuel 0 nextTick next = some (out, tail) ∧ post out tail) :
     ∃ (out : Cpu) (leading tail : List Event), leading.length ≤ measureRecordBudget records index ∧
+      traceReads leading = recordReadAddresses (state.regs.get .r10) items (state.regs.get .rsi) scratch records index ∧
+      traceShape leading = measureRecordAtShape base (state.regs.get .r10) items (state.regs.get .rsi) scratch
+        (state.regs.get .rsp) records data index ∧
       runUntilReturn base allowed sequential (fuel + measureRecordBudget records index) 0 tick state =
         some (out, leading ++ tail) ∧ post out tail := by
   let recordEntry := recordAt records index
   let restBudget := 16 + 8 * (childrenOf records index).length
+  let bodyShape := if recordEntry.kind = .bytes then
+    measureLeafShape base (state.regs.get .r10) (state.regs.get .rsi) (state.regs.get .rsp)
+      recordEntry.length recordEntry.offset (decide (data[recordEntry.offset]! < 0x80))
+    else measureListShape base (state.regs.get .r10) items scratch (state.regs.get .rsp) records data index
   let Done : Cpu → List Event → Prop := fun out events =>
-    ∃ leading tail, leading.length ≤ restBudget ∧ events = leading ++ tail ∧ post out tail
+    ∃ leading tail, leading.length ≤ restBudget ∧ events = leading ++ tail ∧ post out tail ∧
+      traceReads leading = recordBodyReadAddresses (state.regs.get .r10) items (state.regs.get .rsi) scratch records index ∧ traceShape leading = bodyShape
   have dispatch (next : Cpu)
       (nextPC : next.rip = if recordEntry.kind = .bytes then base + 0x2c3 else base + 0x301)
       (sameMem : next.mem = state.mem) (nextLive : next.ms = none) (regs : next.regs = state.regs) :
@@ -96,7 +115,7 @@ theorem measure_record_fitting {base items scratch : Val} {state : Cpu} {allowed
           ∃ out tail, runUntilReturn base allowed sequential fuel 0 t stored = some (out, tail) ∧ post out tail :=
         continues stored t store (mem.trans sameMem) running (value.trans sized.symm)
           (fun r a _ d l => (kept r a d l).trans (congrArg (fun rs => Regs.get rs r) regs))
-      obtain ⟨out, leading, tail, bound, actual, result⟩ :=
+      obtain ⟨out, leading, tail, bound, reads, observedShape, actual, result⟩ :=
         measure_leaf_record (fuel := fuel) (tick := tick + 2) data recordEntry.offset recordEntry.length leafPC nextCode nextLive
           length offset observed fitsLeaf (canonical 0x2de (by decide)) (canonical 0x2f7 (by decide))
           (canonical 0x345 (by decide)) (by rwa [regs]) (by rwa [regs]) allowedByte
@@ -104,7 +123,10 @@ theorem measure_record_fitting {base items scratch : Val} {state : Cpu} {allowed
       have padded := runUntilReturn_moreFuel base allowed sequential actual (restBudget - 16)
       have budget : fuel + 16 + (restBudget - 16) = fuel + restBudget := by unfold restBudget; omega
       rw [budget] at padded
-      exact ⟨out, leading ++ tail, padded, leading, tail, by unfold restBudget; omega, rfl, result⟩
+      refine ⟨out, leading ++ tail, padded, leading, tail, by unfold restBudget; omega, rfl, result, ?_, ?_⟩
+      · rw [reads, regs, recordBodyReadAddresses, if_pos kind]
+      · rw [observedShape, regs]
+        simp only [bodyShape, if_pos kind]
     | list =>
       have distinct : Kind.list ≠ .bytes := by decide
       have listPC : next.rip = base + 0x301 := by simpa only [kind, if_neg distinct] using nextPC
@@ -121,7 +143,7 @@ theorem measure_record_fitting {base items scratch : Val} {state : Cpu} {allowed
           ∃ out tail, runUntilReturn base allowed sequential fuel 0 t stored = some (out, tail) ∧ post out tail :=
         continues stored t store (mem.trans sameMem) running value
           (fun r a c d l => (kept r a c d l).trans (congrArg (fun rs => Regs.get rs r) regs))
-      obtain ⟨out, leading, tail, bound, actual, result⟩ :=
+      obtain ⟨out, leading, tail, bound, reads, observedShape, actual, result⟩ :=
         measure_list_record (fuel := fuel) (tick := tick + 2) wf inside kind listPC nextCode nextLive
           (by rwa [regs]) (by rwa [regs]) (by rwa [regs]) count (by rwa [regs]) childLayout fitsIndex
           fitsLength (canonical 0x30e (by decide)) (canonical 0x327 (by decide))
@@ -132,8 +154,11 @@ theorem measure_record_fitting {base items scratch : Val} {state : Cpu} {allowed
         unfold restBudget
         omega
       rw [budget] at padded
-      exact ⟨out, leading ++ tail, padded, leading, tail, by unfold restBudget; omega, rfl, result⟩
-  obtain ⟨out, choice, events, len, actual, leading, tail, bound, eq, result⟩ :=
+      refine ⟨out, leading ++ tail, padded, leading, tail, by unfold restBudget; omega, rfl, result, ?_, ?_⟩
+      · rw [reads, regs, recordBodyReadAddresses, if_neg (kind ▸ distinct)]
+      · rw [observedShape, regs]
+        simp only [bodyShape, if_neg (kind ▸ distinct)]
+  obtain ⟨out, choice, events, len, kindReads, kindShape, actual, leading, tail, bound, eq, result, bodyReads, observedBody⟩ :=
     measure_kind_dispatch recordEntry.kind (fuel := fuel + restBudget) (tick := tick) pc imageLoaded live
       (canonical 0x301 (by decide)) (exec 0x2bd 4 (by decide)) (exec 0x2c1 2 (by decide))
       kindRead record.1 dispatch
@@ -141,9 +166,13 @@ theorem measure_record_fitting {base items scratch : Val} {state : Cpu} {allowed
     unfold restBudget measureRecordBudget
     omega
   rw [cost, eq, ← List.append_assoc] at actual
-  refine ⟨out, choice ++ leading, tail, ?_, actual, result⟩
-  rw [List.length_append, len]
-  unfold restBudget measureRecordBudget at *
-  omega
+  refine ⟨out, choice ++ leading, tail, ?_, ?_, ?_, actual, result⟩
+  · rw [List.length_append, len]
+    unfold restBudget measureRecordBudget at *
+    omega
+  · rw [traceReads_append, kindReads, bodyReads]
+    rfl
+  · rw [traceShape_append, kindShape, observedBody]
+    rfl
 
 end Rlp.X86_64

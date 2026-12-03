@@ -1,5 +1,7 @@
 import RlpProofs.X86_64.Layout
 import X86.Theorems
+import RlpProofs.X86_64.TraceMemory
+import RlpProofs.X86_64.MeasureTraceShape
 
 namespace Rlp.X86_64
 
@@ -117,7 +119,10 @@ theorem measure_store_loop {code : Crypto.Baseline.Region} {state : Cpu} {allowe
       next.ms = none → next.regs = state.regs → ImageLoaded code.base next.mem →
       ∃ out tail, runUntilReturn code.base allowed sequential fuel 0 (tick + 2) next = some (out, tail) ∧
         post out tail) :
-    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧ traceReads leading = [] ∧
+      traceWrites leading = (Access.mk .write (measureSlot state) 8).addresses ∧
+      traceShape leading = [traceMark code.base 0x345 4 [⟨.write, measureSlot state, 8⟩],
+        traceMark code.base 0x349 5] ∧
       runUntilReturn code.base allowed sequential (fuel + 2) 0 tick state =
         some (out, leading ++ tail) ∧ post out tail := by
   let stored : Cpu := { state with
@@ -131,8 +136,9 @@ theorem measure_store_loop {code : Crypto.Baseline.Region} {state : Cpu} {allowe
   obtain ⟨out, tail, run, result⟩ := continues next rfl rfl live rfl remains
   refine ⟨out, [⟨state.rip, state.regs.get .rsp, 4,
     [⟨.fetch, state.rip, 4⟩, ⟨.write, measureSlot state, 8⟩], []⟩, observation backEdge 5 stored],
-    tail, rfl, ?_, result⟩
-  exact runUntilReturn_prepend first (.inl (by decide))
-    (runUntilReturn_prepend second (.inl (by decide)) run)
+    tail, rfl, rfl, rfl, ?_, ?_, result⟩
+  · simp [traceShape, Event.normalized, traceMark, observation, pc, stored, backEdge] <;> rfl
+  · exact runUntilReturn_prepend first (.inl (by decide))
+      (runUntilReturn_prepend second (.inl (by decide)) run)
 
 end Rlp.X86_64

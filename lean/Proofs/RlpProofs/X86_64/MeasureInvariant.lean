@@ -128,7 +128,9 @@ theorem measure_store_suffix {code scratch : Region} {state : Cpu}
         next.mem.read address = state.mem.read address) →
       ∃ out tail, runUntilReturn code.base allowed sequential fuel 0 (tick + 2) next =
         some (out, tail) ∧ post out tail) :
-    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧ traceReads leading = [] ∧
+      traceWrites leading = (Access.mk .write (scratch.base + BitVec.ofNat 64 (8 + 8 * slot)) 8).addresses ∧
+      traceShape leading = measureStoreShape code.base (scratch.base + 8) slot ∧
       runUntilReturn code.base allowed sequential (fuel + 2) 0 tick state =
         some (out, leading ++ tail) ∧ post out tail := by
   have addr : measureSlot state = scratch.base + BitVec.ofNat 64 (8 + 8 * slot) := by
@@ -171,7 +173,11 @@ theorem measure_store_suffix {code scratch : Region} {state : Cpu}
       intro lane inside hit
       apply outside lane (by exact inside)
       simpa only [BitVec.add_assoc, ← BitVec.ofNat_add] using hit.symm
-  exact measure_store_loop pc imageLoaded codeValid imageFits live target storeFetch jumpFetch
+  have slotAddress : scratch.base + 8 + BitVec.ofNat 64 (8 * slot) =
+      scratch.base + BitVec.ofNat 64 (8 + 8 * slot) := by
+    rw [BitVec.ofNat_add, BitVec.add_assoc]
+    rfl
+  simpa only [addr, measureStoreShape, slotAddress] using measure_store_loop pc imageLoaded codeValid imageFits live target storeFetch jumpFetch
     allowedWrite outsideCode nextStep
 
 end Rlp.X86_64

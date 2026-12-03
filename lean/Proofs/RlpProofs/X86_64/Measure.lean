@@ -1,4 +1,5 @@
 import RlpProofs.X86_64.Layout
+import RlpProofs.X86_64.MeasureTraceShape
 import X86.Theorems
 
 namespace Rlp.X86_64
@@ -34,6 +35,25 @@ private def prefixGrants (base : Val) (allowed : Access → Bool) :
       (observation form length state).accesses.all allowed = true ∧ next.ms = none ∧ form ≠ .ret ∧
       form.depthAfter 0 = 0 ∧ prefixGrants base allowed rest next
 
+private def observedPrefix : List (Nat × Form × Nat) → Cpu → List Event
+  | [], _ => []
+  | (_, form, length) :: later, state =>
+    observation form length state :: observedPrefix later (X86.step ⟨form.operation, length⟩ state)
+
+private theorem observedPrefix_permits {base : Val} {allowed : Access → Bool}
+    {steps : List (Nat × Form × Nat)} {s : Cpu}
+    (grants : prefixGrants base allowed steps s) :
+    ∀ event ∈ observedPrefix steps s, event.accesses.all allowed = true := by
+  induction steps generalizing s with
+  | nil => simp [observedPrefix]
+  | cons row rest ih =>
+    obtain ⟨offset, form, length⟩ := row
+    obtain ⟨_, _, _, permits, _, _, _, ready⟩ := grants
+    intro event member
+    rcases List.mem_cons.mp member with rfl | later
+    · exact permits
+    · exact ih ready event later
+
 private theorem prefix_prepend {base : Val} {allowed : Access → Bool}
     (steps : List (Nat × Form × Nat)) (s : Cpu) (fuel tick : Nat)
     (decoded : steps.all (fun (offset, form, length) =>
@@ -43,9 +63,9 @@ private theorem prefix_prepend {base : Val} {allowed : Access → Bool}
       (X86.run (steps.map fun (_, form, length) => ⟨form.operation, length⟩) s) = some (out, tail)) :
     ∃ headTrace : List Event, headTrace.length = steps.length ∧
       runUntilReturn base allowed sequential (fuel + steps.length) 0 tick s =
-        some (out, headTrace ++ tail) := by
+        some (out, headTrace ++ tail) ∧ headTrace = observedPrefix steps s := by
   induction steps generalizing s tick with
-  | nil => exact ⟨[], rfl, ret⟩
+  | nil => exact ⟨[], rfl, ret, rfl⟩
   | cons entry rest ih =>
     obtain ⟨offset, form, length⟩ := entry
     obtain ⟨pc, loaded, live, permits, nextLive, ordinary, depth, ready⟩ := grants
@@ -54,8 +74,8 @@ private theorem prefix_prepend {base : Val} {allowed : Access → Bool}
     have index : tick + (rest.length + 1) = tick + 1 + rest.length := by omega
     simp only [List.length_cons, List.map_cons, X86.run, List.foldl_cons] at ret
     rw [index] at ret
-    obtain ⟨trace, traceLen, actual⟩ := ih _ (tick + 1) decoded.2 ready ret
-    refine ⟨observation form length s :: trace, by simp [traceLen], ?_⟩
+    obtain ⟨trace, traceLen, actual, observed⟩ := ih _ (tick + 1) decoded.2 ready ret
+    refine ⟨observation form length s :: trace, by simp [traceLen], ?_, by rw [observed]; rfl⟩
     apply runUntilReturn_prepend fetched (.inl ordinary)
     rw [depth]
     exact actual
@@ -83,7 +103,9 @@ private theorem measurePrefix_grants (base : Val) (allowed : Access → Bool) (s
     (count : allowed ⟨.read, s.regs.get .rdi + 16, 8⟩ = true)
     (dataOffset : allowed ⟨.read, s.regs.get .rsi + 8, 8⟩ = true)
     (scratch : allowed ⟨.read, s.regs.get .rdx, 8⟩ = true) :
-    prefixGrants base allowed measurePrefixForms s := by
+    prefixGrants base allowed measurePrefixForms s ∧
+      traceShape (observedPrefix measurePrefixForms s) =
+        measurePreludeShape base (s.regs.get .rdi) (s.regs.get .rsi) (s.regs.get .rdx) := by
   let s1 : Cpu := { s with
     regs := s.regs.set .r8 (s.mem.readSize .q (s.regs.get .rdi + 8)), rip := base + 0x284 }
   let s2 : Cpu := { s1 with
@@ -179,13 +201,18 @@ private theorem measurePrefix_grants (base : Val) (allowed : Access → Bool) (s
       simp [s6, s5, s4, s3, s2, s1, atRegister, Ea.addr, Ea.offset, Regs.get_set_ne]
     rw [ea, scratch, (show allowed ⟨.fetch, base + 0x29a, 3⟩ = true from f6)]
     rfl
-  refine addStage measurePrefixForms[0] _ s s1 pc rfl live ready0 step1 live (by decide) rfl ?_
-  refine addStage measurePrefixForms[1] _ s1 s2 rfl rfl live ready1 step2 live (by decide) rfl ?_
-  refine addStage measurePrefixForms[2] _ s2 s3 rfl rfl live ready2 step3 live (by decide) rfl ?_
-  refine addStage measurePrefixForms[3] _ s3 s4 rfl rfl live ready3 step4 live (by decide) rfl ?_
-  refine addStage measurePrefixForms[4] _ s4 s5 rfl rfl live ready4 step5 live (by decide) rfl ?_
-  refine addStage measurePrefixForms[5] _ s5 s6 rfl rfl live ready5 step6 live (by decide) rfl ?_
-  exact addStage measurePrefixForms[6] [] s6 s7 rfl rfl live ready6 step7 live (by decide) rfl trivial
+  refine ⟨?_, ?_⟩
+  · refine addStage measurePrefixForms[0] _ s s1 pc rfl live ready0 step1 live (by decide) rfl ?_
+    refine addStage measurePrefixForms[1] _ s1 s2 rfl rfl live ready1 step2 live (by decide) rfl ?_
+    refine addStage measurePrefixForms[2] _ s2 s3 rfl rfl live ready2 step3 live (by decide) rfl ?_
+    refine addStage measurePrefixForms[3] _ s3 s4 rfl rfl live ready3 step4 live (by decide) rfl ?_
+    refine addStage measurePrefixForms[4] _ s4 s5 rfl rfl live ready4 step5 live (by decide) rfl ?_
+    refine addStage measurePrefixForms[5] _ s5 s6 rfl rfl live ready5 step6 live (by decide) rfl ?_
+    exact addStage measurePrefixForms[6] [] s6 s7 rfl rfl live ready6 step7 live (by decide) rfl trivial
+  · simp only [measurePrefixForms, observedPrefix, Form.operation]
+    rw [step1, step2, step3, step4, step5, step6]
+    simp [traceShape, Event.normalized, measurePreludeShape, traceMark, observation,
+      pc, s1, s2, s3, s4, s5, s6, atRegister, Ea.addr, Ea.offset, Regs.get_set_ne]
 
 set_option maxRecDepth 10000 in
 set_option maxHeartbeats 2500000 in
@@ -300,7 +327,8 @@ theorem measure_refusal_loaded (base : Val) (allowed : Access → Bool) (s : Cpu
       some ({ s with
         regs := (s.regs.set .rax 1).set .rsp (s.regs.get .rsp + 8),
         rip := s.mem.readSize .q (s.regs.get .rsp) }, trace) ∧
-      trace.length = 3 := by
+      trace.length = 3 ∧
+      traceShape trace = traceMark base 0x29d 6 :: measureExitShape base (s.regs.get .rsp) 0x351 5 := by
   let setStatus : Form := .move .d (.reg .rax) (.imm 1)
   let afterBranch : Cpu := { s with rip := base + 0x351 }
   let afterStatus : Cpu := { s with rip := base + 0x356, regs := s.regs.set .rax 1 }
@@ -348,9 +376,11 @@ theorem measure_refusal_loaded (base : Val) (allowed : Access → Bool) (s : Cpu
   rw [statusSem] at statusStep
   rw [retSem] at returnStep
   refine ⟨[observation (.branch .b 0xae) 6 s, observation setStatus 5 afterBranch,
-    observation .ret 1 afterStatus], ?_, rfl⟩
-  exact runUntilReturn_prepend branchStep (.inl (by decide))
-    (runUntilReturn_prepend statusStep (.inl (by decide)) (runUntilReturn_return returnStep))
+    observation .ret 1 afterStatus], ?_, rfl, ?_⟩
+  · exact runUntilReturn_prepend branchStep (.inl (by decide))
+      (runUntilReturn_prepend statusStep (.inl (by decide)) (runUntilReturn_return returnStep))
+  · simp [traceShape, Event.normalized, traceMark, measureExitShape, observation, pc,
+      setStatus, afterBranch, afterStatus, Regs.get_set_ne] <;> rfl
 
 /-- The complete ten-instruction execution of `rlp_measure` when scratch
 capacity is insufficient. The footprint is the entry code, public headers and
@@ -374,7 +404,9 @@ theorem measure_insufficient_loaded (base : Val) (allowed : Access → Bool) (s 
     ∃ out trace, runUntilReturn base allowed sequential 10 0 0 s = some (out, trace) ∧
       out.regs.get .rax = 1 ∧ out.regs.get .rsp = s.regs.get .rsp + 8 ∧
       out.rip = s.mem.readSize .q (s.regs.get .rsp) ∧ out.mem = s.mem ∧
-      out.ms = none ∧ trace.length = 10 := by
+      out.ms = none ∧ trace.length = 10 ∧
+      traceShape trace = measurePreludeShape base (s.regs.get .rdi) (s.regs.get .rsi) (s.regs.get .rdx) ++
+        traceMark base 0x29d 6 :: measureExitShape base (s.regs.get .rsp) 0x351 5 := by
   let afterPrefix := X86.run measurePrefix s
   have prelude := measure_prefix_cpu s live
   obtain ⟨prefixPC, prefixMem, prefixLive, prefixSP, _, _, _⟩ := prelude
@@ -396,14 +428,14 @@ theorem measure_insufficient_loaded (base : Val) (allowed : Access → Bool) (s 
     rwa [prefixSP]
   have tailFetch (index : Nat) (bound : index < measureRefusalForms.length) :=
     fetch measureRefusalForms[index] (List.mem_append_right _ (List.getElem_mem bound))
-  obtain ⟨tail, ret, tailLength⟩ := measure_refusal_loaded base allowed afterPrefix 7 postPC
+  obtain ⟨tail, ret, tailLength, tailShape⟩ := measure_refusal_loaded base allowed afterPrefix 7 postPC
     (prefixMem ▸ loaded) prefixLive carry target postLink
     (tailFetch 0 (by decide)) (tailFetch 1 (by decide)) (tailFetch 2 (by decide)) stackGrant
-  have grants := measurePrefix_grants base allowed s pc loaded live
+  obtain ⟨grants, canonicalPrelude⟩ := measurePrefix_grants base allowed s pc loaded live
     (fun row mem => fetch row (List.mem_append_left _ mem)) itemOffset countGrant dataOffset scratchGrant
-  obtain ⟨leading, countLeading, actual⟩ :=
+  obtain ⟨leading, countLeading, actual, observed⟩ :=
     prefix_prepend measurePrefixForms s 3 0 measurePrefix_image grants ret
-  refine ⟨_, leading ++ tail, actual, ?_, ?_, ?_, prefixMem, prefixLive, ?_⟩
+  refine ⟨_, leading ++ tail, actual, ?_, ?_, ?_, prefixMem, prefixLive, ?_, ?_⟩
   · simp [Regs.get_set_ne]
   · change ((afterPrefix.regs.set .rax 1).set .rsp (afterPrefix.regs.get .rsp + 8)).get .rsp =
       s.regs.get .rsp + 8
@@ -414,6 +446,7 @@ theorem measure_insufficient_loaded (base : Val) (allowed : Access → Bool) (s 
     rw [prefixMem, prefixSP]
   · rw [List.length_append, countLeading, tailLength]
     rfl
+  · rw [traceShape_append, observed, canonicalPrelude, tailShape, prefixSP]
 
 set_option maxRecDepth 10000 in
 set_option maxHeartbeats 2500000 in
@@ -447,6 +480,42 @@ theorem measure_prefix_inputs (s : Cpu) (live : s.ms = none)
 
 /-- The seven fetched entry instructions precede any returning execution
 started at the actual post-comparison state. -/
+def measurePrefixReads (state : Cpu) : List Val :=
+  (Access.mk .read (state.regs.get .rdi + 8) 8).addresses ++
+  (Access.mk .read (state.regs.get .rdi + 16) 8).addresses ++
+  (Access.mk .read (state.regs.get .rsi + 8) 8).addresses ++
+  (Access.mk .read (state.regs.get .rdx) 8).addresses
+
+private def prefixReadPolicy (state : Cpu) (access : Access) : Bool :=
+  if access.kind = .read then access.addresses.all (fun addr => decide (addr ∈ measurePrefixReads state))
+  else true
+
+private theorem prefix_read_scope {base : Val} {state : Cpu}
+    (pc : state.rip = base + 0x280) (loaded : ImageLoaded base state.mem) (live : state.ms = none) :
+    ∀ addr ∈ traceReads (observedPrefix measurePrefixForms state), addr ∈ measurePrefixReads state := by
+  have permitted := measurePrefix_grants base (prefixReadPolicy state) state pc loaded live
+    (fun _ _ => rfl)
+    (List.all_eq_true.mpr (fun a member => decide_eq_true_eq.mpr (by
+      simp only [measurePrefixReads, List.mem_append]
+      exact .inl (.inl (.inl member)))))
+    (List.all_eq_true.mpr (fun a member => decide_eq_true_eq.mpr (by
+      simp only [measurePrefixReads, List.mem_append]
+      exact .inl (.inl (.inr member)))))
+    (List.all_eq_true.mpr (fun a member => decide_eq_true_eq.mpr (by
+      simp only [measurePrefixReads, List.mem_append]
+      exact .inl (.inr member))))
+    (List.all_eq_true.mpr (fun a member => decide_eq_true_eq.mpr (by
+      simp only [measurePrefixReads, List.mem_append]
+      exact .inr member)))
+  intro addr read
+  obtain ⟨event, member, read⟩ := List.mem_flatMap.mp read
+  change addr ∈ (event.accesses.filter (fun access => decide (access.kind = .read))).flatMap Access.addresses at read
+  obtain ⟨access, used, lane⟩ := List.mem_flatMap.mp read
+  obtain ⟨inside, kind⟩ := List.mem_filter.mp used
+  have allow := List.all_eq_true.mp (observedPrefix_permits permitted.1 event member) access inside
+  simp only [prefixReadPolicy, if_pos (decide_eq_true_eq.mp kind)] at allow
+  exact decide_eq_true_eq.mp (List.all_eq_true.mp allow addr lane)
+
 theorem measure_prefix_loaded (base : Val) (allowed : Access → Bool) (s : Cpu)
     (fuel tick : Nat) {post : Cpu → List Event → Prop}
     (pc : s.rip = base + 0x280) (loaded : ImageLoaded base s.mem) (live : s.ms = none)
@@ -459,12 +528,14 @@ theorem measure_prefix_loaded (base : Val) (allowed : Access → Bool) (s : Cpu)
     (continues : ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 7)
       (X86.run measurePrefix s) = some (out, tail) ∧ post out tail) :
     ∃ (out : Cpu) (leading tail : List Event), leading.length = 7 ∧
+      (∀ addr ∈ traceReads leading, addr ∈ measurePrefixReads s) ∧
+      traceShape leading = measurePreludeShape base (s.regs.get .rdi) (s.regs.get .rsi) (s.regs.get .rdx) ∧
       runUntilReturn base allowed sequential (fuel + 7) 0 tick s = some (out, leading ++ tail) ∧
       post out tail := by
   obtain ⟨out, tail, ret, result⟩ := continues
-  have grants := measurePrefix_grants base allowed s pc loaded live fetch itemOffset count dataOffset scratch
-  obtain ⟨leading, countLeading, actual⟩ :=
+  obtain ⟨grants, canonicalPrelude⟩ := measurePrefix_grants base allowed s pc loaded live fetch itemOffset count dataOffset scratch
+  obtain ⟨leading, countLeading, actual, observed⟩ :=
     prefix_prepend measurePrefixForms s fuel tick measurePrefix_image grants ret
-  exact ⟨out, leading, tail, countLeading, actual, result⟩
+  exact ⟨out, leading, tail, countLeading, observed.symm ▸ prefix_read_scope pc loaded live, observed.symm ▸ canonicalPrelude, actual, result⟩
 
 end Rlp.X86_64

@@ -38,7 +38,7 @@ theorem measure_frame_field :
   intro c p a s entry final trace actual addr _ outside
   obtain ⟨items, data, scratch, iOff, dOff, records, bytes, rfl⟩ := measure_call entry.1
   by_cases short : scratch.bytes < scratchSize records.size
-  · obtain ⟨out, events, run, _, _, _, same, _, _⟩ := measure_insufficient_target entry short
+  · obtain ⟨out, events, run, _, _, _, same, _, _, _⟩ := measure_insufficient_target entry short
     have equal : final = out := congrArg Prod.fst (Option.some.inj (actual.symm.trans run))
     change final.mem.read addr = s.mem.read addr
     rw [equal, same]
@@ -100,9 +100,9 @@ theorem measure_public_output_field :
   obtain ⟨items', data', scratch', iOff', dOff', records', rightBytes, rfl⟩ := measure_call right.1
   simp only [Call.samePublic, Prod.mk.injEq] at same
   obtain ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, shape⟩ := same
-  obtain ⟨finalX, traceX, scheduledX, _, _, _, _, _, _, leftSuffix, leftFrame⟩ :=
+  obtain ⟨finalX, traceX, scheduledX, _, _, _, _, _, _, leftSuffix, leftFrame, _⟩ :=
     measure_scheduled left leftSchedule
-  obtain ⟨finalY, traceY, scheduledY, _, _, _, _, _, _, rightSuffix, rightFrame⟩ :=
+  obtain ⟨finalY, traceY, scheduledY, _, _, _, _, _, _, rightSuffix, rightFrame, _⟩ :=
     measure_scheduled right rightSchedule
   have actualX : (x, tx) = (finalX, traceX) := Option.some.inj (runX.symm.trans scheduledX)
   have actualY : (y, ty) = (finalY, traceY) := Option.some.inj (runY.symm.trans scheduledY)
@@ -138,7 +138,7 @@ theorem measure_disclosure_field {c : Call} {p : Placement} {a : Authority} {s o
     (actual : target.run p a external c.instructionBound s = some (out, trace)) :
     target.disclosures c s out trace := by
   obtain ⟨items, data, scratch, iOff, dOff, records, bytes, rfl⟩ := measure_call entry.1
-  obtain ⟨final, events, run, result, _, _, _, _, _, _, frame⟩ := measure_scheduled entry schedule
+  obtain ⟨final, events, run, result, _, _, _, _, _, _, frame, _⟩ := measure_scheduled entry schedule
   have same : (out, trace) = (final, events) := Option.some.inj (actual.symm.trans run)
   cases same
   refine ⟨result, ?_⟩

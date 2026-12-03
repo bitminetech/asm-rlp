@@ -33,7 +33,11 @@ theorem measure_child_sum_overflow {base items scratch : Val} {state : Cpu} {all
       allowed ⟨.fetch, base + BitVec.ofNat 64 site.1, site.2⟩ = true) :
     let work := 8 * (childIndices records cursor stop).length + 6
     ∃ out trace, runUntilReturn base allowed sequential work 0 tick state = some (out, trace) ∧
-      WordOverflowReturn state out trace work := by
+      WordOverflowReturn state out trace work ∧
+      (∀ address ∈ traceReads trace, address ∈ childReadAddresses items scratch records cursor stop ++
+        (Access.mk .read (state.regs.get .rsp) 8).addresses) ∧
+      traceShape trace = measureChildrenShape base items scratch (state.regs.get .rsp) records data
+        (childIndices records cursor stop) acc := by
   let work := 8 * (childIndices records cursor stop).length + 6
   have more : cursor < stop := by
     apply Classical.byContradiction
@@ -60,6 +64,39 @@ theorem measure_child_sum_overflow {base items scratch : Val} {state : Cpu} {all
     unfold cost
     omega
   let size := subtreeLength records data cursor
+  let slotReads := (Access.mk .read (scratch + BitVec.ofNat 64 (8 * cursor)) 8).addresses
+  let spanReads := (Access.mk .read (items + BitVec.ofNat 64 (32 * cursor) + 24) 8).addresses
+  let laterReads := childReadAddresses items scratch records nextIndex stop
+  let linkReads := (Access.mk .read (state.regs.get .rsp) 8).addresses
+  let permitted := childReadAddresses items scratch records cursor stop ++ linkReads
+  have expand : permitted = slotReads ++ spanReads ++ laterReads ++ linkReads := by
+    unfold permitted childReadAddresses
+    rw [childIndices, if_pos more, Nat.max_eq_right advances.1, List.flatMap_cons]
+    rfl
+  have allowSlot (a : Val) (member : a ∈ slotReads) : a ∈ permitted := by
+    rw [expand]
+    exact List.mem_append.mpr (.inl (List.mem_append.mpr (.inl (List.mem_append.mpr (.inl member)))))
+  have allowSpan (a : Val) (member : a ∈ spanReads) : a ∈ permitted := by
+    rw [expand]
+    exact List.mem_append.mpr (.inl (List.mem_append.mpr (.inl (List.mem_append.mpr (.inr member)))))
+  have allowRest (a : Val) (member : a ∈ laterReads ++ linkReads) : a ∈ permitted := by
+    rw [expand]
+    rcases List.mem_append.mp member with tail | ret
+    · exact List.mem_append.mpr (.inl (List.mem_append.mpr (.inr tail)))
+    · exact List.mem_append.mpr (.inr ret)
+  let sumShape := measureChildrenShape base items scratch (state.regs.get .rsp) records data
+    (childIndices records cursor stop) acc
+  let slotShape := childAddShape base (scratch + BitVec.ofNat 64 (8 * cursor))
+  let spanShape := childAdvanceShape base (items + BitVec.ofNat 64 (32 * cursor))
+  let laterShape := measureChildrenShape base items scratch (state.regs.get .rsp) records data
+    (childIndices records nextIndex stop) (acc + size)
+  let exitShape := measureExitShape base (state.regs.get .rsp) 0x357 5
+  let suffixShape := slotShape ++ if wordLimit ≤ acc + size then exitShape else spanShape ++ laterShape
+  have shapeEq : sumShape = childTestShape base ++ suffixShape := by
+    unfold sumShape suffixShape
+    rw [childIndices, if_pos more, Nat.max_eq_right advances.1, measureChildrenShape, List.append_assoc]
+  let Outcome (shape : List Event) (out : Cpu) (events : List Event) (budget : Nat) :=
+    WordOverflowReturn state out events budget ∧ (∀ addr ∈ traceReads events, addr ∈ permitted) ∧ traceShape events = shape
   have cursorRep : state.regs.get .rcx = BitVec.ofNat 64 cursor := by
     rw [← pos, BitVec.ofNat_toNat, BitVec.setWidth_eq]
   have f2 := fetch (0x313, 4) (by simp)
@@ -74,7 +111,7 @@ theorem measure_child_sum_overflow {base items scratch : Val} {state : Cpu} {all
       (memTest : examined.mem = state.mem) (testLive : examined.ms = none)
       (sameRegs : examined.regs = state.regs) :
       ∃ out events, runUntilReturn base allowed sequential (cost + 6) 0 (tick + 2) examined =
-        some (out, events) ∧ WordOverflowReturn state out events (cost + 6) := by
+        some (out, events) ∧ Outcome suffixShape out events (cost + 6) := by
     have readyPC : examined.rip = base + 0x313 := by simpa [pos, endPos, more] using examinedPc
     have childSlot : measureChildSlot examined = scratch + BitVec.ofNat 64 (8 * cursor) := by
       unfold measureChildSlot
@@ -94,7 +131,7 @@ theorem measure_child_sum_overflow {base items scratch : Val} {state : Cpu} {all
           (sum : (added.regs.get .rdi).toNat = (examined.regs.get .rdi).toNat + size)
           (keepsAdd : ∀ r, r ≠ .rdi → added.regs.get r = examined.regs.get r) :
           ∃ out events, runUntilReturn base allowed sequential (cost + 4) 0 ((tick + 2) + 2) added =
-            some (out, events) ∧ WordOverflowReturn state out events (cost + 4) := by
+            some (out, events) ∧ Outcome (spanShape ++ laterShape) out events (cost + 4) := by
         have spanAddress : measureChildRecord added = items + BitVec.ofNat 64 (32 * cursor) := by
           unfold measureChildRecord
           rw [keepsAdd .r8 (by decide), keepsAdd .rcx (by decide), sameRegs, cursorRep, itemBase]
@@ -110,7 +147,7 @@ theorem measure_child_sum_overflow {base items scratch : Val} {state : Cpu} {all
             (position : next.regs.get .rcx = added.regs.get .rcx + BitVec.ofNat 64 (recordAt records cursor).items)
             (keepsAdvance : ∀ r, r ≠ .rcx → r ≠ .rax → next.regs.get r = added.regs.get r) :
             ∃ out events, runUntilReturn base allowed sequential cost 0 (((tick + 2) + 2) + 4) next =
-              some (out, events) ∧ WordOverflowReturn state out events cost := by
+              some (out, events) ∧ Outcome laterShape out events cost := by
           have sameMem : next.mem = state.mem := memAdvance.trans (memAdd.trans memTest)
           have kept (r : GPR) (rax : r ≠ .rax) (rcx : r ≠ .rcx) (rdi : r ≠ .rdi) :
               next.regs.get r = state.regs.get r := by
@@ -146,38 +183,59 @@ theorem measure_child_sum_overflow {base items scratch : Val} {state : Cpu} {all
           have stopValue : (next.regs.get .r11).toNat = stop := by rw [kept .r11 (by decide) (by decide) (by decide), endPos]
           have itemsValue : next.regs.get .r8 = items := by rwa [kept .r8 (by decide) (by decide) (by decide)]
           have scratchValue : next.regs.get .rdx = scratch := by rwa [kept .rdx (by decide) (by decide) (by decide)]
-          obtain ⟨out, trace, run, status, rip, sp, mem, live, length⟩ :=
+          obtain ⟨out, trace, run, ⟨status, rip, sp, mem, live, length⟩, addresses, observedShape⟩ :=
             measure_child_sum_overflow (tick := (((tick + 2) + 2) + 4))
               nextIndex stop (acc + size) nextPC (by rwa [sameMem]) enabled nextPos stopValue
               itemsValue scratchValue totalNext child.2 narrow remains back exit overflowPC
               (by rwa [sameMem, stack]) (by rwa [stack]) fetch
-          exact ⟨out, trace, run, status, by simpa only [sameMem, stack] using rip,
-            by simpa only [stack] using sp, mem.trans sameMem, live, length⟩
-        obtain ⟨out, head, tail, count, run, status, rip, sp, mem, live, length⟩ :=
+          refine ⟨out, trace, run, ⟨status, by simpa only [sameMem, stack] using rip,
+            by simpa only [stack] using sp, mem.trans sameMem, live, length⟩, ?_, ?_⟩
+          · intro addr member
+            have addrScope := addresses addr member
+            rw [stack] at addrScope
+            exact allowRest _ addrScope
+          · simpa only [stack] using observedShape
+        obtain ⟨out, head, tail, count, observedReads, headShape, run, ⟨status, rip, sp, mem, live, length⟩, readAllowed, tailShape⟩ :=
           measure_child_advance addedPC (by rwa [memAdd, memTest]) addLive back f4 f5 f6 f7 spanGrant spanWord afterAdvance
-        exact ⟨out, head ++ tail, run, status, rip, sp, mem, live,
-          by rw [List.length_append, count]; omega⟩
-      obtain ⟨out, head, tail, count, run, status, rip, sp, mem, live, length⟩ :=
+        refine ⟨out, head ++ tail, run, ⟨status, rip, sp, mem, live,
+          by rw [List.length_append, count]; omega⟩, ?_, ?_⟩
+        · rw [spanAddress] at observedReads
+          exact traceReads_append_subset (fun a member => allowSpan a (by rwa [observedReads] at member)) readAllowed
+        · rw [traceShape_append, headShape, tailShape, spanAddress]
+      obtain ⟨out, head, tail, count, observedReads, headShape, run, ⟨status, rip, sp, mem, live, length⟩, readAllowed, tailShape⟩ :=
         measure_child_continue readyPC (by rwa [memTest]) testLive f2 f3 childGrant childWord addFits afterAdd
-      exact ⟨out, head ++ tail, run, status, rip, sp, mem, live,
-        by rw [List.length_append, count]; omega⟩
+      refine ⟨out, head ++ tail, run, ⟨status, rip, sp, mem, live,
+        by rw [List.length_append, count]; omega⟩, ?_, ?_⟩
+      · rw [childSlot] at observedReads
+        exact traceReads_append_subset (fun a member => allowSlot a (by rwa [observedReads] at member)) readAllowed
+      · rw [traceShape_append, headShape, tailShape, childSlot]
+        simp only [suffixShape, slotShape, if_neg (Nat.not_le_of_lt additionFits)]
     · have additionOver : 2 ^ 64 ≤ (examined.regs.get .rdi).toNat + size := by
         rw [sameRegs, accumulator]
         exact Nat.le_of_not_gt additionFits
       have stack : examined.regs.get .rsp = state.regs.get .rsp := by rw [sameRegs]
-      obtain ⟨out, trace, run, status, rip, sp, mem, live, length⟩ :=
+      obtain ⟨out, trace, run, status, rip, sp, mem, live, length, observedReads, observedShape⟩ :=
         measure_child_add_overflow (tick + 2) readyPC (by rwa [memTest]) testLive childWord
           additionOver overflowPC (by rwa [memTest, stack]) f2 childGrant f3
           (fetch (0x357, 5) (by simp)) (fetch (0x35c, 1) (by simp)) (by rwa [stack])
       have padded := runUntilReturn_moreFuel base allowed sequential run (cost + 2)
       rw [show 4 + (cost + 2) = cost + 6 by omega] at padded
-      exact ⟨out, trace, padded, status, by simpa only [memTest, stack] using rip,
-        by simpa only [stack] using sp, mem.trans memTest, live, by omega⟩
-  obtain ⟨out, head, tail, count, run, status, rip, sp, mem, live, length⟩ :=
+      refine ⟨out, trace, padded, ⟨status, by simpa only [memTest, stack] using rip,
+        by simpa only [stack] using sp, mem.trans memTest, live, by omega⟩, ?_, ?_⟩
+      · intro addr member
+        rw [observedReads, childSlot, stack] at member
+        rcases List.mem_append.mp member with slot | link
+        · exact allowSlot _ slot
+        · exact allowRest _ (List.mem_append.mpr (.inr link))
+      · rw [observedShape, childSlot, stack]
+        simp only [suffixShape, slotShape, exitShape, if_pos (Nat.le_of_not_gt additionFits)]
+  obtain ⟨out, head, tail, count, observedReads, headShape, run, ⟨status, rip, sp, mem, live, length⟩, readAllowed, tailShape⟩ :=
     measure_child_test pc image live exit (fetch (0x30e, 3) (by simp)) (fetch (0x311, 2) (by simp)) afterTest
   rw [show cost + 6 + 2 = work by omega] at run
-  exact ⟨out, head ++ tail, run, status, rip, sp, mem, live,
-    by rw [List.length_append, count]; omega⟩
+  refine ⟨out, head ++ tail, run, ⟨status, rip, sp, mem, live,
+    by rw [List.length_append, count]; omega⟩, ?_, ?_⟩
+  · exact traceReads_append_subset (by rw [observedReads]; simp) readAllowed
+  · rw [traceShape_append, headShape, tailShape, ← shapeEq]
 termination_by stop - cursor
 decreasing_by omega
 

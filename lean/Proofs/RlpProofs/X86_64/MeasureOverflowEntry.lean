@@ -25,10 +25,19 @@ theorem measure_overflow_entry
       (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) ∧
       MeasuredSuffix out.mem scratch (lengths records bytes) (measureCallCutoff records bytes scratch.bytes) ∧
       (∀ address, ¬ writtenSlotRange scratch.base (measureCallCutoff records bytes scratch.bytes)
-          records.size address → out.mem.read address = state.mem.read address) := by
+          records.size address → out.mem.read address = state.mem.read address) ∧
+      (∃ raw, raw.map Event.public = trace ∧ TraceInitialized (entryReadable call place) (fun _ => False) raw ∧
+        traceShape raw = measureCallShape place.code.base items.base data.base scratch.base (state.regs.get .rsp)
+          itemOffset dataOffset scratch.bytes records bytes) := by
   let call := Call.measure items data scratch itemOffset dataOffset records bytes
   let allowed := permits authority
   let work := measureReverseBudget records records.size
+  have bodyReadable (address : Val) (read : measureBodyReadable
+      (items.base + BitVec.ofNat 64 itemOffset) (data.base + BitVec.ofNat 64 dataOffset)
+      (state.regs.get .rsp) records.size bytes.size address) : entryReadable call place address :=
+    measure_body_entry_readable entry read
+  have prefixReadable (address : Val) (read : address ∈ measurePrefixReads state) :
+      entryReadable call place address := measure_prefix_entry_readable entry read
   have access := measure_access_of_entry entry enough
   obtain ⟨_, input, placed, _, native⟩ := entry
   obtain ⟨table, dataTable, wf, sized⟩ := input
@@ -167,18 +176,18 @@ theorem measure_overflow_entry
   have readyTable : ItemsAt ready.mem.read items itemOffset records := prefixMem ▸ table
   have readyDataTable : ByteListAt ready.mem.read data dataOffset bytes := prefixMem ▸ dataTable
   have readySized : Sized ready.mem.read scratch := prefixMem ▸ sized
-  obtain ⟨out, loopTrace, loopRun, loopLen, codeSeven, saved, rsp, finalLive, loopFrame, finalSuffix, exactLoopFrame⟩ :=
+  obtain ⟨out, loopTrace, loopRun, loopLen, codeSeven, saved, rsp, finalLive, loopFrame, finalSuffix, exactLoopFrame, loopInitialized, loopShape⟩ :=
     measure_reverse_overflow (state := ready) records.size 9 wf
       ⟨0, wf.nonempty, overflow⟩ (Nat.le_refl _) access
       rfl loaded prefixLive readyCount readyItems readyData readyScratch readySP readyLink native.canonicalReturn
       readyTable readyDataTable readySized enough noLengths
   let Output : Cpu → List Event → Prop := fun candidate trace => candidate = out ∧ trace = loopTrace
-  obtain ⟨afterBranch, branchTrace, tail, branchLen, branchRun, sameAfter, sameTail⟩ :=
+  obtain ⟨afterBranch, branchTrace, tail, branchLen, branchReads, branchShape, branchRun, sameAfter, sameTail⟩ :=
     measure_start_loop (fuel := work) (tick := 7) (post := Output)
       prologuePC loaded prefixLive noCarry (access.fetch 0x29d 6 (by decide))
       (access.fetch 0x2a3 4 (by decide)) ⟨out, loopTrace, loopRun, rfl, rfl⟩
   subst afterBranch tail
-  obtain ⟨final, prelude, remaining, prefixLen, complete, sameFinal, sameRest⟩ :=
+  obtain ⟨final, prelude, remaining, prefixLen, prefixReaders, preludeShape, complete, sameFinal, sameRest⟩ :=
     measure_prefix_loaded place.code.base allowed state (work + 2) 0 (post := fun candidate trace =>
       candidate = out ∧ trace = branchTrace ++ loopTrace) native.pc native.loaded native.live
       preludeFetch (itemRead 8 (by decide)) (itemRead 16 (by decide)) dataRead scratchRead
@@ -206,7 +215,7 @@ theorem measure_overflow_entry
   have cutoff : measureCallCutoff records bytes scratch.bytes = measureStoreCutoff records bytes records.size :=
     if_neg (Nat.not_lt_of_ge enough)
   refine ⟨out, (prelude ++ (branchTrace ++ loopTrace)).map Event.public, ?_, matchesRef, saved, rsp,
-    finalLive, ?_, ?_, ?_, ?_⟩
+    finalLive, ?_, ?_, ?_, ?_, ?_⟩
   · change scheduledRun place authority (fun _ m => m) call.instructionBound state = _
     rw [scheduledRun_idle, budgetRun]
     rfl
@@ -220,5 +229,15 @@ theorem measure_overflow_entry
   · intro address outside
     rw [cutoff] at outside
     exact (exactLoopFrame address outside).trans (congrArg (fun mem : Mem => mem.read address) prefixMem)
+  · refine ⟨prelude ++ (branchTrace ++ loopTrace), rfl, ?_, ?_⟩
+    · have initialized := loopInitialized.mono_initial bodyReadable
+      have startsEmpty := initialized.mono (after := fun _ => False) (by
+        rintro _ ⟨i, lower, upper, _⟩
+        omega)
+      refine (startsEmpty.prepend_empty branchReads).prepend_ready ?_
+      exact fun addr used => .inl (prefixReadable addr (prefixReaders addr used))
+    · rw [traceShape_append, traceShape_append, preludeShape, branchShape, loopShape,
+        args.1, args.2.1, args.2.2, measureCallShape, if_neg (Nat.not_lt_of_ge enough), List.append_assoc]
+      rfl
 
 end Rlp.X86_64

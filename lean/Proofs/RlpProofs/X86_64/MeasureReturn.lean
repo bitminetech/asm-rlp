@@ -1,4 +1,6 @@
 import RlpProofs.X86_64.Measure
+import RlpProofs.X86_64.TraceMemory
+import RlpProofs.X86_64.MeasureTraceShape
 
 namespace Rlp.X86_64
 
@@ -72,7 +74,9 @@ theorem MeasureExit.returns (exit : MeasureExit) {base : Val} {state : Cpu}
     ∃ out events, runUntilReturn base allowed sequential 2 0 tick state = some (out, events) ∧
       events.length = 2 ∧ out.rip = state.mem.readSize .q (state.regs.get .rsp) ∧
       out.regs.get .rax = exit.value ∧ out.regs.get .rsp = state.regs.get .rsp + 8 ∧
-      out.mem = state.mem ∧ out.ms = none := by
+      out.mem = state.mem ∧ out.ms = none ∧
+      traceReads events = (Access.mk .read (state.regs.get .rsp) 8).addresses ∧
+      traceShape events = measureExitShape base (state.regs.get .rsp) exit.offset exit.width := by
   let withStatus := exit.setStatus state
   have rsp : withStatus.regs.get .rsp = state.regs.get .rsp := by
     cases exit <;> simp [withStatus, MeasureExit.setStatus, Regs.get_set_ne]
@@ -113,13 +117,17 @@ theorem MeasureExit.returns (exit : MeasureExit) {base : Val} {state : Cpu}
     rw [depth]
     exact runUntilReturn_return second
   refine ⟨out, [observation exit.form exit.width state, observation .ret 1 withStatus],
-    runUntilReturn_prepend first (.inl ordinary) tail, rfl, rfl, ?_, ?_, mem, running⟩
+    runUntilReturn_prepend first (.inl ordinary) tail, rfl, rfl, ?_, ?_, mem, running, ?_, ?_⟩
   · change (withStatus.regs.set .rsp (state.regs.get .rsp + 8)).get .rax = _
     rw [Regs.get_set_ne]
     · cases exit <;> simp [withStatus, MeasureExit.setStatus]
     · decide
   · change (withStatus.regs.set .rsp (state.regs.get .rsp + 8)).get .rsp = _
     rw [Regs.get_set_same]
+  · cases exit <;> rfl
+  · cases exit <;>
+      simp [traceShape, Event.normalized, measureExitShape, traceMark, observation, MeasureExit.form,
+        MeasureExit.offset, MeasureExit.width, nextPC, rsp, pc] <;> (try constructor) <;> rfl
 
 set_option maxRecDepth 10000 in
 /-- The final two instructions also return under any resume schedule preserving

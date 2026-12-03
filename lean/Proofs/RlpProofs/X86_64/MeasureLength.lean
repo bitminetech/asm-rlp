@@ -79,7 +79,9 @@ theorem measure_finish_fitting (site : HeaderSite) {base : Val} {state : Cpu}
       (∀ r, r ≠ .rdi → next.regs.get r = state.regs.get r) →
       ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + site.finishCost) next =
         some (out, tail) ∧ post out tail) :
-    ∃ (out : Cpu) (leading tail : List Event), leading.length = site.finishCost ∧
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = site.finishCost ∧ traceReads leading = [] ∧
+      traceShape leading = [traceMark base site.addOffset 3, traceMark base (site.addOffset + 3) 2] ++
+        (if site = .leaf then [traceMark base 0x2ff 2] else []) ∧
       runUntilReturn base allowed sequential (fuel + site.finishCost) 0 tick state =
         some (out, leading ++ tail) ∧ post out tail := by
   let added := addLength site base state
@@ -117,9 +119,10 @@ theorem measure_finish_fitting (site : HeaderSite) {base : Val} {state : Cpu}
   | list =>
     obtain ⟨out, tail, run, result⟩ := continues passed rfl rfl live measured kept
     refine ⟨out, [observation HeaderSite.list.sumForm 3 state, observation branch 2 added],
-      tail, rfl, ?_, result⟩
-    exact runUntilReturn_prepend first (.inl (by decide))
-      (runUntilReturn_prepend second (.inl (by decide)) run)
+      tail, rfl, rfl, ?_, ?_, result⟩
+    · simp [traceShape, Event.normalized, traceMark, observation, pc, branch, added, addLength, HeaderSite.sumForm, HeaderSite.addSource, HeaderSite.addOffset, passed, leafStoreJump] <;> rfl
+    · exact runUntilReturn_prepend first (.inl (by decide))
+        (runUntilReturn_prepend second (.inl (by decide)) run)
   | leaf =>
     let final : Cpu := { passed with rip := base + 0x345 }
     have jumpTarget : passed.rip + BitVec.ofNat 64 2 + 0x44 = base + 0x345 := by
@@ -137,10 +140,11 @@ theorem measure_finish_fitting (site : HeaderSite) {base : Val} {state : Cpu}
     rw [jump] at third
     obtain ⟨out, tail, run, result⟩ := continues final rfl rfl live measured kept
     refine ⟨out, [observation HeaderSite.leaf.sumForm 3 state, observation branch 2 added,
-      observation leafStoreJump 2 passed], tail, rfl, ?_, result⟩
-    exact runUntilReturn_prepend first (.inl (by decide))
-      (runUntilReturn_prepend second (.inl (by decide))
-        (runUntilReturn_prepend third (.inl (by decide)) run))
+      observation leafStoreJump 2 passed], tail, rfl, rfl, ?_, ?_, result⟩
+    · simp [traceShape, Event.normalized, traceMark, observation, pc, branch, added, addLength, HeaderSite.sumForm, HeaderSite.addSource, HeaderSite.addOffset, passed, leafStoreJump] <;> rfl
+    · exact runUntilReturn_prepend first (.inl (by decide))
+        (runUntilReturn_prepend second (.inl (by decide))
+          (runUntilReturn_prepend third (.inl (by decide)) run))
 
 set_option maxRecDepth 12000 in
 /-- A carry from either encoded-length addition exits through the common
@@ -159,7 +163,10 @@ theorem measure_finish_overflow (site : HeaderSite) {base : Val} {state : Cpu}
     ∃ out trace, runUntilReturn base allowed sequential 4 0 tick state = some (out, trace) ∧
       out.regs.get .rax = 7 ∧ out.rip = state.mem.readSize .q (state.regs.get .rsp) ∧
       out.regs.get .rsp = state.regs.get .rsp + 8 ∧ out.mem = state.mem ∧
-      out.ms = none ∧ trace.length = 4 := by
+      out.ms = none ∧ trace.length = 4 ∧
+      traceReads trace = (Access.mk .read (state.regs.get .rsp) 8).addresses ∧
+      traceShape trace = [traceMark base site.addOffset 3, traceMark base (site.addOffset + 3) 2] ++
+        measureExitShape base (state.regs.get .rsp) 0x357 5 := by
   let added := addLength site base state
   let branch := Form.branch .b site.carryDelta
   let destination := { added with rip := base + 0x357 }
@@ -193,14 +200,21 @@ theorem measure_finish_overflow (site : HeaderSite) {base : Val} {state : Cpu}
     exact returnTarget
   have grants : allowed ⟨.read, destination.regs.get .rsp, 8⟩ = true := by
     rwa [rsp]
-  obtain ⟨out, tail, actual, length, rip, rax, sp, mem, running⟩ :=
+  obtain ⟨out, tail, actual, length, rip, rax, sp, mem, running, observedReads, returnShape⟩ :=
     MeasureExit.returns .overflow (state := destination) (tick + 2)
       rfl image live link statusGrant returnGrant grants
   refine ⟨out, observation site.sumForm 3 state :: observation branch 2 added :: tail,
     runUntilReturn_prepend first (.inl (by cases site <;> decide))
-      (runUntilReturn_prepend second (.inl (by cases site <;> decide)) actual),
-    rax, ?_, ?_, mem, running, by simp [length]⟩
+        (runUntilReturn_prepend second (.inl (by cases site <;> decide)) actual),
+    rax, ?_, ?_, mem, running, by simp [length], ?_, ?_⟩
   · simpa only [rsp] using rip
   · simpa only [rsp] using sp
+  · change traceReads tail = _
+    simpa only [rsp] using observedReads
+  · rw [show observation site.sumForm 3 state :: observation branch 2 added :: tail =
+        [observation site.sumForm 3 state, observation branch 2 added] ++ tail by rfl, traceShape_append, returnShape, rsp]
+    cases site <;>
+      simp [traceShape, Event.normalized, traceMark, observation, pc, branch, added, addLength, HeaderSite.sumForm, HeaderSite.addSource, HeaderSite.addOffset,
+        MeasureExit.offset, MeasureExit.width] <;> rfl
 
 end Rlp.X86_64

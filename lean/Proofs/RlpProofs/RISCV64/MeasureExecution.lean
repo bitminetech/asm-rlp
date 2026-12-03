@@ -43,13 +43,13 @@ theorem measure_execution {p : Rlp.Baseline.Placement} {auth : Authority} {state
       target.disclosures (Call.measure items dataRegion scratch itemsOff dataOff rs data) state out events :=
     ⟨resultAt out result, header⟩
   by_cases short : scratch.bytes < scratchSize rs.size
-  · obtain ⟨out, trace, ran, count, returns, result, frame, outside, calls, timing, header⟩ :=
+  · obtain ⟨out, trace, ran, count, returns, result, frame, outside, calls, timing, header, _⟩ :=
       measure_native_short valid place machine short preserves
     exact ⟨out, trace, ran, by omega, returns, resultAt out result, fun a held _ => frame a held,
       fun idle a _ => congrArg (·.read8 a) (outside idle), calls, timing, disclose out trace result header⟩
   · have capacity := Nat.le_of_not_gt short
-    obtain ⟨chosen, measured, compute⟩ := measure_native_of_operand_scope valid place machine capacity
-    obtain ⟨before, serial, trace, done⟩ := measured
+    obtain ⟨chosen, before, serial, trace, done, compute⟩ :=
+      measure_native_of_operand_scope valid place machine capacity
     obtain ⟨allRows, after, pathScoped, returned, grants⟩ := measure_abi_operand_scope valid place machine capacity
     have noEntry (off : Nat) (fits : off < byteLength Routine.measure.instructions + 2) :
         p.returnAddress ≠ Routine.measure.address p.code.base + BitVec.ofNat 64 off := by
@@ -65,7 +65,7 @@ theorem measure_execution {p : Rlp.Baseline.Placement} {auth : Authority} {state
     have authorized : AuthorizedRows (.measure items dataRegion scratch itemsOff dataOff rs data) p chosen := by
       intro row observed
       exact grants row (sameRows ▸ List.mem_append_left _ observed)
-    obtain ⟨out, events, ran, count, returns, calls, timing, header, frame, idle, result⟩ := compute advance preserves authorized
+    obtain ⟨out, events, ran, count, returns, calls, timing, header, frame, idle, result, _⟩ := compute advance preserves authorized
     exact ⟨out, events, ran, count, returns, resultAt out result, frame, idle, calls, timing, disclose out events result header⟩
 
 #print axioms measure_execution

@@ -1,5 +1,6 @@
 import RlpProofs.X86_64.MeasureLoop
 import RlpProofs.ListHeader
+import RlpProofs.X86_64.TraceMemory
 
 namespace Rlp.X86_64
 
@@ -73,6 +74,7 @@ theorem measure_long_header_arithmetic (v : Val) (long : 56 ≤ v.toNat) :
 inductive HeaderSite where
   | leaf
   | list
+  deriving DecidableEq
 
 def HeaderSite.scan : HeaderSite → Nat
   | .leaf => 0x2eb
@@ -111,7 +113,8 @@ theorem measure_long_header_loaded (site : HeaderSite) {base : Val} {state : Cpu
       (next.regs.get .rax).toNat = prefixSize (state.regs.get site.lengthRegister).toNat →
       ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 3) next =
         some (out, tail) ∧ post out tail) :
-    ∃ (out : Cpu) (leading tail : List Event), leading.length = 3 ∧
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 3 ∧ traceReads leading = [] ∧
+      traceShape leading = longHeaderShape base site.scan (state.regs.get site.lengthRegister).toNat ∧
       runUntilReturn base allowed sequential (fuel + 3) 0 tick state =
         some (out, leading ++ tail) ∧ post out tail := by
   let length := state.regs.get site.lengthRegister
@@ -196,10 +199,14 @@ theorem measure_long_header_loaded (site : HeaderSite) {base : Val} {state : Cpu
     simp [bitScanStep, nzero, Cpu.undefBit, Cpu.setFlags, Cpu.setRip, Cpu.setReg, Regs.get_set_ne, Ne.symm other]
   obtain ⟨out, tail, following, result⟩ := continues next rip3 mem3 live3 unchanged rax3
   refine ⟨out, [observation site.scanForm 4 state, observation headerShift 4 scanned,
-    observation headerAdd 4 shifted], tail, rfl, ?_, result⟩
-  exact runUntilReturn_prepend first (.inl (by cases site <;> decide))
-    (runUntilReturn_prepend second (.inl (by decide))
-      (runUntilReturn_prepend third (.inl (by decide)) following))
+    observation headerAdd 4 shifted], tail, rfl, (by cases site <;> rfl), ?_, ?_, result⟩
+  · cases site <;>
+      simp [traceShape, Event.normalized, longHeaderShape, traceMark, observation, pc, rip1, rip2,
+        HeaderSite.scanForm, HeaderSite.lengthRegister, headerShift, headerAdd, Cpu.readOperand, Cpu.getReg,
+        BitVec.ofNat_toNat, BitVec.setWidth_eq] <;> rfl
+  · exact runUntilReturn_prepend first (.inl (by cases site <;> decide))
+      (runUntilReturn_prepend second (.inl (by decide))
+        (runUntilReturn_prepend third (.inl (by decide)) following))
 
 def HeaderSite.start : HeaderSite → Nat
   | .leaf => 0x2de
@@ -239,7 +246,8 @@ theorem measure_header_loaded (site : HeaderSite) {base : Val} {state : Cpu}
       (next.regs.get .rax).toNat = prefixSize (state.regs.get site.lengthRegister).toNat →
       ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + extra) next =
         some (out, tail) ∧ post out tail) :
-    ∃ (out : Cpu) (leading tail : List Event), leading.length ∈ [3, 6] ∧
+    ∃ (out : Cpu) (leading tail : List Event), leading.length ∈ [3, 6] ∧ traceReads leading = [] ∧
+      traceShape leading = measureHeaderShape base site.start (state.regs.get site.lengthRegister).toNat ∧
       runUntilReturn base allowed sequential (fuel + leading.length) 0 tick state =
         some (out, leading ++ tail) ∧ post out tail := by
   let data := state.regs.get site.lengthRegister
@@ -309,10 +317,13 @@ theorem measure_header_loaded (site : HeaderSite) {base : Val} {state : Cpu}
       rfl
     obtain ⟨out, tail, finish, result⟩ := continues 3 (by simp) afterBranch endRip rfl live constant size
     refine ⟨out, [observation headerOne 7 state, observation site.threshold 4 initialized,
-        observation shortHeaderBranch 2 compared], tail, by simp, ?_, result⟩
-    exact runUntilReturn_prepend step0 (.inl (by decide))
-      (runUntilReturn_prepend step1 (.inl (by cases site <;> decide))
-        (runUntilReturn_prepend step2 (.inl (by decide)) finish))
+        observation shortHeaderBranch 2 compared], tail, by simp, (by cases site <;> rfl), ?_, ?_, result⟩
+    · cases site <;>
+        simp [traceShape, Event.normalized, measureHeaderShape, traceMark, observation, pc,
+          initialized, compared, data, short, headerOne, HeaderSite.threshold, shortHeaderBranch] <;> rfl
+    · exact runUntilReturn_prepend step0 (.inl (by decide))
+        (runUntilReturn_prepend step1 (.inl (by cases site <;> decide))
+          (runUntilReturn_prepend step2 (.inl (by decide)) finish))
   · have longRip : afterBranch.rip = base + BitVec.ofNat 64 site.scan := by simp [afterBranch, short]
     have dataEq : afterBranch.regs.get site.lengthRegister = data := constant _ notDest
     have long : 56 ≤ (afterBranch.regs.get site.lengthRegister).toNat := by rw [dataEq]; omega
@@ -325,15 +336,21 @@ theorem measure_header_loaded (site : HeaderSite) {base : Val} {state : Cpu}
       rw [show (tick + 3) + 3 = tick + 6 by omega]
       exact continues 6 (by simp) next nextPC sameMem isLive
         (fun r notRax => (kept r notRax).trans (constant r notRax)) (by simpa only [dataEq] using size)
-    obtain ⟨out, extraTrace, tail, extraLen, longRun, result⟩ :=
+    obtain ⟨out, extraTrace, tail, extraLen, extraReads, extraShape, longRun, result⟩ :=
       measure_long_header_loaded site (tick := tick + 3) longRip (by exact image) live long
         f3 f4 f5 resumeLong
     refine ⟨out, observation headerOne 7 state :: observation site.threshold 4 initialized ::
-      observation shortHeaderBranch 2 compared :: extraTrace, tail, by simp [extraLen], ?_, result⟩
-    rw [show (observation headerOne 7 state :: observation site.threshold 4 initialized ::
-      observation shortHeaderBranch 2 compared :: extraTrace).length = 6 by simp [extraLen]]
-    exact runUntilReturn_prepend step0 (.inl (by decide))
-      (runUntilReturn_prepend step1 (.inl (by cases site <;> decide))
-        (runUntilReturn_prepend step2 (.inl (by decide)) longRun))
+      observation shortHeaderBranch 2 compared :: extraTrace, tail, by simp [extraLen], ?_, ?_, ?_, result⟩
+    · cases site <;> exact extraReads
+    · rw [dataEq] at extraShape
+      cases site <;>
+        simp [traceShape, Event.normalized, measureHeaderShape, traceMark, observation, pc,
+          initialized, compared, data, short, headerOne, HeaderSite.threshold, shortHeaderBranch] at extraShape ⊢ <;>
+        exact extraShape
+    · rw [show (observation headerOne 7 state :: observation site.threshold 4 initialized ::
+        observation shortHeaderBranch 2 compared :: extraTrace).length = 6 by simp [extraLen]]
+      exact runUntilReturn_prepend step0 (.inl (by decide))
+        (runUntilReturn_prepend step1 (.inl (by cases site <;> decide))
+          (runUntilReturn_prepend step2 (.inl (by decide)) longRun))
 
 end Rlp.X86_64

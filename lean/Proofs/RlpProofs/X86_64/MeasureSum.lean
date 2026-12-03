@@ -25,11 +25,29 @@ def TraceSuffix (length : Nat) (post : Cpu → List Event → Prop) (out : Cpu)
     (events : List Event) : Prop :=
   ∃ leading tail, leading.length = length ∧ events = leading ++ tail ∧ post out tail
 
-private theorem TraceSuffix.prepend {post : Cpu → List Event → Prop} {length : Nat}
-    {out : Cpu} {events : List Event} (proof : TraceSuffix length post out events)
-    (head : List Event) : TraceSuffix (head.length + length) post out (head ++ events) := by
-  obtain ⟨leading, tail, n, e, result⟩ := proof
-  exact ⟨head ++ leading, tail, by simp [n], by rw [e, List.append_assoc], result⟩
+def ReadTraceSuffix (length : Nat) (reads : List Val) (shape : List Event) (post : Cpu → List Event → Prop)
+    (out : Cpu) (events : List Event) : Prop :=
+  ∃ leading tail, leading.length = length ∧ events = leading ++ tail ∧ post out tail ∧
+    traceReads leading = reads ∧ traceShape leading = shape
+
+theorem ReadTraceSuffix.suffix {length : Nat} {reads : List Val} {shape : List Event} {post : Cpu → List Event → Prop}
+    {out : Cpu} {events : List Event} (proof : ReadTraceSuffix length reads shape post out events) :
+    TraceSuffix length post out events := by
+  obtain ⟨leading, tail, len, same, result, _⟩ := proof
+  exact ⟨leading, tail, len, same, result⟩
+
+private theorem ReadTraceSuffix.prepend {post : Cpu → List Event → Prop} {length : Nat}
+    {reads : List Val} {shape : List Event} {out : Cpu} {events : List Event}
+    (proof : ReadTraceSuffix length reads shape post out events) (head : List Event) :
+    ReadTraceSuffix (head.length + length) (traceReads head ++ reads) (traceShape head ++ shape) post out (head ++ events) := by
+  obtain ⟨leading, tail, n, e, result, sameReads, sameShape⟩ := proof
+  exact ⟨head ++ leading, tail, by simp [n], by rw [e, List.append_assoc], result,
+    by rw [traceReads_append, sameReads], by rw [traceShape_append, sameShape]⟩
+
+def childReadAddresses (items scratch : Val) (records : Array Record) (cursor stop : Nat) : List Val :=
+  (childIndices records cursor stop).flatMap fun i =>
+    (Access.mk .read (scratch + BitVec.ofNat 64 (8 * i)) 8).addresses ++
+      (Access.mk .read (items + BitVec.ofNat 64 (32 * i) + 24) 8).addresses
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 4000000 in
@@ -38,7 +56,7 @@ measured lengths, and enters the shared list-header calculation with the full
 reference payload length. -/
 theorem measure_child_sum_loaded {base items scratch : Val} {state : Cpu} {allowed : Access → Bool}
     {fuel tick : Nat} {post : Cpu → List Event → Prop} {records : Array Record} {data : ByteArray}
-    (cursor stop acc total : Nat)
+    (cursor stop acc total : Nat) (stack : Val)
     (pc : state.rip = base + 0x30e) (image : ImageLoaded base state.mem)
     (live : state.ms = none)
     (pos : (state.regs.get .rcx).toNat = cursor) (endPos : (state.regs.get .r11).toNat = stop)
@@ -60,7 +78,9 @@ theorem measure_child_sum_loaded {base items scratch : Val} {state : Cpu} {allow
       runUntilReturn base allowed sequential
         (fuel + (8 * (childIndices records cursor stop).length + 2)) 0 tick state =
         some (out, events) ∧
-      TraceSuffix (8 * (childIndices records cursor stop).length + 2) post out events := by
+      ReadTraceSuffix (8 * (childIndices records cursor stop).length + 2)
+        (childReadAddresses items scratch records cursor stop)
+        (measureChildrenShape base items scratch stack records data (childIndices records cursor stop) acc) post out events := by
   let work := 8 * (childIndices records cursor stop).length + 2
   have f0 := fetch (0x30e, 3) (by simp)
   have f1 := fetch (0x311, 2) (by simp)
@@ -82,8 +102,24 @@ theorem measure_child_sum_loaded {base items scratch : Val} {state : Cpu} {allow
       change 8 * ((childIndices records nextIndex stop).length + 1) + 2 = cost + 8
       unfold cost
       omega
+    let slotReads := (Access.mk .read (scratch + BitVec.ofNat 64 (8 * cursor)) 8).addresses
+    let spanReads := (Access.mk .read (items + BitVec.ofNat 64 (32 * cursor) + 24) 8).addresses
+    let laterReads := childReadAddresses items scratch records nextIndex stop
+    let slotShape := childAddShape base (scratch + BitVec.ofNat 64 (8 * cursor))
+    let spanShape := childAdvanceShape base (items + BitVec.ofNat 64 (32 * cursor))
+    let laterShape := measureChildrenShape base items scratch stack records data (childIndices records nextIndex stop)
+      (acc + subtreeLength records data cursor)
+    have readEq : childReadAddresses items scratch records cursor stop = slotReads ++ (spanReads ++ laterReads) := by
+      unfold childReadAddresses
+      rw [childIndices, if_pos more, Nat.max_eq_right advances.1, List.flatMap_cons, List.append_assoc]
+      rfl
     let size := subtreeLength records data cursor
     obtain ⟨sumFits, sumEq⟩ := child_add_fits data more advances.1 remaining fits
+    have shapeEq : measureChildrenShape base items scratch stack records data (childIndices records cursor stop) acc =
+        childTestShape base ++ (slotShape ++ (spanShape ++ laterShape)) := by
+      rw [childIndices, if_pos more, Nat.max_eq_right advances.1, measureChildrenShape, if_neg (Nat.not_le_of_lt sumFits)]
+      simp only [slotShape, spanShape, laterShape, List.append_assoc]
+      rfl
     have cursorRep : state.regs.get .rcx = BitVec.ofNat 64 cursor := by
       rw [← pos, BitVec.ofNat_toNat, BitVec.setWidth_eq]
     have f2 := fetch (0x313, 4) (by simp)
@@ -98,7 +134,7 @@ theorem measure_child_sum_loaded {base items scratch : Val} {state : Cpu} {allow
         (memTest : examined.mem = state.mem) (testLive : examined.ms = none)
         (sameRegs : examined.regs = state.regs) :
         ∃ out events, runUntilReturn base allowed sequential (fuel + cost + 6) 0 (tick + 2) examined =
-          some (out, events) ∧ TraceSuffix (cost + 6) post out events := by
+          some (out, events) ∧ ReadTraceSuffix (cost + 6) (slotReads ++ (spanReads ++ laterReads)) (slotShape ++ (spanShape ++ laterShape)) post out events := by
       have readyPC : examined.rip = base + 0x313 := by simpa [pos, endPos, more] using examinedPc
       have childSlot : measureChildSlot examined = scratch + BitVec.ofNat 64 (8 * cursor) := by
         unfold measureChildSlot
@@ -117,7 +153,7 @@ theorem measure_child_sum_loaded {base items scratch : Val} {state : Cpu} {allow
           (sum : (added.regs.get .rdi).toNat = (examined.regs.get .rdi).toNat + size)
           (keepsAdd : ∀ r, r ≠ .rdi → added.regs.get r = examined.regs.get r) :
           ∃ out events, runUntilReturn base allowed sequential (fuel + cost + 4) 0 ((tick + 2) + 2) added =
-            some (out, events) ∧ TraceSuffix (cost + 4) post out events := by
+            some (out, events) ∧ ReadTraceSuffix (cost + 4) (spanReads ++ laterReads) (spanShape ++ laterShape) post out events := by
         have spanAddress : measureChildRecord added = items + BitVec.ofNat 64 (32 * cursor) := by
           unfold measureChildRecord
           rw [keepsAdd .r8 (by decide), keepsAdd .rcx (by decide), sameRegs, cursorRep, itemBase]
@@ -133,7 +169,7 @@ theorem measure_child_sum_loaded {base items scratch : Val} {state : Cpu} {allow
             (position : next.regs.get .rcx = added.regs.get .rcx + BitVec.ofNat 64 (recordAt records cursor).items)
             (keepsAdvance : ∀ r, r ≠ .rcx → r ≠ .rax → next.regs.get r = added.regs.get r) :
             ∃ out events, runUntilReturn base allowed sequential (fuel + cost) 0 (((tick + 2) + 2) + 4) next =
-              some (out, events) ∧ TraceSuffix cost post out events := by
+              some (out, events) ∧ ReadTraceSuffix cost laterReads laterShape post out events := by
           have sameMem : next.mem = state.mem := memAdvance.trans (memAdd.trans memTest)
           have kept (r : GPR) (rax : r ≠ .rax) (rcx : r ≠ .rcx) (rdi : r ≠ .rdi) :
               next.regs.get r = state.regs.get r := by
@@ -179,29 +215,31 @@ theorem measure_child_sum_loaded {base items scratch : Val} {state : Cpu} {allow
           have atScratch : next.regs.get .rdx = scratch := by rwa [kept .rdx (by decide) (by decide) (by decide)]
           have code : ImageLoaded base next.mem := by rwa [sameMem]
           exact measure_child_sum_loaded (fuel := fuel) (tick := ((tick + 2) + 2) + 4)
-            nextIndex stop (acc + size) total nextPC code enabled nextPos stopped atItems atScratch
+            nextIndex stop (acc + size) total stack nextPC code enabled nextPos stopped atItems atScratch
             totalNext child.2 narrow sumEq fits back exit fetch finish
-        obtain ⟨out, head, events, len, actual, result⟩ :=
+        obtain ⟨out, head, events, len, observedReads, observedShape, actual, result⟩ :=
           measure_child_advance (fuel := fuel + cost) (tick := (tick + 2) + 2)
             addedPC (by rwa [memAdd, memTest]) addLive back f4 f5 f6 f7 spanGrant spanWord afterAdvance
         refine ⟨out, head ++ events, actual, ?_⟩
-        simpa only [len, Nat.add_comm] using result.prepend head
-      obtain ⟨out, head, events, len, actual, result⟩ :=
+        rw [spanAddress] at observedReads observedShape
+        simpa only [len, Nat.add_comm, observedReads, observedShape] using result.prepend head
+      obtain ⟨out, head, events, len, observedReads, observedShape, actual, result⟩ :=
         measure_child_continue (fuel := fuel + cost + 4) (tick := tick + 2)
           readyPC (by rwa [memTest]) testLive f2 f3 childGrant childWord additionFits afterAdd
       have fuelOrder : fuel + cost + 4 + 2 = fuel + cost + 6 := by omega
       rw [fuelOrder] at actual
       refine ⟨out, head ++ events, actual, ?_⟩
       have assembled := result.prepend head
-      rw [len, show 2 + (cost + 4) = cost + 6 by omega] at assembled
+      rw [childSlot] at observedReads observedShape
+      rw [len, observedReads, observedShape, show 2 + (cost + 4) = cost + 6 by omega] at assembled
       exact assembled
-    obtain ⟨out, head, events, len, actual, result⟩ :=
+    obtain ⟨out, head, events, len, observedReads, observedShape, actual, result⟩ :=
       measure_child_test (fuel := fuel + cost + 6) (tick := tick) pc image live exit f0 f1 afterTest
     have fuelOrder : fuel + cost + 6 + 2 = fuel + work := by omega
     rw [fuelOrder] at actual
     refine ⟨out, head ++ events, actual, ?_⟩
     have joined := result.prepend head
-    rw [len, show 2 + (cost + 6) = work by omega] at joined
+    rw [len, observedReads, observedShape, List.nil_append, ← readEq, ← shapeEq, show 2 + (cost + 6) = work by omega] at joined
     exact joined
   · have ended : cursor = stop := by omega
     have nil : childIndices records cursor stop = [] := by
@@ -226,12 +264,17 @@ theorem measure_child_sum_loaded {base items scratch : Val} {state : Cpu} {allow
       change ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + work) next =
         some (out, tail) ∧ post out tail at trace
       rwa [noKids] at trace
-    obtain ⟨out, head, tail, len, actual, result⟩ :=
+    obtain ⟨out, head, tail, len, observedReads, observedShape, actual, result⟩ :=
       measure_child_test (fuel := fuel) (tick := tick) pc image live exit f0 f1 finish
     change ∃ out events, runUntilReturn base allowed sequential (fuel + work) 0 tick state =
-      some (out, events) ∧ TraceSuffix work post out events
+      some (out, events) ∧ ReadTraceSuffix work (childReadAddresses items scratch records cursor stop)
+        (measureChildrenShape base items scratch stack records data (childIndices records cursor stop) acc) post out events
     rw [noKids]
-    exact ⟨out, head ++ tail, actual, head, tail, len, rfl, result⟩
+    refine ⟨out, head ++ tail, actual, head, tail, len, rfl, result, ?_, ?_⟩
+    · rw [observedReads, childReadAddresses, nil]
+      rfl
+    · rw [observedShape, nil]
+      rfl
 termination_by stop - cursor
 decreasing_by
   omega

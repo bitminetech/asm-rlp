@@ -40,17 +40,31 @@ theorem measure_reverse_overflow {allowed : Access → Bool} {code items data sc
       (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) ∧
       MeasuredSuffix out.mem scratch (lengths records bytes) (measureStoreCutoff records bytes cursor) ∧
       (∀ address, ¬ writtenSlotRange scratch.base (measureStoreCutoff records bytes cursor) cursor address →
-        out.mem.read address = state.mem.read address) := by
-  let Result : Nat → Cpu → List Event → Prop := fun budget out trace =>
+        out.mem.read address = state.mem.read address) ∧
+      TraceInitialized (measureBodyReadable (items.base + BitVec.ofNat 64 itemOffset)
+        (data.base + BitVec.ofNat 64 dataOffset) stack records.size bytes.size)
+        (writtenSlotRange scratch.base cursor records.size) trace ∧
+      traceShape trace = measureReverseShape code.base (items.base + BitVec.ofNat 64 itemOffset)
+        (data.base + BitVec.ofNat 64 dataOffset) (scratch.base + 8) stack records bytes cursor := by
+  let inputs := measureBodyReadable (items.base + BitVec.ofNat 64 itemOffset)
+    (data.base + BitVec.ofNat 64 dataOffset) stack records.size bytes.size
+  let shapeAt := measureReverseShape code.base (items.base + BitVec.ofNat 64 itemOffset)
+    (data.base + BitVec.ofNat 64 dataOffset) (scratch.base + 8) stack records bytes
+  let Result : Nat → Nat → List Event → Cpu → List Event → Prop := fun budget first shape out trace =>
     trace.length ≤ budget ∧ out.regs.get .rax = 7 ∧ out.rip = link ∧ out.regs.get .rsp = stack + 8 ∧
       out.ms = none ∧
       (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) ∧
       MeasuredSuffix out.mem scratch (lengths records bytes) (measureStoreCutoff records bytes cursor) ∧
       (∀ address, ¬ writtenSlotRange scratch.base (measureStoreCutoff records bytes cursor) cursor address →
-        out.mem.read address = state.mem.read address)
+        out.mem.read address = state.mem.read address) ∧
+      TraceInitialized inputs (writtenSlotRange scratch.base first records.size) trace ∧ traceShape trace = shape
   cases cursor with
   | zero => obtain ⟨_, impossible, _⟩ := overflow; omega
   | succ index =>
+    let recordShape := measureRecordShape code.base (items.base + BitVec.ofNat 64 itemOffset)
+      (data.base + BitVec.ofNat 64 dataOffset) (scratch.base + 8) stack records bytes index
+    let tailShape := measureStoreShape code.base (scratch.base + 8) index ++ shapeAt index
+    let stepShape := recordShape ++ if wordLimit ≤ subtreeLength records bytes index then [] else tailShape
     let work := measureReverseBudget records index
     let recordCost := measureRecordBudget records index
     let limit := work + recordCost
@@ -84,7 +98,7 @@ theorem measure_reverse_overflow {allowed : Access → Bool} {code items data sc
         (guardMem : guarded.mem = state.mem) (guardLive : guarded.ms = none)
         (guardRegs : guarded.regs = state.regs) :
         ∃ out events, runUntilReturn code.base allowed sequential (limit + 6) 0 (tick + 2) guarded =
-          some (out, events) ∧ Result (limit + 6) out events := by
+          some (out, events) ∧ Result (limit + 6) (index + 1) (measureIndexShape code.base ++ stepShape) out events := by
       have nonemptyPC : guarded.rip = code.base + 0x2b0 := by simpa only [if_neg nonzero] using guardPC
       have afterIndex (addressed : Cpu) (recordPC : addressed.rip = code.base + 0x2bd)
           (indexMem : addressed.mem = guarded.mem) (indexLive : addressed.ms = none)
@@ -92,7 +106,7 @@ theorem measure_reverse_overflow {allowed : Access → Bool} {code items data sc
           (pointer : addressed.regs.get .r10 = (guarded.regs.get .r9 - 1) * 32 + guarded.regs.get .r8)
           (keptIndex : ∀ r, r ≠ .r9 → r ≠ .r10 → addressed.regs.get r = guarded.regs.get r) :
           ∃ out events, runUntilReturn code.base allowed sequential (limit + 2) 0 ((tick + 2) + 4) addressed =
-            some (out, events) ∧ Result (limit + 2) out events := by
+            some (out, events) ∧ Result (limit + 2) (index + 1) stepShape out events := by
         have oldMem : addressed.mem = state.mem := indexMem.trans guardMem
         have lowerIndex : addressed.regs.get .r9 = BitVec.ofNat 64 index := by rwa [guardRegs, indexCorrect] at lower
         have address : addressed.regs.get .r10 = items.base + BitVec.ofNat 64 (itemOffset + 32 * index) := by
@@ -170,7 +184,7 @@ theorem measure_reverse_overflow {allowed : Access → Bool} {code items data sc
               (keptCompute : ∀ r, r ≠ .rax → r ≠ .rcx → r ≠ .rdi → r ≠ .r11 →
                 computed.regs.get r = addressed.regs.get r) :
               ∃ out tail, runUntilReturn code.base allowed sequential (work + 2) 0 storeTick computed =
-                some (out, tail) ∧ Result (work + 2) out tail := by
+                some (out, tail) ∧ Result (work + 2) (index + 1) tailShape out tail := by
             have sourceMem := computeMem.trans oldMem
             have sourceIndex : computed.regs.get .r9 = BitVec.ofNat 64 index := by
               rwa [keptCompute .r9 (by decide) (by decide) (by decide) (by decide)]
@@ -189,7 +203,7 @@ theorem measure_reverse_overflow {allowed : Access → Bool} {code items data sc
                 (∀ lane < 8, address ≠ scratch.base + BitVec.ofNat 64 (8 + 8 * index + lane)) →
                 next.mem.read address = computed.mem.read address) :
                 ∃ out tail, runUntilReturn code.base allowed sequential work 0 (storeTick + 2) next =
-                  some (out, tail) ∧ Result work out tail := by
+                  some (out, tail) ∧ Result work index (shapeAt index) out tail := by
               have frame (address : Val) (outside : ¬ scratch.Contains address) :
                   next.mem.read address = state.mem.read address := by rw [writes address outside, sourceMem]
               have itemsFrame : RegionAgrees items state.mem.read next.mem.read := by
@@ -216,12 +230,12 @@ theorem measure_reverse_overflow {allowed : Access → Bool} {code items data sc
                 rwa [nextRegs, src .rdx (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)]
               have nextStack : next.regs.get .rsp = stack := by
                 rwa [nextRegs, src .rsp (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)]
-              obtain ⟨out, trace, actual, len, status, rip, sp, running, frameAgain, finalSuffix, exactAgain⟩ :=
+              obtain ⟨out, trace, actual, len, status, rip, sp, running, frameAgain, finalSuffix, exactAgain, initialized, shape⟩ :=
                 measure_reverse_overflow index (storeTick + 2) wf earlier (by omega) grants nextPC nextCode nextLive
                   nextIndex nextItems nextData nextScratchBase nextStack linkFrame returnPC
                   (table.transport itemsFrame) (dataLayout.transport bytesFrame) nextScratch enough nextSuffix
               refine ⟨out, trace, actual, len, status, rip, sp, running,
-                (fun a outside => (frameAgain a outside).trans (frame a outside)), by rwa [cutoff], ?_⟩
+                (fun a outside => (frameAgain a outside).trans (frame a outside)), by rwa [cutoff], ?_, initialized, shape⟩
               intro address outside
               rw [cutoff] at outside
               have later : ¬ writtenSlotRange scratch.base (measureStoreCutoff records bytes index) index address := by
@@ -232,18 +246,33 @@ theorem measure_reverse_overflow {allowed : Access → Bool} {code items data sc
                 fun eq => outside ⟨index, cutoff_le index, Nat.lt_succ_self _, lane, inside, eq⟩
               exact (exactAgain address later).trans ((exactWrite address thisSlot).trans
                 (congrArg (fun mem : Mem => mem.read address) sourceMem))
-            obtain ⟨out, lead, tail, n, actual, done⟩ :=
+            obtain ⟨out, lead, tail, n, noReads, writesOne, storeShape, actual, done⟩ :=
               measure_store_suffix (fuel := work) (tick := storeTick) present storePC (by rwa [sourceMem])
                 grants.codeValid grants.imageFits grants.codeSeparate (by rwa [sourceMem]) (by simpa using enough)
                 (by rwa [computeMem]) computeLive (grants.canonicalCode 0x2a7 (by decide))
                 (by rwa [src .rdx (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)])
                 sourceIndex sourceValue (grants.fetch 0x345 4 (by decide)) (grants.fetch 0x349 5 (by decide))
                 (grants.scratchWrite index indexInside) recur
-            obtain ⟨len, remaining⟩ := done
-            refine ⟨out, lead ++ tail, actual, ?_, remaining⟩
+            obtain ⟨len, status, rip, sp, running, frame, finalSuffix, exactFrame, initialized, observedShape⟩ := done
+            have joined : TraceInitialized inputs (writtenSlotRange scratch.base (index + 1) records.size)
+                (lead ++ tail) := by
+              apply TraceInitialized.prepend
+              · rw [noReads]
+                simp
+              · apply initialized.mono
+                intro address written
+                obtain ⟨i, lower, upper, lane, inside, addr⟩ := written
+                by_cases same : i = index
+                · subst i
+                  apply Or.inr
+                  rw [writesOne]
+                  exact List.mem_map.mpr ⟨lane, List.mem_range.mpr inside,
+                    by rw [addr, BitVec.add_assoc, ← BitVec.ofNat_add]⟩
+                · exact .inl ⟨i, by omega, upper, lane, inside, addr⟩
+            refine ⟨out, lead ++ tail, actual, ?_, status, rip, sp, running, frame, finalSuffix, exactFrame, joined, by rw [traceShape_append, storeShape, observedShape]⟩
             rw [List.length_append, n]
             omega
-          obtain ⟨out, lead, tail, n, actual, done⟩ :=
+          obtain ⟨out, lead, tail, n, recordReads, recordObserved, actual, done⟩ :=
             measure_record_fitting (fuel := work + 2) (tick := (tick + 2) + 4) wf indexInside recordPC
               (by rwa [oldMem]) indexLive startIndex
               (by rwa [retained .r8 (by decide) (by decide)]) (by rwa [retained .rdx (by decide) (by decide)])
@@ -252,14 +281,23 @@ theorem measure_reverse_overflow {allowed : Access → Bool} {code items data sc
               (physicalRead 8 (by decide)) (physicalRead 16 (by decide)) (physicalRead 24 (by decide)) byteRead store
           have fuelOrder : work + 2 + recordCost = limit + 2 := by unfold limit; omega
           rw [fuelOrder] at actual
-          obtain ⟨len, remaining⟩ := done
-          refine ⟨out, lead ++ tail, actual, ?_, remaining⟩
-          rw [List.length_append]
-          unfold limit
-          omega
+          obtain ⟨len, status, rip, sp, running, frame, finalSuffix, exactFrame, initialized, observedShape⟩ := done
+          have readOk : ∀ address ∈ traceReads lead, inputs address ∨
+              writtenSlotRange scratch.base (index + 1) records.size address := by
+            rw [recordReads, address, ← literal, retained .rsi (by decide) (by decide), dataBase]
+            exact fun _ => record_reads_initialized (stack := stack) wf indexInside
+          refine ⟨out, lead ++ tail, actual, ?_, status, rip, sp, running, frame, finalSuffix, exactFrame,
+            initialized.prepend_ready readOk, ?_⟩
+          · rw [List.length_append]
+            unfold limit
+            omega
+          · have stepFits : ¬ wordLimit ≤ subtreeLength records bytes index := Nat.not_le_of_lt fitRecord
+            rw [traceShape_append, recordObserved, observedShape, address, ← literal,
+              retained .rsi (by decide) (by decide), dataBase, retained .rsp (by decide) (by decide), stackReg]
+            simp only [stepShape, if_neg stepFits, recordShape, measureRecordShape]
         · have currentStack : addressed.regs.get .rsp = stack := by
             rwa [retained .rsp (by decide) (by decide)]
-          obtain ⟨out, trace, run, status, rip, sp, mem, live, len⟩ :=
+          obtain ⟨out, trace, run, ⟨status, rip, sp, mem, live, len⟩, observedReads, recordObserved⟩ :=
             measure_record_overflow (tick := (tick + 2) + 4) wf indexInside recordPC
               (by rwa [oldMem]) indexLive startIndex
               (by rwa [retained .r8 (by decide) (by decide)]) (by rwa [retained .rdx (by decide) (by decide)])
@@ -272,21 +310,32 @@ theorem measure_reverse_overflow {allowed : Access → Bool} {code items data sc
           have memory := mem.trans oldMem
           have cutoff : measureStoreCutoff records bytes (index + 1) = index + 1 := by
             rw [measureStoreCutoff, if_pos (Nat.le_of_not_gt fitRecord)]
-          exact ⟨out, trace, padded, by unfold limit; omega, status,
+          refine ⟨out, trace, padded, by unfold limit; omega, status,
             by simpa only [oldMem, currentStack, returnWord] using rip,
             by simpa only [currentStack] using sp, live,
             (fun address _ => congrArg (fun memory => Mem.read memory address) memory),
             by rwa [memory, cutoff],
-            fun address _ => congrArg (fun memory => Mem.read memory address) memory⟩
-      obtain ⟨out, lead, tail, n, actual, done⟩ :=
+            (fun address _ => congrArg (fun memory => Mem.read memory address) memory), ?_, ?_⟩
+          · apply traceInitialized_of_reads
+            intro addr member
+            have within := observedReads addr member
+            rw [address, ← literal, retained .rsi (by decide) (by decide), dataBase, currentStack] at within
+            rcases List.mem_append.mp within with input | caller
+            · exact record_reads_initialized (bytes := bytes) (stack := stack) wf indexInside input
+            · exact .inl (.inr (.inr caller))
+          · have stepOver : wordLimit ≤ subtreeLength records bytes index := Nat.le_of_not_gt fitRecord
+            rw [recordObserved, address, ← literal, retained .rsi (by decide) (by decide), dataBase, currentStack]
+            simp only [stepShape, if_pos stepOver, List.append_nil, recordShape, measureRecordShape]
+      obtain ⟨out, lead, tail, n, noReads, indexShape, actual, done⟩ :=
         measure_index_record (fuel := limit + 2) (tick := tick + 2) nonemptyPC
           (by rwa [guardMem]) guardLive (grants.fetch 0x2b0 3 (by decide)) (grants.fetch 0x2b3 3 (by decide))
           (grants.fetch 0x2b6 4 (by decide)) (grants.fetch 0x2ba 3 (by decide)) afterIndex
-      obtain ⟨len, remaining⟩ := done
-      refine ⟨out, lead ++ tail, actual, ?_, remaining⟩
+      obtain ⟨len, status, rip, sp, running, frame, finalSuffix, exactFrame, initialized, observedShape⟩ := done
+      refine ⟨out, lead ++ tail, actual, ?_, status, rip, sp, running, frame, finalSuffix, exactFrame,
+        initialized.prepend_empty noReads, by rw [traceShape_append, indexShape, observedShape]⟩
       rw [List.length_append, n]
       omega
-    obtain ⟨out, lead, tail, n, actual, done⟩ :=
+    obtain ⟨out, lead, tail, n, noReads, guardShape, actual, done⟩ :=
       measure_loop_guard (fuel := limit + 6) (tick := tick) pc imageLoaded live
         (grants.canonicalCode 0x34e (by decide)) (grants.fetch 0x2a7 3 (by decide))
         (grants.fetch 0x2aa 6 (by decide)) afterGuard
@@ -294,10 +343,13 @@ theorem measure_reverse_overflow {allowed : Access → Bool} {code items data sc
       unfold limit
       omega
     rw [fuelEq] at actual
-    obtain ⟨len, remaining⟩ := done
-    refine ⟨out, lead ++ tail, actual, ?_, remaining⟩
-    rw [List.length_append, n]
-    omega
+    obtain ⟨len, status, rip, sp, running, frame, finalSuffix, exactFrame, initialized, observedShape⟩ := done
+    refine ⟨out, lead ++ tail, actual, ?_, status, rip, sp, running, frame, finalSuffix, exactFrame,
+      initialized.prepend_empty noReads, ?_⟩
+    · rw [List.length_append, n]
+      omega
+    · rw [traceShape_append, guardShape, observedShape, measureReverseShape]
+      simp only [stepShape, recordShape, tailShape, shapeAt, List.append_assoc]
 termination_by cursor
 
 end Rlp.X86_64

@@ -1,4 +1,6 @@
 import RlpProofs.X86_64.MeasureLength
+import RlpProofs.X86_64.TraceMemory
+import RlpProofs.X86_64.MeasureTraceShape
 
 namespace Rlp.X86_64
 
@@ -25,6 +27,8 @@ theorem measure_kind_dispatch (kind : Kind) {base : Val} {state : Cpu} {allowed 
       ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 2) next =
         some (out, tail) ∧ post out tail) :
     ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧
+      traceReads leading = (Access.mk .read (state.regs.get .r10) 8).addresses ∧
+      traceShape leading = measureKindShape base (state.regs.get .r10) ∧
       runUntilReturn base allowed sequential (fuel + 2) 0 tick state =
         some (out, leading ++ tail) ∧ post out tail := by
   let kindWord : Val := BitVec.ofNat 64 (if kind = .bytes then 1 else 2)
@@ -67,8 +71,14 @@ theorem measure_kind_dispatch (kind : Kind) {base : Val} {state : Cpu} {allowed 
   rw [cmpSem] at first
   rw [branchSem] at second
   obtain ⟨out, tail, following, result⟩ := continues { compared with rip := nextPC } rfl rfl live rfl
-  refine ⟨out, [observation recordKindComparison 4 state, observation listArm 2 compared], tail, rfl, ?_, result⟩
-  exact runUntilReturn_prepend first (.inl (by decide))
-    (runUntilReturn_prepend second (.inl (by decide)) following)
+  refine ⟨out, [observation recordKindComparison 4 state, observation listArm 2 compared], tail, rfl, ?_, ?_, ?_, result⟩
+  · change (Access.mk .read (recordKindEa.addr state _) 8).addresses = _
+    rw [kindAddress]
+  · change ([⟨state.rip, 0, 4, [⟨.fetch, state.rip, 4⟩, ⟨.read, recordKindEa.addr state _, 8⟩], []⟩,
+        ⟨compared.rip, 0, 2, [⟨.fetch, compared.rip, 2⟩], []⟩] : List Event) = _
+    rw [kindAddress, pc]
+    rfl
+  · exact runUntilReturn_prepend first (.inl (by decide))
+      (runUntilReturn_prepend second (.inl (by decide)) following)
 
 end Rlp.X86_64

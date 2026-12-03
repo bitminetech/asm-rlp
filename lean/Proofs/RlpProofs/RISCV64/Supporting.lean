@@ -24,3 +24,6 @@ import RlpProofs.RISCV64.MeasureBodyMemory
 import RlpProofs.RISCV64.MeasureExecution
 import RlpProofs.RISCV64.ObservationSafety
 import RlpProofs.RISCV64.MeasureStack
+import RlpProofs.RISCV64.MeasureSafeExecution
+import RlpProofs.RISCV64.MeasureBaselineFields
+import RlpProofs.RISCV64.MeasureEqual

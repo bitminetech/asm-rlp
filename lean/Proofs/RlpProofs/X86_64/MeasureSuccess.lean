@@ -110,6 +110,92 @@ theorem measure_access_of_entry
   · intro i small scratchContains
     exact stackSeparate _ ⟨linkInStack _ (linkContains i small), scratchContains⟩
 
+theorem measure_body_entry_readable
+    {items data scratch : Region} {itemOffset dataOffset : Nat}
+    {records : Array Record} {bytes : ByteArray} {place : Rlp.Baseline.Placement} {authority : Authority}
+    {state : Cpu}
+    (entry : Rlp.Baseline.Entry target .measure
+      (.measure items data scratch itemOffset dataOffset records bytes) place authority state)
+    {addr : Val}
+    (read : measureBodyReadable (items.base + BitVec.ofNat 64 itemOffset)
+      (data.base + BitVec.ofNat 64 dataOffset) (state.regs.get .rsp) records.size bytes.size addr) :
+    entryReadable (.measure items data scratch itemOffset dataOffset records bytes) place addr := by
+  obtain ⟨_, ⟨table, bytesAt, _, _⟩, placed, _, native⟩ := entry
+  rcases read with ⟨i, before, lane, inside, rfl⟩ | ⟨i, before, rfl⟩ | caller
+  · apply Or.inl
+    unfold Call.inputReadable
+    left
+    right
+    exact code_address (partValid items table.1.1.1 itemOffset _ table.1.2.2.2.1)
+      (show 32 * i + lane < 32 * records.size by omega)
+  · apply Or.inl
+    unfold Call.inputReadable
+    right
+    right
+    have region := partValid data bytesAt.1.1.1 dataOffset bytes.size (by simpa using bytesAt.1.2.2.2.1)
+    exact code_address (by simpa using region) (by simpa using before)
+  · apply Or.inr
+    apply Or.inr
+    obtain ⟨lane, inside, rfl⟩ := readAccess_lane caller
+    rw [← native.linkBase]
+    exact code_address placed.2.2.1 (native.linkSize.symm ▸ inside)
+
+theorem measure_prefix_entry_readable
+    {items data scratch : Region} {itemOffset dataOffset : Nat}
+    {records : Array Record} {bytes : ByteArray} {place : Rlp.Baseline.Placement} {authority : Authority}
+    {state : Cpu}
+    (entry : Rlp.Baseline.Entry target .measure
+      (.measure items data scratch itemOffset dataOffset records bytes) place authority state)
+    {addr : Val} (read : addr ∈ measurePrefixReads state) :
+    entryReadable (.measure items data scratch itemOffset dataOffset records bytes) place addr := by
+  obtain ⟨_, ⟨table, bytesAt, _, sized⟩, _, _, native⟩ := entry
+  have args : state.regs.get .rdi = items.base ∧ state.regs.get .rsi = data.base ∧
+      state.regs.get .rdx = scratch.base := by simpa [Call.argumentPointers] using native.arguments
+  have itemRegion : (Region.mk items.base 24).Valid := by
+    have permitted := table.1.1.1
+    have low := table.1.2.1
+    have capacity := table.1.2.2.2.1
+    change items.base.toNat + items.bytes ≤ 2 ^ 64 at permitted
+    change items.base.toNat + 24 ≤ 2 ^ 64
+    omega
+  have dataRegion : (Region.mk data.base 24).Valid := by
+    have permitted := bytesAt.1.1.1
+    have low := bytesAt.1.2.1
+    have capacity := bytesAt.1.2.2.2.1
+    change data.base.toNat + data.bytes ≤ 2 ^ 64 at permitted
+    change data.base.toNat + 24 ≤ 2 ^ 64
+    omega
+  have scratchRegion : (Region.mk scratch.base 8).Valid := by
+    have permitted := sized.1
+    have enough := sized.2.2.1
+    change scratch.base.toNat + scratch.bytes ≤ 2 ^ 64 at permitted
+    change scratch.base.toNat + 8 ≤ 2 ^ 64
+    omega
+  have itemField (off : Nat) (bound : off + 8 ≤ 24)
+      (fromField : addr ∈ (Access.mk .read (state.regs.get .rdi + BitVec.ofNat 64 off) 8).addresses) :
+      (Region.mk items.base 24).Contains addr := by
+    obtain ⟨lane, inside, rfl⟩ := readAccess_lane fromField
+    rw [args.1, BitVec.add_assoc, ← BitVec.ofNat_add]
+    exact code_address itemRegion (show off + lane < 24 by omega)
+  simp only [measurePrefixReads, List.mem_append] at read
+  rcases read with ((offsetRead | countRead) | dataRead) | scratchRead
+  · exact .inl (.inl (.inl (itemField 8 (by decide) offsetRead)))
+  · exact .inl (.inl (.inl (itemField 16 (by decide) countRead)))
+  · apply Or.inl
+    unfold Call.inputReadable
+    right
+    left
+    obtain ⟨lane, inside, rfl⟩ := readAccess_lane dataRead
+    rw [args.2.1, BitVec.add_assoc]
+    change (Region.mk data.base 24).Contains (data.base + (BitVec.ofNat 64 8 + BitVec.ofNat 64 lane))
+    rw [← BitVec.ofNat_add]
+    exact code_address dataRegion (show 8 + lane < 24 by omega)
+  · apply Or.inr
+    apply Or.inl
+    obtain ⟨lane, inside, rfl⟩ := readAccess_lane scratchRead
+    rw [args.2.2]
+    exact code_address scratchRegion inside
+
 theorem prelude_fetch_bounds : measurePrefixForms.all
     (fun row => decide (row.1 + row.2.2 ≤ image.size)) = true := by decide +kernel
 
@@ -134,10 +220,19 @@ theorem measure_success_entry
       (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) ∧
       MeasuredSuffix out.mem scratch (lengths records bytes) (measureCallCutoff records bytes scratch.bytes) ∧
       (∀ address, ¬ writtenSlotRange scratch.base (measureCallCutoff records bytes scratch.bytes)
-          records.size address → out.mem.read address = state.mem.read address) := by
+          records.size address → out.mem.read address = state.mem.read address) ∧
+      (∃ raw, raw.map Event.public = trace ∧ TraceInitialized (entryReadable call place) (fun _ => False) raw ∧
+        traceShape raw = measureCallShape place.code.base items.base data.base scratch.base (state.regs.get .rsp)
+          itemOffset dataOffset scratch.bytes records bytes) := by
   let call := Call.measure items data scratch itemOffset dataOffset records bytes
   let allowed := permits authority
   let work := measureReverseBudget records records.size
+  have bodyReadable (address : Val) (read : measureBodyReadable
+      (items.base + BitVec.ofNat 64 itemOffset) (data.base + BitVec.ofNat 64 dataOffset)
+      (state.regs.get .rsp) records.size bytes.size address) : entryReadable call place address :=
+    measure_body_entry_readable entry read
+  have prefixReadable (address : Val) (read : address ∈ measurePrefixReads state) :
+      entryReadable call place address := measure_prefix_entry_readable entry read
   have access := measure_access_of_entry entry enough
   obtain ⟨_, input, placed, _, native⟩ := entry
   obtain ⟨table, dataTable, wf, sized⟩ := input
@@ -276,17 +371,17 @@ theorem measure_success_entry
   have readyTable : ItemsAt ready.mem.read items itemOffset records := prefixMem ▸ table
   have readyDataTable : ByteListAt ready.mem.read data dataOffset bytes := prefixMem ▸ dataTable
   have readySized : Sized ready.mem.read scratch := prefixMem ▸ sized
-  obtain ⟨out, loopTrace, loopRun, loopLen, codeZero, saved, rsp, finalLive, finalLengths, loopFrame, exactLoopFrame⟩ :=
+  obtain ⟨out, loopTrace, loopRun, loopLen, codeZero, saved, rsp, finalLive, finalLengths, loopFrame, exactLoopFrame, loopInitialized, loopShape⟩ :=
     measure_reverse_success (state := ready) records.size 9 wf fits (Nat.le_refl _) access
       rfl loaded prefixLive readyCount readyItems readyData readyScratch readySP readyLink native.canonicalReturn
       readyTable readyDataTable readySized enough noLengths
   let Output : Cpu → List Event → Prop := fun candidate trace => candidate = out ∧ trace = loopTrace
-  obtain ⟨afterBranch, branchTrace, tail, branchLen, branchRun, sameAfter, sameTail⟩ :=
+  obtain ⟨afterBranch, branchTrace, tail, branchLen, branchReads, branchShape, branchRun, sameAfter, sameTail⟩ :=
     measure_start_loop (fuel := work) (tick := 7) (post := Output)
       prologuePC loaded prefixLive noCarry (access.fetch 0x29d 6 (by decide))
       (access.fetch 0x2a3 4 (by decide)) ⟨out, loopTrace, loopRun, rfl, rfl⟩
   subst afterBranch tail
-  obtain ⟨final, prelude, remaining, prefixLen, complete, sameFinal, sameRest⟩ :=
+  obtain ⟨final, prelude, remaining, prefixLen, prefixReaders, preludeShape, complete, sameFinal, sameRest⟩ :=
     measure_prefix_loaded place.code.base allowed state (work + 2) 0 (post := fun candidate trace =>
       candidate = out ∧ trace = branchTrace ++ loopTrace) native.pc native.loaded native.live
       preludeFetch (itemRead 8 (by decide)) (itemRead 16 (by decide)) dataRead scratchRead
@@ -315,7 +410,7 @@ theorem measure_success_entry
     rw [measureCallCutoff, if_neg (by omega)]
     exact cutoff_zero (fun i inside => Nat.lt_of_le_of_lt (subtree_le_root wf i inside) fits)
   refine ⟨out, (prelude ++ (branchTrace ++ loopTrace)).map Event.public, ?_, matchesRef, saved, rsp,
-    finalLive, ?_, ?_, ?_, ?_⟩
+    finalLive, ?_, ?_, ?_, ?_, ?_⟩
   · change scheduledRun place authority (fun _ m => m) call.instructionBound state = _
     rw [scheduledRun_idle, budgetRun]
     rfl
@@ -330,5 +425,15 @@ theorem measure_success_entry
   · intro address outside
     rw [cutoff] at outside
     exact (exactLoopFrame address outside).trans (congrArg (fun mem : Mem => mem.read address) prefixMem)
+  · refine ⟨prelude ++ (branchTrace ++ loopTrace), rfl, ?_, ?_⟩
+    · have initialized := loopInitialized.mono_initial bodyReadable
+      have startsEmpty := initialized.mono (after := fun _ => False) (by
+        rintro _ ⟨i, lower, upper, _⟩
+        omega)
+      refine (startsEmpty.prepend_empty branchReads).prepend_ready ?_
+      exact fun addr used => .inl (prefixReadable addr (prefixReaders addr used))
+    · rw [traceShape_append, traceShape_append, preludeShape, branchShape, loopShape,
+        args.1, args.2.1, args.2.2, measureCallShape, if_neg (Nat.not_lt_of_ge enough), List.append_assoc]
+      rfl
 
 end Rlp.X86_64

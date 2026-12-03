@@ -3,6 +3,9 @@ import RlpProofs.RISCV64.MeasureOperands
 import RlpProofs.RISCV64.MeasureNative
 import RlpProofs.RISCV64.MeasureHeaderScope
 import RlpProofs.RISCV64.ControlEffects
+import RlpProofs.RISCV64.MeasureStack
+import RlpProofs.RISCV64.MeasurePreludeEligible
+import RlpProofs.RISCV64.MeasureEligibleFree
 
 namespace Rlp.RISCV64
 
@@ -44,7 +47,9 @@ theorem measure_native_short {p : Rlp.Baseline.Placement} {auth : Authority} {st
         out.cpu.mem.read8 addr = state.cpu.mem.read8 addr) ∧
       (advance = (fun _ bytes => bytes) → out.cpu.mem = state.cpu.mem) ∧
       target.callsAndEffects .measure state trace ∧ target.timing state trace ∧
-      (∀ addr, (Region.mk scratch.base 8).Contains addr → out.cpu.mem.read8 addr = state.cpu.mem.read8 addr) := by
+      (∀ addr, (Region.mk scratch.base 8).Contains addr → out.cpu.mem.read8 addr = state.cpu.mem.read8 addr) ∧
+      (p.stack.bytes = 0 → Rlp.Baseline.SafeTrace
+        (Call.measure items dataRegion scratch itemsOff dataOff rs data) p auth [] trace) := by
   let c := Call.measure items dataRegion scratch itemsOff dataOff rs data
   have args : ItemsAt state.cpu.mem.read8 items itemsOff rs ∧ ByteListAt state.cpu.mem.read8 dataRegion dataOff data ∧
       WellFormed rs data ∧ Sized state.cpu.mem.read8 scratch := valid
@@ -105,7 +110,7 @@ theorem measure_native_short {p : Rlp.Baseline.Placement} {auth : Authority} {st
     exact True.intro
   have actualGrants := machine.data_grants place complete covered
   have permitted := complete.all_grants machine (fun row seen a member isData => (actualGrants row seen a member isData).1)
-  refine ⟨final, _, ran, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨final, _, ran, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · constructor
     · rw [matched.regs.pc, ← related.pc, returns]
     · intro reg saved
@@ -142,6 +147,19 @@ theorem measure_native_short {p : Rlp.Baseline.Placement} {auth : Authority} {st
       omega
     have held : p.footprint c addr := ⟨scratch, by simp [c, Call.inputs, Call.mutableRegions], inside⟩
     exact (read8_of_cell addr (related.memory addr held).symm).trans (congrArg (·.read8 addr) noWrites)
+
+  · intro noStack
+    have eligibility : EligibleRows c p (fun _ => False) (rows ++ [(beforeRet, measureRet)]) := by
+      have first : EligibleRows c p (fun _ => False) (positionRows state.cpu measurePrelude) :=
+        measure_prelude_eligible state.cpu arg0 arg1 arg2 itemsAt dataAt scratchAt
+      have last : EligibleRows c p (fun _ => False) [(beforeRet, measureRet)] := by
+        exact eligible_free_rows [(0, measureRet)] beforeRet (by decide)
+      exact (first.append (eligible_free_rows [(0, exit.setStatus)] prelude (by decide))).append last
+    have history := eligibility.read_history (written := []) (fun _ h => h.elim)
+    have code := complete.code_permissions machine.image machine.baseAligned (machine.code .measure)
+    simpa only [List.map_append, List.map_cons, List.map_nil] using
+      complete.safe_observations place covered (fun row found => (code row found).2.2)
+        (complete.measure_stack machine noStack) history
 
 #print axioms measure_native_short
 

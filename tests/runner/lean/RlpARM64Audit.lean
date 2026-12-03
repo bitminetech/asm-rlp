@@ -51,3 +51,6 @@ audit_rlp_axioms Rlp.ARM64.HeaderSite.execute
   Rlp.ARM64.measure_frame_field
   Rlp.ARM64.measure_public_output_field
   Rlp.ARM64.rlp_measure.equal
+  Rlp.ARM64.decode_header
+  Rlp.ARM64.ScanPosition.emit
+  Rlp.ARM64.ScanPosition.noSlot
