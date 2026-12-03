@@ -106,8 +106,8 @@ theorem encode_bytes_select {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
         [measureEvent sampled.pc sampled.sp, measureEvent (sampled.pc+4#64) sampled.sp]
         ((comparedState sampled 5 (.imm 128)).setPC
           (if byte < 0x80 then base+0x42c#64 else base+0x434#64)) := by
-      have testByte : (¬128 ≤ byte.toNat) ↔ byte < 0x80 := by
-        change (¬128 ≤ byte.toNat) ↔ byte.toNat < 128
+      have testByte : (128 ≤ byte.toNat) ↔ ¬byte < 0x80 := by
+        change (128 ≤ byte.toNat) ↔ ¬byte.toNat < 128
         omega
       simpa [EncodeDispatch.test, EncodeDispatch.reg, EncodeDispatch.threshold, EncodeDispatch.displacement,
         UnsignedTest.test, Arm64.Reg.x5, sampledNat, samplePC, BitVec.add_assoc, ite_not, testByte] using test

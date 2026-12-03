@@ -20,7 +20,7 @@ theorem encode_capacity_branch {P : Addr → Prop} {base ret : Addr} {s : Arm64.
     ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length = 3 ∧
       after.pc = (if out.bytes < required then base + 0x50c#64 else base + 0x3d0#64) ∧
       after.status = .Running ∧ after.mem = s.mem ∧ after.sp = s.sp ∧
-      nonvolatile after = nonvolatile s ∧ after.vregs = s.vregs ∧
+      nonvolatile after = nonvolatile s ∧ after.vregs = s.vregs ∧ after.readReg64 .x9 = s.readReg64 .x9 ∧
       trace = [measureEvent (base + 0x3c4#64) s.sp (measureByteRange out.base 8),
         measureEvent (base + 0x3c8#64) s.sp, measureEvent (base + 0x3cc#64) s.sp] := by
   let inst : Arm64.Instr := .ldr .W64 .X64 false .x11 (.Offset .x22 0)
@@ -55,12 +55,14 @@ theorem encode_capacity_branch {P : Addr → Prop} {base ret : Addr} {s : Arm64.
       capValue, retained, BitVec.toNat_ofNat, Nat.mod_eq_of_lt outFits,
       Nat.mod_eq_of_lt (show required < 2^64 from fits), left, right, next, BitVec.add_assoc] using comparison
   have first : ProtectedPrefix P base ret s [observation inst s] found := .next checked rfl (.empty _)
-  refine ⟨after, _, first.append branch, rfl, ?_, running, rfl, rfl, ?_, rfl, ?_⟩
+  refine ⟨after, _, first.append branch, rfl, ?_, running, rfl, rfl, ?_, rfl, ?_, ?_⟩
   · change finalPC = _
     rfl
   · have preserved : nonvolatile found = nonvolatile s := by
       simp [found, readWordResult]
     exact preserved
+  · change found.readReg64 .x9 = s.readReg64 .x9
+    simp [found, readWordResult, Arm64.Reg.x9, Arm64.Reg.x11]
   · have event : observation inst s =
         measureEvent s.pc s.sp (measureByteRange (s.readReg64 .x22) 8) := by
       simp [inst, observation, dataAccesses, Arm64.evalAddrMode, Arm64.MemWidth.bytes,

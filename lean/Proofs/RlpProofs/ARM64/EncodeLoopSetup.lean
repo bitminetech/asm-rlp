@@ -88,7 +88,7 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     rw [BitVec.add_assoc, ← BitVec.ofNat_add]
     exact ownItems _ (caller_region_contains_offset items table.1.1.1 _ (by have := table.1.2.1; have := table.1.2.2.2.1; omega))
   let s2 := writeNext s1 12 (BitVec.ofNat 64 itemsOffset)
-  have p2 := load_known (s := s1) (ret := ret) 12 19 8#64 (BitVec.ofNat 64 itemsOffset)
+  have p2 := load_known (s := s1) (ret := ret) 12#5 19#5 8#64 (BitVec.ofNat 64 itemsOffset)
     (by rw [imageBytes_eq]; decide) (by decide +kernel) at1 (m1.symm ▸ mapped) (l1.trans live)
     code itemWord (by rw [i1,m1]; exact itemHeader 8 (by decide)) (by intro i hi; rw [i1]; exact itemGrant 8 i (by decide) hi)
   obtain ⟨m2', l2', pc2⟩ := writeNext_facts s1 12 (BitVec.ofNat 64 itemsOffset)
@@ -117,7 +117,7 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     rw [i3, m3]
     exact read_word_at table.1.2.2.2.2.2
   let s4 := writeNext s3 13 (BitVec.ofNat 64 records.size)
-  have p4 := load_known (s := s3) (ret := ret) 13 19 16#64 (BitVec.ofNat 64 records.size)
+  have p4 := load_known (s := s3) (ret := ret) 13#5 19#5 16#64 (BitVec.ofNat 64 records.size)
     (by rw [imageBytes_eq]; decide) (by decide +kernel) at3 (m3.symm ▸ mapped) l3 code itemCount
     (by rw [i3,m3]; exact itemHeader 16 (by decide)) (by intro i hi; rw [i3]; exact itemGrant 16 i (by decide) hi)
   obtain ⟨m4', l4', pc4⟩ := writeNext_facts s3 13 (BitVec.ofNat 64 records.size)
@@ -133,7 +133,7 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     rw [d4,m4]
     exact read_word_at payload.1.2.2.2.2.1
   let s5 := writeNext s4 14 (BitVec.ofNat 64 dataOffset)
-  have p5 := load_known (s := s4) (ret := ret) 14 20 8#64 (BitVec.ofNat 64 dataOffset)
+  have p5 := load_known (s := s4) (ret := ret) 14#5 20#5 8#64 (BitVec.ofNat 64 dataOffset)
     (by rw [imageBytes_eq]; decide) (by decide +kernel) at4 (m4.symm ▸ mapped) l4 code dataWord
     (by
       rw [d4,m4]

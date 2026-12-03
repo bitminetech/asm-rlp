@@ -76,18 +76,24 @@ theorem encode_byte_width {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
       Arm64.State.writeReg, addWithCarry64_sub, unsigned_add_result, shiftRight3,
       BitVec.sub_eq_add_neg, BitVec.add_comm, Arm64.Reg.x4, Arm64.Reg.x5]
       using widthArith (s.readReg64 .x4) long
-  all_goals
-    try (intro index lo hi)
-    try (have five : index ≠ 5#5 := fun h => by
+  case refine_5 =>
+    intro index lo hi
+    have five : index ≠ 5#5 := by
+      intro h
       subst index
       change 12 ≤ 5 at lo
-      omega)
-    try (have zero : index ≠ 31#5 := fun h => by
+      omega
+    have zero : index ≠ 31#5 := by
+      intro h
       subst index
       change 31 ≤ 16 at hi
-      omega)
+      omega
     simp (config := {decide := true}) [executeFragment, encodeByteWidthInstructions, Arm64.Program.evalInst,
       Arm64.execInstWithSvc, Arm64.evalAddSub, Arm64.shiftVal, Arm64.shift64, Arm64.State.readReg,
-      Arm64.State.writeReg, Arm64.Reg.x3, Arm64.Reg.x4, Arm64.Reg.x5, Arm64.Reg.x11, *]
+      Arm64.State.writeReg, Arm64.Reg.x3, Arm64.Reg.x4, Arm64.Reg.x5, Arm64.Reg.x11, five, zero]
+  all_goals
+    simp (config := {decide := true}) [executeFragment, encodeByteWidthInstructions, Arm64.Program.evalInst,
+      Arm64.execInstWithSvc, Arm64.evalAddSub, Arm64.shiftVal, Arm64.shift64, Arm64.State.readReg,
+      Arm64.State.writeReg, Arm64.Reg.x3, Arm64.Reg.x4, Arm64.Reg.x5, Arm64.Reg.x11]
 
 end Rlp.ARM64
