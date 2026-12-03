@@ -34,5 +34,5 @@ srcDir = "tests/runner/lean"
 
 [[lean_lib]]
 name = "RlpChecks"
-roots = ["RlpReferenceAudit"]
+roots = ["RlpAxiomAudit", "RlpReferenceAudit", "RlpARM64Audit", "RlpX86_64Audit", "RlpRISCV64Audit"]
 srcDir = "tests/runner/lean"

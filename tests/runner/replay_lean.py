@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Replay one module in a fresh Lean kernel using Lake's exact module resolution."""
+import errno
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,7 +33,12 @@ def replay(module):
                 src = olean.with_suffix(".ir") if suffix == ".ir" else Path(str(olean) + suffix)
                 dest = dst.with_suffix(".ir") if suffix == ".ir" else Path(str(dst) + suffix)
                 if src.is_file():
-                    os.link(src, dest)
+                    try:
+                        os.link(src, dest)
+                    except OSError as exc:
+                        if exc.errno != errno.EXDEV:
+                            raise
+                        shutil.copyfile(src, dest)
         subprocess.run(["leanchecker", "--fresh", module], cwd=ROOT, check=True,
                        env={**os.environ, "LEAN_PATH": merged})
 

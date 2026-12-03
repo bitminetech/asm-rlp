@@ -27,7 +27,7 @@ The ABI uses little-endian u64 fields. The caller grants the full accessible ext
 
 Calls borrow the arguments through return. Concurrent calls may share immutable inputs and must have independent writable regions and stacks. The caller protects the inputs across sizing and encoding, prepares the stack for the selected ISA, and controls invocation timing and access to outputs. A failed call leaves its outputs and scratch invalid; reinitialize their size headers before reuse. The functions have no portable state argument.
 
-For decoding, the wire bytes, addresses and capacities are public. For encoding, the record fields, addresses, capacities and whether a single-byte leaf is below 0x80 are public. Other leaf payload bytes may be private. Successful encoding discloses the byte string that the caller requested. The sizing functions disclose lengths. Control-flow and address-trace claims use the target's declared instruction timing model.
+For decoding, the wire bytes, addresses and capacities are public. For encoding, the record fields, addresses, capacities and whether a single-byte leaf is below 0x80 are public. Other leaf payload bytes may be private. Successful encoding discloses the byte string that the caller requested. The sizing functions disclose lengths. The caller keeps its stack and volatile registers in the same confidentiality domain as the arguments; they may hold saved registers, buffer addresses or temporary input bytes at return. Only the successful encoding payload may carry private leaf bytes into writable argument memory. Control-flow and address-trace claims use the target's declared instruction timing model.
 
 ## Function `rlp_decode`
 

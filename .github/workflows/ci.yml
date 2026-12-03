@@ -34,14 +34,24 @@ jobs:
             ${{ runner.temp }}/vectors/*.bin
             ${{ runner.temp }}/vectors/manifest.txt
 
-  reference:
+  lean:
+    name: Lean ${{ matrix.suite }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suite: reference, audit: RlpReferenceAudit, replay: RlpProofs.ReferenceFacts }
+          - { suite: arm64, audit: RlpARM64Audit, replay: RlpProofs.ARM64.Supporting }
+          - { suite: riscv64, audit: RlpRISCV64Audit, replay: RlpProofs.RISCV64.Supporting }
+          - { suite: x86_64, audit: RlpX86_64Audit, replay: RlpProofs.X86_64.Supporting }
     needs: build
     runs-on: ubuntu-24.04
     env:
       LEAN_NUM_THREADS: "2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - if: matrix.suite == 'reference'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with: { name: vectors, path: vectors }
       - name: Install pinned Lean and Lake
         run: |
@@ -50,16 +60,23 @@ jobs:
           mkdir "$RUNNER_TEMP/lean"
           tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP/lean" --strip-components=1
           echo "$RUNNER_TEMP/lean/bin" >> "$GITHUB_PATH"
-      - name: Check reference, source pins, axioms and fresh kernel replay
+      - name: Fetch the pinned ISA and proof dependencies
+        if: matrix.suite != 'reference'
+        run: |
+          lake env true
+          git -C .lake/packages/asm-crypto submodule update --init --depth 1
+          lake exe cache get Mathlib.Data.List.Induction Mathlib.Data.List.Range Mathlib.Data.Nat.Find Mathlib.Data.Nat.ModEq Mathlib.Logic.Basic Mathlib.Tactic.IntervalCases Mathlib.Tactic.Linarith Mathlib.Tactic.NormNum Mathlib.Tactic.Ring
+      - name: Check pinned sources, axiom dependencies and fresh kernel replay
         run: |
           lake env true
           python3 -I tests/runner/check_lean_dependencies.py
-          lake build RlpReferenceAudit rlp-reference-vectors
-          python3 -I tests/runner/replay_lean.py RlpProofs.Baseline
+          lake build "${{ matrix.audit }}"
+          python3 -I tests/runner/replay_lean.py "${{ matrix.replay }}"
       - name: Run RLP vectors against the Lean reference
+        if: matrix.suite == 'reference'
         run: |
           ulimit -s 65536
-          .lake/build/bin/rlp-reference-vectors vectors
+          lake exe rlp-reference-vectors vectors
 
   linux:
     needs: build
@@ -187,7 +204,10 @@ jobs:
           docker run --rm -v "$PWD:/src:ro" asm-rlp-build sh -ec '
             python3 -I tests/runner/check_x86_64_linked_image.py
             python3 -I tests/runner/check_arm64_linked_image.py
-            python3 -I tests/runner/check_riscv64_linked_image.py
+            python3 -I tests/runner/check_riscv64_linked_image.py --archive build/linux-riscv64/libasm-rlp.a
+            for routine in decode measure encodeSize encode; do
+              python3 -I tests/runner/check_riscv64_linked_image.py --certificate "$routine"
+            done
           '
 
   # Write the tick tables into docs/reference/ from the results of every target.

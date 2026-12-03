@@ -1,47 +1,10 @@
-import RlpReference.Measure
+import RlpReference.Tree
 
 namespace Rlp.Reference
 
-structure Subtree (α : Type) where
-  count : Nat
-  value : α
-
-/-- Split off the direct children represented by the next `count` records. -/
-def children {α} (count : Nat) (forest : List (Subtree α)) (acc : List α) :
-    Option (List α × List (Subtree α)) :=
-  if count = 0 then some (acc.reverse, forest)
-  else match forest with
-  | [] => none
-  | t :: rest =>
-    if t.count ≤ count then children (count - t.count) rest (t.value :: acc)
-    else none
-termination_by forest.length
-
-/-- Interpret the pre-order ABI records bottom-up. List offsets and lengths are
-unused, and separate byte records can refer to overlapping input ranges. -/
-def foldRecords {α} (records : Array Record) (data : ByteArray)
-    (leaf : Nat → Nat → α) (branch : List α → α) : Option (α × List α) := do
-  let mut forest : List (Subtree α) := []
-  let mut values := []
-  for record in records.reverse do
-    if record.items = 0 then failure
-    let (value, rest) ← match record.kind with
-      | .bytes =>
-        if record.items = 1 && record.offset + record.length ≤ data.size then
-          some (leaf record.offset record.length, forest)
-        else none
-      | .list => do
-        let (contents, rest) ← children (record.items - 1) forest []
-        pure (branch contents, rest)
-    forest := ⟨record.items, value⟩ :: rest
-    values := value :: values
-  match forest with
-  | [root] => return (root.value, values)
-  | _ => failure
-
+/-- The input contract requires one complete tree rooted at record zero. -/
 def item (records : Array Record) (data : ByteArray) : Option EthLib.Serialization.Rlp.Item :=
-  (foldRecords records data
-    (fun off len => .bytes (data.extract off (off+len))) .list).map Prod.fst
+  if records.size = 0 then none else some (itemAt records data 0)
 
 def rlp_measure (records : Array Record) (data : ByteArray) (scratch : Nat) :
     Result (Array Nat) := do
@@ -102,5 +65,25 @@ theorem rlp_encode_canonical {records data scratch capacity root bytes}
     · simp [represents] at success
       cases hv : EthLib.Serialization.Rlp.encode root <;> simp [hv, Except.mapError, pure, Except.pure] at success
       exact congrArg Except.ok success
+
+/-- Sufficient scratch and output capacity produce exactly the upstream
+encoding of the represented tree, with the length reported by measurement. -/
+theorem encode_complete {records : Array Record} {data : ByteArray} (wf : WellFormed records data)
+    (scratch capacity : Nat) (enoughScratch : scratchSize records.size ≤ scratch)
+    (sizeFits : 24 + subtreeLength records data 0 < wordLimit)
+    (enoughOutput : 24 + subtreeLength records data 0 ≤ capacity) :
+    ∃ bytes, rlp_encode records data scratch capacity = .ok bytes ∧
+      EthLib.Serialization.Rlp.encode (itemAt records data 0) = .ok bytes ∧
+      bytes.size = subtreeLength records data 0 := by
+  obtain ⟨bytes, encoded, size⟩ := encode_itemAt wf 0 wf.nonempty (by omega)
+  have needed := encode_size_exact records data scratch enoughScratch
+  change rlp_encode_size records data scratch = (if 24 + subtreeLength records data 0 ≥ wordLimit
+    then .error .lengthOverflow else .ok (24 + subtreeLength records data 0)) at needed
+  rw [if_neg (by omega)] at needed
+  refine ⟨bytes, ?_, encoded, size⟩
+  have root : item records data = some (itemAt records data 0) :=
+    if_neg (Nat.ne_of_gt wf.nonempty)
+  simp [rlp_encode, needed, root, encoded, show ¬capacity < 24 + subtreeLength records data 0 by omega,
+    bind, Except.bind, pure, Except.pure, Except.mapError]
 
 end Rlp.Reference

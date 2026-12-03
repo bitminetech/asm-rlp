@@ -95,4 +95,11 @@ structure Equal {S} (t : Target S) (f : Function) : Prop where
     ∀ x tx y ty, t.run p a ex c.instructionBound s = some (x, tx) →
       t.run p a ey d.instructionBound u = some (y, ty) → tx = ty ∧ t.status x = t.status y
 
+  publicOutput : ∀ c d p a s u ex ey, Entry t f c p a s → Entry t f d p a u →
+    c.samePublic d → Preserves (p.footprint c) ex → Preserves (p.footprint d) ey →
+    ∀ x tx y ty, t.run p a ex c.instructionBound s = some (x, tx) →
+      t.run p a ey d.instructionBound u = some (y, ty) →
+      ∀ region ∈ c.mutableRegions, ∀ addr, region.Contains addr → ¬ c.permitsSecretOutput addr →
+        t.memory s addr = t.memory u addr → t.memory x addr = t.memory y addr
+
 end Rlp.Baseline

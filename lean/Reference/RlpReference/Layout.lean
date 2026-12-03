@@ -139,4 +139,14 @@ def Call.headerReadable (c : Call) (a : Address) : Prop :=
   | .encode _ _ s o .. => header s ∨ header o
   | .measure _ _ s .. | .encodeSize _ _ s .. => header s
 
+/-- Only the canonical payload of a successful encode may carry secret data
+into writable argument memory. Size headers, scratch and unused room are public
+or remain as supplied by the caller. -/
+def Call.permitsSecretOutput (c : Call) (address : Address) : Prop :=
+  match c with
+  | .encode _ _ s out _ _ records bytes =>
+    ∃ encoded, rlp_encode records bytes s.bytes out.bytes = .ok encoded ∧
+      (Region.mk (out.base + 24) encoded.size).Contains address
+  | _ => False
+
 end Rlp.Layout

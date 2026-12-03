@@ -1,0 +1,125 @@
+import RlpProofs.ARM64.Arithmetic
+
+namespace Rlp.ARM64
+
+inductive CarrySite where
+  | byteLength | childSum | listLength | sizeBuffer | encodeBuffer
+  deriving DecidableEq
+
+def CarrySite.offset : CarrySite → Nat
+  | .byteLength => 0x2c4
+  | .childSum => 0x2ec
+  | .listLength => 0x320
+  | .sizeBuffer => 0x370
+  | .encodeBuffer => 0x3bc
+
+def CarrySite.overflowOffset : CarrySite → Nat
+  | .byteLength | .childSum | .listLength => 0x340
+  | .sizeBuffer => 0x388
+  | .encodeBuffer => 0x514
+
+def CarrySite.destination : CarrySite → Arm64.Reg
+  | .byteLength | .childSum | .listLength => .x13
+  | .sizeBuffer => .x9
+  | .encodeBuffer => .x10
+
+def CarrySite.leftRegister : CarrySite → Arm64.Reg
+  | .byteLength => .x14
+  | .childSum | .listLength => .x13
+  | .sizeBuffer | .encodeBuffer => .x9
+
+def CarrySite.right (site : CarrySite) (state : Arm64.State) : BitVec 64 :=
+  match site with
+  | .byteLength => state.readReg64 .x11
+  | .childSum | .listLength => state.readReg64 .x14
+  | .sizeBuffer | .encodeBuffer => 24
+
+private def CarrySite.addInstruction (site : CarrySite) : Arm64.Instr :=
+  match site with
+  | .byteLength => .addSubShift .W64 .ADDS site.destination site.leftRegister .x11 .LSL 0
+  | .childSum | .listLength => .addSubShift .W64 .ADDS site.destination site.leftRegister .x14 .LSL 0
+  | .sizeBuffer | .encodeBuffer => .addSubImm .W64 .ADDS site.destination site.leftRegister 24 false
+
+private def CarrySite.displacement (site : CarrySite) : BitVec 64 :=
+  BitVec.ofNat 64 (site.overflowOffset - (site.offset + 4))
+
+private def CarrySite.branchInstruction (site : CarrySite) : Arm64.Instr :=
+  .bCond .CS site.displacement
+
+set_option maxRecDepth 16384 in
+set_option maxHeartbeats 2000000 in
+private theorem CarrySite.decoded (site : CarrySite) :
+    imageInstruction site.offset = some site.addInstruction ∧
+      imageInstruction (site.offset + 4) = some site.branchInstruction := by
+  cases site <;> decide +kernel
+
+private def CarrySite.alu (site : CarrySite) (state : Arm64.State) : BitVec 64 × Arm64.PState :=
+  Arm64.AddWithCarry64 (state.readReg64 site.leftRegister) (site.right state) false
+
+private def CarrySite.added (site : CarrySite) (state : Arm64.State) : Arm64.State :=
+  ((state.writeReg64 site.destination (site.alu state).1).setPState (site.alu state).2).advancePC
+
+private theorem CarrySite.addInstruction_exec (site : CarrySite) (base : Addr) (state : Arm64.State) :
+    (program base).evalInst site.addInstruction state = site.added state := by
+  cases site <;> simp [CarrySite.addInstruction, CarrySite.added, CarrySite.alu,
+    CarrySite.destination, CarrySite.leftRegister, CarrySite.right,
+    Arm64.Program.evalInst, Arm64.execInstWithSvc, Arm64.evalAddSub, Arm64.shiftVal, Arm64.shift64,
+    Arm64.State.readReg, Arm64.State.writeReg]
+
+private theorem CarrySite.branch_target (site : CarrySite) :
+    BitVec.ofNat 64 (site.offset + 4) + site.displacement = BitVec.ofNat 64 site.overflowOffset := by
+  cases site <;> decide
+
+/-- Each overflow guard executes the recorded ADDS and conditional branch. The
+decision comes from the live input registers and the real architectural carry
+flag, and the two instructions preserve memory. -/
+theorem CarrySite.step (site : CarrySite) {base : Addr} {state : Arm64.State}
+    (pc : state.pc = base + BitVec.ofNat 64 site.offset)
+    (loaded : (program base).CodeLoaded state.mem) (running : state.status = .Running) :
+    ∃ after, Arm64.Steps (program base) state after ∧ after.mem = state.mem ∧
+      after.status = .Running ∧
+      after.pc = if 2 ^ 64 ≤ (state.readReg64 site.leftRegister).toNat + (site.right state).toNat
+        then base + BitVec.ofNat 64 site.overflowOffset else base + BitVec.ofNat 64 (site.offset + 8) := by
+  let added := site.added state
+  have addedMemory : added.mem = state.mem := by cases state; rfl
+  have addedRunning : added.status = .Running := by
+    have unchanged : added.status = state.status := by cases state; rfl
+    exact unchanged.trans running
+  have addedPC : added.pc = base + BitVec.ofNat 64 (site.offset + 4) := by
+    have advanced : added.pc = state.pc + 4 := by cases state; rfl
+    rw [advanced, pc, BitVec.ofNat_add, BitVec.add_assoc]
+    rfl
+  have first : Arm64.Step (program base) state added := by
+    have bound : site.offset < 2 ^ 64 := by cases site <;> decide
+    change Arm64.Step (program base) state (site.added state)
+    rw [← site.addInstruction_exec base state]
+    exact step_loaded bound site.decoded.1 pc loaded running
+  have second := step_loaded (base := base) (state := added)
+    (by cases site <;> decide : site.offset + 4 < 2 ^ 64) site.decoded.2 addedPC
+    (addedMemory.symm ▸ loaded) addedRunning
+  let after := (program base).evalInst site.branchInstruction added
+  have carry : added.pstate.c =
+      decide (2 ^ 64 ≤ (state.readReg64 site.leftRegister).toNat + (site.right state).toNat) :=
+    unsigned_add_carry (state.readReg64 site.leftRegister) (site.right state)
+  refine ⟨after, .step first (.step second (.refl _)), ?_⟩
+  unfold after CarrySite.branchInstruction Arm64.Program.evalInst Arm64.execInstWithSvc
+  simp only [Arm64.ConditionHolds, carry, decide_eq_true_eq]
+  split
+  · have relation :
+        (added.setPC (added.pc + site.displacement)).mem = added.mem ∧
+        (added.setPC (added.pc + site.displacement)).status = added.status ∧
+        (added.setPC (added.pc + site.displacement)).pc = added.pc + site.displacement := by
+      cases added
+      exact ⟨rfl, rfl, rfl⟩
+    refine ⟨relation.1.trans addedMemory, relation.2.1.trans addedRunning, ?_⟩
+    rw [relation.2.2, addedPC, BitVec.add_assoc, site.branch_target]
+  · have relation : added.advancePC.mem = added.mem ∧ added.advancePC.status = added.status ∧
+        added.advancePC.pc = added.pc + 4 := by
+      cases added
+      exact ⟨rfl, rfl, rfl⟩
+    refine ⟨relation.1.trans addedMemory, relation.2.1.trans addedRunning, ?_⟩
+    rw [relation.2.2, addedPC, BitVec.add_assoc]
+    change base + (BitVec.ofNat 64 (site.offset + 4) + BitVec.ofNat 64 4) = _
+    rw [← BitVec.ofNat_add]
+
+end Rlp.ARM64
