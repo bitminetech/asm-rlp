@@ -3,6 +3,7 @@ import RlpProofs.ARM64.EncodeListSearch
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
 
+set_option maxRecDepth 8192 in
 /-- The failed candidate test increases the live candidate width by one
 and jumps back to the native width-inference loop head. -/
 theorem encode_list_advance {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}

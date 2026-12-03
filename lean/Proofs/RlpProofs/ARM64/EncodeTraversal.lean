@@ -1,4 +1,5 @@
 import RlpProofs.ARM64.EncodeRecordLoad
+import RlpProofs.ARM64.MeasureScratch
 import RlpProofs.EncodedPrefix
 
 namespace Rlp.ARM64

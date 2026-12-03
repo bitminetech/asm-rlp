@@ -1,0 +1,110 @@
+import RlpProofs.ARM64.EncodeListAdvance
+
+namespace Rlp.ARM64
+open Rlp.Reference Crypto.ARM64.Imported EthLib.Base.ByteOrder
+
+set_option maxRecDepth 16384 in
+/-- The actual bounded search recovers both the byte width and payload
+length of the canonical long-list header from the measured total. -/
+theorem encode_list_infer {P : Addr → Prop} {base ret : Addr} {s : Arm64.State} {payload guess : Nat}
+    (long : 56 ≤ payload) (totalFit : prefixSize payload + payload < wordLimit)
+    (positive : 0 < guess) (within : guess ≤ byteLength payload)
+    (total : s.readReg64 .x4 = BitVec.ofNat 64 (prefixSize payload + payload))
+    (guessed : s.readReg64 .x5 = BitVec.ofNat 64 guess)
+    (pc : s.pc = base + 0x4bc#64) (mapped : (program base).CodeLoaded s.mem)
+    (live : s.status = .Running) (code : CodeProtected P base) :
+    ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length ≤ 9*(byteLength payload-guess+1) ∧
+      after.pc = base + 0x4e0#64 ∧ after.mem = s.mem ∧ after.status = .Running ∧
+      after.readReg64 .x5 = BitVec.ofNat 64 (byteLength payload) ∧
+      after.readReg64 .x6 = BitVec.ofNat 64 payload := by
+  let length := prefixSize payload + payload
+  have payloadFit : payload < wordLimit := by omega
+  have limit : byteLength payload ≤ 8 := byteLength_le_of_lt (show payload < 256^8 from payloadFit)
+  let one := (s.writeReg64 .x6 (s.readReg64 .x4 - 1#64)).advancePC
+  let candidate := (one.writeReg64 .x6 (s.readReg64 .x4 - 1#64 - s.readReg64 .x5)).advancePC
+  let next := if s.readReg64 .x5 = 8#64 then base + 0x4e0#64 else base + 0x4cc#64
+  let checked := (comparedState candidate 5 (.imm 8)).setPC next
+  have check := encode_list_candidate (ret := ret) pc mapped live code
+  obtain ⟨checkTrace, checks, count, afterCheck, sameMem, active, gotCandidate⟩ := check
+  have atNext : checked.pc = next := afterCheck
+  have loaded : (program base).CodeLoaded checked.mem := sameMem.symm ▸ mapped
+  have running : checked.status = .Running := active
+  have candidateNat : checked.readReg64 .x6 = BitVec.ofNat 64 (length - 1 - guess) := by
+    change checked.readReg64 .x6 = _
+    calc
+      _ = s.readReg64 .x4 - 1#64 - s.readReg64 .x5 := gotCandidate
+      _ = _ := by rw [total, guessed]; exact encode_list_candidate_word long payloadFit within
+  have checkedTotal : checked.readReg64 .x4 = BitVec.ofNat 64 length := by
+    change candidate.readReg64 .x4 = _
+    simpa [candidate, one, Arm64.Reg.x4, Arm64.Reg.x6] using total
+  have checkedGuess : checked.readReg64 .x5 = BitVec.ofNat 64 guess := by
+    change candidate.readReg64 .x5 = _
+    simpa [candidate, one, Arm64.Reg.x5, Arm64.Reg.x6] using guessed
+  have atLimit : s.readReg64 .x5 = 8#64 ↔ guess = 8 := by
+    rw [guessed, ← BitVec.toNat_inj, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+    rfl
+  by_cases full : guess = 8
+  · have accepted := encode_list_candidate_exact long payloadFit within (.inl (by omega))
+    have pcTerminal : checked.pc = base + 0x4e0#64 := by rw [atNext, next, if_pos (atLimit.mpr full)]
+    exact ⟨checked, checkTrace, checks, by omega, pcTerminal, sameMem, running,
+      accepted.1 ▸ checkedGuess, accepted.2 ▸ candidateNat⟩
+  · have notFull : guess < 8 := by omega
+    have atCheckFit : checked.pc = base + 0x4cc#64 := by
+      rw [atNext, next, if_neg (fun h => full (atLimit.mp h))]
+    have fit := encode_list_fits (s := checked) (ret := ret) notFull checkedGuess atCheckFit
+      loaded running code
+    let shifted := (checked.writeReg64 .x7 (BitVec.ofNat 64 (8*guess))).advancePC
+    let tested := (shifted.writeReg64 .x7 (checked.readReg64 .x6 >>> (8*guess))).advancePC
+    have candidateValue : (checked.readReg64 .x6).toNat = length - 1 - guess := by
+      rw [candidateNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by
+        change length < 2^64 at totalFit
+        omega)]
+    have unchangedTotal (target : Addr) :
+        (tested.setPC target).readReg64 .x4 = BitVec.ofNat 64 length := by
+      change tested.readReg64 .x4 = _
+      simpa [tested, shifted, Arm64.Reg.x4, Arm64.Reg.x7] using checkedTotal
+    have unchangedGuess (target : Addr) :
+        (tested.setPC target).readReg64 .x5 = BitVec.ofNat 64 guess := by
+      change tested.readReg64 .x5 = _
+      simpa [tested, shifted, Arm64.Reg.x5, Arm64.Reg.x7] using checkedGuess
+    have unchangedCandidate (target : Addr) :
+        (tested.setPC target).readReg64 .x6 = BitVec.ofNat 64 (length - 1 - guess) := by
+      change tested.readReg64 .x6 = _
+      simpa [tested, shifted, Arm64.Reg.x6, Arm64.Reg.x7] using candidateNat
+    rw [candidateValue] at fit
+    by_cases small : length - 1 - guess < 256^guess
+    · rw [if_pos small] at fit
+      have accepted := encode_list_candidate_exact long payloadFit within (.inr small)
+      let finished := tested.setPC (base + 0x4e0#64)
+      refine ⟨finished, _, checks.append fit, ?_, rfl, sameMem, running,
+        accepted.1 ▸ unchangedGuess _, accepted.2 ▸ unchangedCandidate _⟩
+      simp only [List.length_append, count, List.length_cons, List.length_nil]
+      omega
+    · rw [if_neg small] at fit
+      let rejecting := tested.setPC (base + 0x4d8#64)
+      have strict : guess < byteLength payload := by
+        by_contra! stop
+        have same : guess = byteLength payload := by omega
+        have hit := (encode_list_candidate_iff long payloadFit within).mpr same
+        exact hit.elim (fun good => by omega) small
+      let grown := rejecting.writeReg64 .x5 (rejecting.readReg64 .x5 + 1#64)
+      let again := grown.setPC (base + 0x4bc#64)
+      obtain ⟨advance, wider, stillTotal⟩ :=
+        encode_list_advance (s := rejecting) (ret := ret) rfl loaded running code
+      have nextGuess : again.readReg64 .x5 = BitVec.ofNat 64 (guess+1) := by
+        change again.readReg64 .x5 = _
+        rw [wider, unchangedGuess, BitVec.ofNat_add]
+        rfl
+      have nextTotal : again.readReg64 .x4 = BitVec.ofNat 64 length :=
+        stillTotal.trans (unchangedTotal _)
+      obtain ⟨finished, tail, remainder, steps, done, same, finalLive, width, rawPayload⟩ :=
+        encode_list_infer (s := again) (guess := guess+1) long totalFit (by omega) (by omega)
+          nextTotal nextGuess rfl loaded running code
+      refine ⟨finished, _, ((checks.append fit).append advance).append remainder, ?_,
+        done, same.trans sameMem, finalLive, width, rawPayload⟩
+      simp only [List.length_append, count, List.length_cons, List.length_nil]
+      omega
+termination_by byteLength payload - guess
+decreasing_by omega
+
+end Rlp.ARM64

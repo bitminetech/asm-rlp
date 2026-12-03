@@ -80,7 +80,6 @@ theorem encode_saved_arguments (base : Addr) (s : Arm64.State) :
   simp (config := {decide := true}) [executeFragment, encodeSaveArguments, copyArg,
     Arm64.Program.evalInst, Arm64.execInstWithSvc, Arm64.evalLogical, Arm64.shiftVal,
     Arm64.shift64, Arm64.State.readReg, Arm64.State.writeReg, Arm64.Reg.x0, Arm64.Reg.x1,
-    Arm64.Reg.x2, Arm64.Reg.x3, Arm64.Reg.x19, Arm64.Reg.x20, Arm64.Reg.x21, Arm64.Reg.x22] <;>
-    exact ⟨rfl, rfl, rfl⟩
+    Arm64.Reg.x2, Arm64.Reg.x3, Arm64.Reg.x19, Arm64.Reg.x20, Arm64.Reg.x21, Arm64.Reg.x22] <;> rfl
 
 end Rlp.ARM64
