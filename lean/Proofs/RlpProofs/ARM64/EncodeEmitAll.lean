@@ -55,7 +55,8 @@ theorem encode_emit_all {P : Addr → Prop} {base ret : Addr} {items data scratc
   obtain ⟨tail, publish, tailCount, status, memory, active, epilogue, exitEvents⟩ :=
     EncodeExitGate.success.retire (ret := ret) done loaded live code
   let after := (endLoop.writeReg64 .x0 (BitVec.ofNat 64 Status.ok.code)).setPC (base+0x518#64)
-  have mapped : (program base).CodeLoaded after.mem := memory.symm ▸ loaded
+  have finalMem : after.mem = endLoop.mem := memory
+  have mapped : (program base).CodeLoaded after.mem := finalMem.symm ▸ loaded
   have ok : after.readReg64 .x0 = 0#64 := status
   have exact : (Call.encode items data scratch out itemsOffset dataOffset records bytes).resultAt
       (machineMemory after) (after.readReg64 .x0).toNat := by
@@ -75,12 +76,12 @@ theorem encode_emit_all {P : Addr → Prop} {base ret : Addr} {items data scratc
   · simp only [List.length_append, tailCount, Nat.sub_zero] at *
     omega
   · intro a outside
-    rw [memory]
+    rw [finalMem]
     apply output.retained
     intro lane fits
     exact outside lane (by rwa [rootSize] at fits)
   · intro a n read
-    rw [memory]
+    rw [finalMem]
     exact readable a n read
   · simp only [encodeForwardEvents, traversalEvents, exitEvents, stack, Nat.sub_zero]
 

@@ -90,7 +90,7 @@ theorem encode_access_trace
   have reverse : AccessTrace Read (wrapperWritable call p.stack) [] middle :=
     measureAccess.mono (fun a h => h.elim Or.inl (fun hdr => .inr (.inl hdr)))
       (fun a h => .inr ⟨scratch, by simp [call,Call.mutableRegions], h⟩)
-  have partial : AccessTrace Read (wrapperWritable call p.stack) [] (begin ++ middle) :=
+  have beforeBody : AccessTrace Read (wrapperWritable call p.stack) [] (begin ++ middle) :=
     first.append (reverse.prior_mono (by simp))
   let prior := ((begin ++ middle).flatMap (·.writes)) ++ []
   have initialized (reached : ¬(scratch.bytes < scratchSize records.size ∨ wordLimit ≤ subtreeLength records bytes 0))
@@ -107,11 +107,11 @@ theorem encode_access_trace
     rw [cutoff]
     exact ⟨i, Nat.zero_le _, inside, lane, bound, loc⟩
   have writes := encode_body_writes (base:=p.code.base) (sp:=frame)
-    (items:=items) (data:=data) (itemsOffset:=itemsOffset) (dataOffset:=dataOffset) wf entry.2.1.2.1
+    (items:=items) (data:=data) (scratch:=scratch) (itemsOffset:=itemsOffset) (dataOffset:=dataOffset) wf entry.2.1.2.1
   have forward : AccessTrace Read (wrapperWritable call p.stack) prior body :=
     .of_bounds (encode_body_reads entry.2.1 initialized)
       (fun event member addr store => .inr ⟨output, by simp [call,Call.mutableRegions], (writes event member addr store).1⟩)
-  have full := partial.append forward
+  have full := beforeBody.append forward
   have exit := encode_exit_access call p.code.base state.sp p.stack
     ((((begin ++ middle) ++ body).flatMap (·.writes)) ++ []) (by
       intro a member

@@ -34,7 +34,7 @@ theorem encode_disclosures
   have outApart := (List.pairwise_cons.mp (List.pairwise_cons.mp pairwise).2).1 output (by simp)
   have entryStores := encode_entry_writes_stack p.code.base state.sp p.stack stackValid size
   have bodyStores := encode_body_writes (base:=p.code.base) (sp:=p.stack.base)
-    (items:=items) (data:=data) (itemsOffset:=itemsOffset) (dataOffset:=dataOffset) wf outputAt.1
+    (items:=items) (data:=data) (scratch:=scratch) (itemsOffset:=itemsOffset) (dataOffset:=dataOffset) wf outputAt.1
   have exitStores : WritesTo (encodeExitEvents p.code.base p.stack.base) (fun _ => False) :=
     .of_flatMap (by rfl : (encodeExitEvents p.code.base p.stack.base).flatMap (·.writes) = []) (by simp)
   have capacity (a : Addr) (wrote : a ∈ middle.flatMap (·.writes)) :
