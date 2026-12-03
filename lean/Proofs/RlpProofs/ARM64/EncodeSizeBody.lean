@@ -116,7 +116,7 @@ theorem encode_size_write_result {P : Addr → Prop} {base ret out : Addr} {size
 
   · simp [encodeSizeStore, observation, inst, dataAccesses, Arm64.evalAddrMode,
       Arm64.MemWidth.bytes, pointer, pc, measureEvent, timingInputs]
-    rfl
+    exact ⟨rfl, rfl⟩
 
 set_option maxRecDepth 16384 in
 /-- The native size-overflow branch writes status seven, leaves the output

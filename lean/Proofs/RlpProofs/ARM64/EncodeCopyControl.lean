@@ -59,7 +59,6 @@ theorem EncodeCopyWidth.repeat_pair (kind : EncodeCopyWidth)
       kind.back_edges.1 pc mapped live code
   have next : before.pc = base + BitVec.ofNat 64 (kind.offset + 12) := by
     simp [before, reduced, pc, BitVec.ofNat_add, BitVec.add_assoc]
-    cases kind <;> rfl
   have second := unconditional_branch (s := before) (ret := ret) kind.loopDisplacement
     (by rw [imageBytes_eq]; cases kind <;> decide) kind.back_edges.2 next (by exact mapped) (by exact live) code
   have dest : before.pc + kind.loopDisplacement = base + BitVec.ofNat 64 kind.loopHead := by

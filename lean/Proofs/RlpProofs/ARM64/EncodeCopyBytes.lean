@@ -8,8 +8,8 @@ private theorem read64_byte (memory : Arm64.Memory) (source : Addr) (lane : Fin 
     (memory.read64 source).extractLsb' (8 * lane.val) 8 =
       memory.read8 (source + BitVec.ofNat 64 lane.val) := by
   obtain ⟨k, bound⟩ := lane
-  interval_cases k <;> simp [Arm64.Memory.read64, BitVec.extractLsb'_append_eq_of_le,
-    BitVec.extractLsb'_append_eq_of_add_le]
+  interval_cases k <;> simp (disch := decide) [Arm64.Memory.read64,
+    BitVec.extractLsb'_append_eq_of_le, BitVec.extractLsb'_append_eq_of_add_le, BitVec.extractLsb'_eq_self]
 
 /-- At each emitted lane the physical load and store reproduce the original
 input byte, including all eight little-endian lanes of a word transfer. -/

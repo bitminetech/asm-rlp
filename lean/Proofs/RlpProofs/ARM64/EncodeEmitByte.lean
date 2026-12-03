@@ -45,8 +45,11 @@ theorem encode_emit_byte {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
   have one := ProtectedRetirement.of_step bound decoded pc loaded running (by exact running)
     physical rfl (fetch_protected code inside pc) access
   have event : observation inst s = encodeByteEvent s.pc s.sp dst := by
-    simp [inst, encodeByteEvent, observation, measureEvent, measureByteRange, byteAddresses,
+    simp [inst, encodeByteEvent, observation, measureEvent, measureByteRange,
       dataAccesses, Arm64.evalAddrMode, Arm64.MemWidth.bytes, timingInputs, dst]
+    refine ⟨rfl, ?_⟩
+    change [s.readReg64 .x11 + 0#64] = [s.readReg64 .x11]
+    rw [BitVec.add_zero]
   have path : ProtectedPrefix P base ret s [observation inst s] after := .next one rfl (.empty _)
   refine ⟨event ▸ path, ?_, ?_⟩
   · exact codeLoaded_writeSized (prog := program base) loaded .B8 dst reg writable
