@@ -41,3 +41,4 @@ import RlpProofs.ARM64.DecodeScanEmit
 import RlpProofs.ARM64.DecodePublicOutput
 import RlpProofs.ARM64.DecodeEqual
 import RlpProofs.ARM64.EncodeSizeEqual
+import RlpProofs.ARM64.EncodeEqual
