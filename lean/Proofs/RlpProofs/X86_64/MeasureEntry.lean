@@ -6,6 +6,30 @@ namespace Rlp.X86_64
 
 open X86 Crypto.Baseline Rlp.Layout Rlp.Reference
 
+/-- Internal measure entry. The linked caller can save a return RIP within
+the shared image while preserving the same ABI, disjoint memory, and grants. -/
+structure MeasureCoreEntry (call : Call) (place : Rlp.Baseline.Placement) (authority : Authority)
+    (state : Cpu) : Prop where
+  input : call.valid (memory state)
+  codeValid : place.code.Valid
+  stackValid : place.stack.Valid
+  linkValid : place.callerLink.Valid
+  linkInStack : ∀ a, place.callerLink.Contains a → place.stack.Contains a
+  separated : Separated (place.code :: call.inputs) (place.stack :: call.mutableRegions)
+  fetch : ∀ a, place.code.Contains a → authority.executable a
+  read : ∀ a, call.inputReadable a ∨ call.headerReadable a ∨ place.stack.Contains a → authority.readable a
+  write : ∀ a, place.stack.Contains a ∨ (∃ w ∈ call.mutableRegions, w.Contains a) →
+    authority.readable a ∧ authority.writable a
+  native : EntryState call place state
+
+theorem MeasureCoreEntry.of_entry {call : Call} {place : Rlp.Baseline.Placement}
+    {authority : Authority} {state : Cpu}
+    (entry : Rlp.Baseline.Entry target .measure call place authority state) :
+    MeasureCoreEntry call place authority state := by
+  obtain ⟨_, valid, placement, _, native⟩ := entry
+  obtain ⟨code, stack, link, _, contained, separated, fetch, read, write⟩ := placement
+  exact ⟨valid, code, stack, link, contained, separated, fetch, read, write, native⟩
+
 theorem permits_of_lanes (authority : Authority) (kind : AccessKind) (base : Val) (count : Nat)
     (lanes : ∀ i < count, match kind with
       | .fetch => authority.executable (base + BitVec.ofNat 64 i)
@@ -51,11 +75,11 @@ private theorem refusal_widen {place : Rlp.Baseline.Placement} {call : Call} {au
 /-- The admitted ABI entry establishes all grants for the sequential
 insufficient-scratch execution. The native result agrees with the portable
 reference, and the entire memory is unchanged. -/
-theorem measure_insufficient_entry
+theorem measure_insufficient_core
     {items data scratch : Region} {itemsOffset dataOffset : Nat}
     {records : Array Record} {bytes : ByteArray}
     {place : Rlp.Baseline.Placement} {authority : Authority} {state : Cpu}
-    (entry : Rlp.Baseline.Entry target .measure
+    (entry : MeasureCoreEntry
       (.measure items data scratch itemsOffset dataOffset records bytes) place authority state)
     (insufficient : scratch.bytes < scratchSize records.size) :
     ∃ out trace, runUntilReturn place.code.base (permits authority) sequential 10 0 0 state =
@@ -69,14 +93,13 @@ theorem measure_insufficient_entry
         itemsOffset dataOffset scratch.bytes records bytes := by
   let call := Call.measure items data scratch itemsOffset dataOffset records bytes
   let limited := refusalAuthority place call authority
-  obtain ⟨_, layout, placement, _, native⟩ := entry
+  obtain ⟨layout, codeValid, _, linkValid, linkWithin, _, mayExecute, mayRead, _, native⟩ := entry
   obtain ⟨itemsLayout, dataLayout, _, scratchLayout⟩ := layout
   obtain ⟨itemsSized, offsetLower, _, itemsSpace, _, itemsCount⟩ := itemsLayout.1
   obtain ⟨dataSized, dataOffsetLower, _, dataSpace, _, _⟩ := dataLayout.1
   obtain ⟨itemsValid, _, _, itemsHeaderSize⟩ := itemsSized
   obtain ⟨dataValid, _, _, _⟩ := dataSized
   obtain ⟨scratchValid, _, scratchLower, scratchSizeWord⟩ := scratchLayout
-  obtain ⟨codeValid, _, linkValid, _, linkWithin, _, mayExecute, mayRead, _⟩ := placement
   have args : state.regs.get .rdi = items.base ∧ state.regs.get .rsi = data.base ∧
       state.regs.get .rdx = scratch.base := by
     have supplied := native.arguments
@@ -176,6 +199,24 @@ theorem measure_insufficient_entry
     exact statusOne
   · rw [observedShape, args.1, args.2.1, args.2.2, measureCallShape, if_pos insufficient, List.append_assoc]
     rfl
+
+theorem measure_insufficient_entry
+    {items data scratch : Region} {itemsOffset dataOffset : Nat}
+    {records : Array Record} {bytes : ByteArray}
+    {place : Rlp.Baseline.Placement} {authority : Authority} {state : Cpu}
+    (entry : Rlp.Baseline.Entry target .measure
+      (.measure items data scratch itemsOffset dataOffset records bytes) place authority state)
+    (insufficient : scratch.bytes < scratchSize records.size) :
+    ∃ out trace, runUntilReturn place.code.base (permits authority) sequential 10 0 0 state =
+      some (out, trace) ∧
+      (Call.measure items data scratch itemsOffset dataOffset records bytes).resultAt (memory out) (status out) ∧
+      out.regs.get .rsp = state.regs.get .rsp + 8 ∧ out.rip = place.returnAddress ∧
+      out.mem = state.mem ∧ out.ms = none ∧ trace.length = 10 ∧
+      (∀ event ∈ trace, event.accesses.all (permits (refusalAuthority place
+        (.measure items data scratch itemsOffset dataOffset records bytes) authority)) = true) ∧
+      traceShape trace = measureCallShape place.code.base items.base data.base scratch.base (state.regs.get .rsp)
+        itemsOffset dataOffset scratch.bytes records bytes :=
+  measure_insufficient_core (MeasureCoreEntry.of_entry entry) insufficient
 
 private theorem refusal_trace_initialized {p : Rlp.Baseline.Placement} {c : Call} {a : Authority}
     {events : List Event}
