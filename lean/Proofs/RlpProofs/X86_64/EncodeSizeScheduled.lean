@@ -33,17 +33,20 @@ theorem encode_size_scheduled
       (∀ address, place.code.Contains address → memory final address = memory before address) ∧
       trace.length ≤ call.instructionBound ∧
       trace = (encodeSizeTrace place.code.base (before.regs.get .rsp) items.base data.base scratch.base
-        output.base itemOffset dataOffset scratch.bytes records bytes).map Event.public := by
+        output.base itemOffset dataOffset scratch.bytes records bytes).map Event.public ∧
+      ∃ raw, trace = raw.map Event.public ∧ EncodeSizeTraceFacts call place raw := by
   let call := Call.encodeSize items data scratch output itemOffset dataOffset records bytes
   let localAuthority := restrictAuthority authority (place.footprint call)
-  obtain ⟨serial, raw, run, fields, traceEq⟩ := encode_size_serial (entry_restrict entry)
+  obtain ⟨serial, raw, run, fields, traceEq, facts⟩ := encode_size_serial (entry_restrict entry)
   have idle : target.run place localAuthority (fun _ m => m)
       call.instructionBound before = some (serial, raw.map Event.public) := by
     change scheduledRun place localAuthority (fun _ m => m) call.instructionBound before = _
     rw [scheduledRun_idle, run]
     rfl
   obtain ⟨final, actual, agree⟩ := scheduled_transfer (p := place) (c := call) allowed idle
-  have registers : serial.regs = final.regs := congrArg Cpu.regs agree.1
+  have registers : serial.regs = final.regs := by
+    have eq := congrArg Cpu.regs agree.1
+    exact eq
   have statusEq : status serial = status final :=
     congrArg (fun regs : Regs => (regs.get .rax).toNat) registers
   have preserves (r : Region) (member : r ∈ place.code :: call.inputs) (addr : Val)
@@ -58,7 +61,7 @@ theorem encode_size_scheduled
     · exact fun overlap => sep.2 place.stack (by simp) r member addr ⟨overlap, inside⟩
     · exact fun overlap => sep.2 scratch (by simp [Call.mutableRegions]) r member addr ⟨overlap, inside⟩
     · exact fun overlap => sep.2 output (by simp [Call.mutableRegions]) r member addr ⟨overlap, inside⟩
-  refine ⟨final, raw.map Event.public, serial, actual, fields, agree, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨final, raw.map Event.public, serial, actual, fields, agree, ?_, ?_, ?_, ?_, ?_, ?_, ⟨raw, rfl, facts⟩⟩
   · exact ⟨(congrArg Cpu.rip agree.1).symm.trans fields.rip,
       (congrArg (Regs.get · .rsp) registers).symm.trans fields.rsp,
       (fun r member => (congrArg (Regs.get · r) registers).symm.trans (fields.abi r member)),
@@ -68,7 +71,8 @@ theorem encode_size_scheduled
   · rw [← statusEq]
     apply Call.resultAt_transport entry.2.1 fields.result
     intro region member address inside
-    exact agree.2 address ⟨region, by simp [member], inside⟩
+    have localMember : region ∈ call.mutableRegions := member
+    exact agree.2 address ⟨region, by simp [localMember], inside⟩
   · exact fun r member => preserves r (List.mem_cons_of_mem _ member)
   · exact preserves place.code (by simp)
   · rw [List.length_map]
@@ -82,7 +86,7 @@ theorem encode_size_frame_field :
       memory final address = memory s address := by
   intro c p a s entry final trace actual address noStack noWrite
   obtain ⟨items, data, scratch, output, io, doff, records, bytes, rfl⟩ := encode_size_call_cases entry.1
-  obtain ⟨native, raw, run, fields, _⟩ := encode_size_serial entry
+  obtain ⟨native, raw, run, fields, _, _⟩ := encode_size_serial entry
   change scheduledRun p a (fun _ m => m) _ s = _ at actual
   rw [scheduledRun_idle, run] at actual
   have same : native = final := congrArg Prod.fst (Option.some.inj actual)

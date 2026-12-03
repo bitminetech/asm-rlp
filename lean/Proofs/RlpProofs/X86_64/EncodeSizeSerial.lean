@@ -1,4 +1,4 @@
-import RlpProofs.X86_64.EncodeSizeFinish
+import RlpProofs.X86_64.EncodeSizeSliceFacts
 import RlpProofs.WorkBound
 
 namespace Rlp.X86_64
@@ -27,7 +27,7 @@ def encodeSizeContinuationTrace (base sp scratch output : Val)
     (records : Array Record) (bytes : ByteArray) (capacity : Nat) : List Event :=
   match rlp_measure records bytes capacity with
   | .error _ => encodeSizeStatusTrace base sp ++ encodeSizeReturnTrace base sp
-  | .ok sizes => encodeSizeSuccessTrace base sp scratch output sizes[0]?.getD 0
+  | .ok sizes => encodeSizeSuccessTrace base sp scratch output (sizes[0]?.getD 0)
 
 def encodeSizeTrace (base sp items data scratch output : Val)
     (itemOffset dataOffset capacity : Nat) (records : Array Record) (bytes : ByteArray) : List Event :=
@@ -63,7 +63,7 @@ theorem encode_size_serial
       call.instructionBound 0 0 before = some (out, trace) ∧
       EncodeSizeExit call place before out scratch output records bytes ∧
       trace = encodeSizeTrace place.code.base (before.regs.get .rsp) items.base data.base scratch.base
-        output.base itemOffset dataOffset scratch.bytes records bytes := by
+        output.base itemOffset dataOffset scratch.bytes records bytes ∧ EncodeSizeTraceFacts call place trace := by
   let call := Call.encodeSize items data scratch output itemOffset dataOffset records bytes
   let sp := before.regs.get .rsp
   let base := place.code.base
@@ -71,15 +71,19 @@ theorem encode_size_serial
     itemOffset dataOffset scratch.bytes records bytes).map (stackEvent (sp - 32))
   let suffix := encodeSizeContinuationTrace base (sp - 24) scratch.base output.base records bytes scratch.bytes
   let post := fun out : Cpu => fun trace : List Event =>
-    EncodeSizeExit call place before out scratch output records bytes ∧ trace = inner ++ suffix
+    EncodeSizeExit call place before out scratch output records bytes ∧ trace = inner ++ suffix ∧
+      EncodeSizeTraceFacts call place (encodeSizePrologueTrace base sp ++ trace)
   obtain ⟨⟨_, _, wf, _⟩, outputValid, _, outputBytes⟩ := entry.2.1
   obtain ⟨_, _, _, _, _, separated, _, _, write⟩ := entry.2.2.1
+  have cursor : before.regs.get .rsp - 24 = place.stack.base + 8 := by
+    rw [encode_size_stack_pointer entry, BitVec.sub_eq_add_neg, BitVec.add_assoc]
+    exact congrArg (place.stack.base + ·) (show (32 : Val) + -24 = 8 by decide +kernel)
   have args : before.regs.get .rdi = items.base ∧ before.regs.get .rsi = data.base ∧
       before.regs.get .rdx = scratch.base ∧ before.regs.get .rcx = output.base := by
     simpa [Call.argumentPointers] using entry.2.2.2.2.arguments
   obtain ⟨out, start, tail, _, whole, fields, headEq⟩ :=
     encode_size_attach (post := post) (fuel := 11) entry (by
-      intro measured trace result pc stack live df rbxs rbps abi frame suffixWords scratchFrame initialized shape
+      intro measured trace result pc stack live df rbxs rbps abi frame suffixWords scratchFrame initialized siteFacts shape
       have rbx : measured.regs.get .rbx = scratch.base := rbxs.trans args.2.2.1
       have rbp : measured.regs.get .rbp = output.base := rbps.trans args.2.2.2
       obtain ⟨loaded, saved⟩ := encode_size_measure_frame entry frame
@@ -107,7 +111,7 @@ theorem encode_size_serial
           encode_size_after_failure (6 + trace.length) entry pc live loaded fails stack saved
         have resultStatus : status out = err.code :=
           (congrArg BitVec.toNat (same .rax (by decide) (by decide) (by decide))).trans measureStatus
-        refine ⟨out, suffixTrace, runUntilReturn_moreFuel _ _ _ run 5, ?_, ?_⟩
+        refine ⟨out, suffixTrace, runUntilReturn_moreFuel _ _ _ run 5, ?_, ?_, ?_⟩
         · refine ⟨?_, rip, sp, living, direction.trans df, ?_, ?_, ?_, ?_, ?_⟩
           · simpa [call, Call.resultAt, sizeError] using resultStatus
           · intro r member
@@ -133,6 +137,13 @@ theorem encode_size_serial
         · rw [shape, observed]
           unfold suffix encodeSizeContinuationTrace
           rw [hm]
+        · rw [observed]
+          apply encode_size_slice_facts entry shape initialized siteFacts
+          · intro a member
+            exact (encode_size_failure_reads_ready entry a member).imp_right Or.inl
+          · exact fun _ => encode_size_failure_sites _ _
+          · rw [cursor]
+            exact wrapper_failure_stack _ entry.2.2.2.1 entry.2.2.1.2.1
       | ok sizes =>
         have successFields : status measured = 0 ∧ LengthsAt (memory measured) scratch sizes := by
           simpa [Call.resultAt, hm] using result
@@ -147,18 +158,19 @@ theorem encode_size_serial
           exact successFields.2.2.2 ⟨0, someSizes⟩
         have zero : measured.regs.get .rax = 0 :=
           BitVec.eq_of_toNat_eq successFields.1
+        have rootLane (lane : Nat) (inside : lane < 8) :
+            scratch.Contains (scratch.base + 8 + BitVec.ofNat 64 lane) := by
+          change scratch.Contains (scratch.base + BitVec.ofNat 64 8 + BitVec.ofNat 64 lane)
+          rw [BitVec.add_assoc, ← BitVec.ofNat_add]
+          have enough := successFields.2.2.1
+          apply code_address successFields.2.1.1
+          unfold scratchSize at enough
+          omega
         have reads : permits authority ⟨.read, measured.regs.get .rbx + 8, 8⟩ = true := by
           rw [rbx]
           apply permits_of_lanes
           intro lane inside
-          change authority.readable (scratch.base + BitVec.ofNat 64 8 + BitVec.ofNat 64 lane)
-          rw [BitVec.add_assoc, ← BitVec.ofNat_add]
-          have sized := successFields.2.1.1
-          have enough := successFields.2.2.1
-          have byte := code_address sized (offset := 8 + lane) (by
-            unfold scratchSize at enough
-            omega)
-          exact (write _ (.inr ⟨scratch, by simp [Call.mutableRegions], byte⟩)).1
+          exact (write _ (.inr ⟨scratch, by simp [Call.mutableRegions], rootLane lane inside⟩)).1
         have outputLane (lane : Nat) (inside : lane < 8) :
             output.Contains (measured.regs.get .rbp + BitVec.ofNat 64 lane) := by
           rw [rbp]
@@ -180,7 +192,7 @@ theorem encode_size_serial
         have ref := encode_size_of_measure_ok hm
         change rlp_encode_size records bytes scratch.bytes =
           (if wordLimit ≤ root + 24 then .error .lengthOverflow else .ok (root + 24)) at ref
-        refine ⟨out, suffixTrace, run, ?_, ?_⟩
+        refine ⟨out, suffixTrace, run, ?_, ?_, ?_⟩
         · have resultScratch (a : Val) (inside : scratch.Contains a) :
               out.mem.read a = measured.mem.read a := by
             by_cases overflow : wordLimit ≤ root + 24
@@ -225,14 +237,14 @@ theorem encode_size_serial
           · intro i written
             have word := suffixWords i written
             refine ⟨word.1, fun lane => ?_⟩
-            have extends : 8 + 8 * i.val + lane.val < scratch.bytes := by
+            have spans : 8 + 8 * i.val + lane.val < scratch.bytes := by
               have enough := successFields.2.2.1
               have eq := lengths_size records bytes
               have bound := i.isLt
               have laneBound := lane.isLt
               unfold scratchSize at enough
               omega
-            rw [resultScratch _ (code_address successFields.2.1.1 extends)]
+            rw [resultScratch _ (code_address successFields.2.1.1 spans)]
             exact word.2 lane
           · intro a inside unwritten
             exact (resultScratch a inside).trans (scratchFrame a inside unwritten)
@@ -245,7 +257,23 @@ theorem encode_size_serial
               exact False.elim (nonzero (congrArg BitVec.toNat finish.1))
         · rw [shape, observed, rbx, rbp]
           unfold suffix encodeSizeContinuationTrace
-          rw [hm])
+          rw [hm]
+        · rw [observed, rbx, rbp]
+          apply encode_size_slice_facts entry shape initialized siteFacts
+          · intro a member
+            apply encode_size_success_reads_ready entry _ a member
+            rw [shape]
+            exact encode_size_measured_root_written _ _ _ _ _ _ _ _ wf hm
+          · exact fun _ => encode_size_success_sites _ _ _ _ _
+          · rw [cursor]
+            apply wrapper_success_stack _ _ _ _ entry.2.2.2.1 entry.2.2.1.2.1
+            · intro a member inside
+              obtain ⟨i, index, rfl⟩ := List.mem_map.mp member
+              exact (List.pairwise_cons.mp separated.1).1 scratch (by simp [Call.mutableRegions]) _
+                ⟨inside, rootLane i (List.mem_range.mp index)⟩
+            · intro a member inside
+              obtain ⟨i, index, rfl⟩ := List.mem_map.mp member
+              exact outsideStack i (List.mem_range.mp index) (rbp.symm ▸ inside))
   have fuelBound : measureFragmentBudget records + 11 + 6 ≤ call.instructionBound := by
     have iterations := total_child_iterations wf
     change measureFragmentBudget records + 11 + 6 ≤ 2048 * (1 + records.size)
@@ -256,8 +284,10 @@ theorem encode_size_serial
   have complete := runUntilReturn_moreFuel _ _ _ whole
     (call.instructionBound - (measureFragmentBudget records + 11 + 6))
   rw [fuel] at complete
-  refine ⟨out, start ++ tail, complete, fields.1, ?_⟩
-  rw [headEq, fields.2]
-  rfl
+  refine ⟨out, start ++ tail, complete, fields.1, ?_, ?_⟩
+  · rw [headEq, fields.2.1]
+    rfl
+  · rw [headEq]
+    exact fields.2.2
 
 end Rlp.X86_64

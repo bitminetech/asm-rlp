@@ -4,18 +4,18 @@ namespace Rlp.X86_64
 
 open X86 Crypto.Baseline Rlp.Baseline Rlp.Layout Rlp.Reference
 
-private def WriteScope (p : Placement) (c : Call) (address : Val) : Prop :=
+def WriteScope (p : Placement) (c : Call) (address : Val) : Prop :=
   p.stack.Contains address ∨ ∃ w ∈ c.mutableRegions, w.Contains address
 
-private def ReadScope (p : Placement) (c : Call) (address : Val) : Prop :=
+def ReadScope (p : Placement) (c : Call) (address : Val) : Prop :=
   c.inputReadable address ∨ c.headerReadable address ∨ WriteScope p c address
 
-private def scopedAuthority (p : Placement) (c : Call) (a : Authority) : Authority where
+def scopedAuthority (p : Placement) (c : Call) (a : Authority) : Authority where
   executable address := a.executable address ∧ p.code.Contains address
   readable address := a.readable address ∧ ReadScope p c address
   writable address := a.writable address ∧ WriteScope p c address
 
-private theorem entry_scope {f : Function} {c : Call} {p : Placement} {a : Authority} {s : Cpu}
+theorem entry_scope {f : Function} {c : Call} {p : Placement} {a : Authority} {s : Cpu}
     (entry : Entry target f c p a s) : Entry target f c p (scopedAuthority p c a) s := by
   obtain ⟨kind, valid, place, stack, native⟩ := entry
   obtain ⟨code, frame, link, outside, linkInside, separate, exec, read, write⟩ := place
@@ -51,7 +51,7 @@ private theorem scope_widen {p : Placement} {c : Call} {a : Authority} {access :
   cases access with
   | mk kind _ _ => cases kind <;> exact covered.1
 
-private theorem scheduledRun_scope_widen {p : Placement} {c : Call} {a : Authority}
+theorem scheduledRun_scope_widen {p : Placement} {c : Call} {a : Authority}
     {s out : Cpu} {external : Nat → Memory → Memory} {fuel : Nat} {trace : List Rlp.Baseline.Event}
     (run : scheduledRun p (scopedAuthority p c a) external fuel s = some (out, trace)) :
     scheduledRun p a external fuel s = some (out, trace) := by
@@ -69,21 +69,21 @@ private theorem event_accesses (event : Event) (kind : AccessKind) (addr : Val)
   obtain ⟨member, matching⟩ := List.mem_filter.mp filtered
   exact ⟨access, member, decide_eq_true_eq.mp matching, atAddr⟩
 
-private theorem event_read_scope {p : Placement} {c : Call} {a : Authority} {event : Event}
+theorem event_read_scope {p : Placement} {c : Call} {a : Authority} {event : Event}
     (allowed : event.accesses.all (permits (scopedAuthority p c a)) = true) {addr : Val}
     (inside : addr ∈ event.public.reads) : a.readable addr ∧ ReadScope p c addr := by
   obtain ⟨access, member, kind, lane⟩ := event_accesses event .read addr inside
   have permission := permitted_lane (List.all_eq_true.mp allowed access member) addr lane
   rwa [kind] at permission
 
-private theorem event_write_scope {p : Placement} {c : Call} {a : Authority} {event : Event}
+theorem event_write_scope {p : Placement} {c : Call} {a : Authority} {event : Event}
     (allowed : event.accesses.all (permits (scopedAuthority p c a)) = true) {addr : Val}
     (inside : addr ∈ event.public.writes) : a.writable addr ∧ WriteScope p c addr := by
   obtain ⟨access, member, kind, lane⟩ := event_accesses event .write addr inside
   have permission := permitted_lane (List.all_eq_true.mp allowed access member) addr lane
   rwa [kind] at permission
 
-private theorem event_fetch_scope {p : Placement} {c : Call} {a : Authority} {event : Event}
+theorem event_fetch_scope {p : Placement} {c : Call} {a : Authority} {event : Event}
     (allowed : event.accesses.all (permits (scopedAuthority p c a)) = true) {addr : Val}
     (inside : addr ∈ event.public.fetched) : p.code.Contains addr ∧ a.executable addr := by
   obtain ⟨access, member, kind, lane⟩ := event_accesses event .fetch addr inside

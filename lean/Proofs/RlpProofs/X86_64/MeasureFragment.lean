@@ -10,6 +10,13 @@ within the public call budget. -/
 def measureFragmentBudget (records : Array Record) : Nat :=
   measureReverseBudget records records.size + 9
 
+def MeasureEventSite (base : Val) (event : Event) : Prop :=
+  ∃ site form, site ∈ Routine.measure.sites ∧ event.pc = base + BitVec.ofNat 64 site.offset ∧
+    siteAt site.offset = some site ∧ decodeForm site.bytes 0 = some (form, site.length) ∧
+    Routine.measure.validEdge site form = true ∧
+    event.public.fetched = (Access.mk .fetch event.pc site.length).addresses ∧ event.pc ∈ event.public.fetched ∧
+    (timingClass form = .publicLength → site.offset ∈ publicLengthSites)
+
 private theorem refusal_trace_initialized {call : Call} {place : Rlp.Baseline.Placement}
     {authority : Authority} {trace : List Event}
     (granted : ∀ e ∈ trace, e.accesses.all (permits (refusalAuthority place call authority)) = true) :
@@ -48,7 +55,8 @@ theorem measure_fragment
       MeasuredSuffix out.mem scratch (lengths records bytes) (measureCallCutoff records bytes scratch.bytes) ∧
       (∀ address, ¬ writtenSlotRange scratch.base (measureCallCutoff records bytes scratch.bytes)
         records.size address → out.mem.read address = state.mem.read address) ∧
-      TraceInitialized (entryReadable call place) (fun _ => False) trace := by
+      TraceInitialized (entryReadable call place) (fun _ => False) trace ∧
+      (∀ event ∈ trace, MeasureEventSite place.code.base event) := by
   let call := Call.measure items data scratch itemOffset dataOffset records bytes
   have primitive : ∃ out trace,
       runUntilReturn place.code.base (permits authority) sequential (measureFragmentBudget records)
@@ -91,9 +99,12 @@ theorem measure_fragment
     rw [entryIP, BitVec.add_comm place.code.base, BitVec.add_sub_cancel]
     decide +kernel
   obtain ⟨direction, saved, checked⟩ := measure_run_sites starts run
-  refine ⟨out, trace, run, result, rip, sp, live, direction, saved, frame, len, shape, ?_, suffix, written, init⟩
-  intro event member
-  obtain ⟨_, _, _, _, _, _, _, sp, _, _, _⟩ := checked event member
-  exact sp
+  refine ⟨out, trace, run, result, rip, sp, live, direction, saved, frame, len, shape, ?_, suffix, written, init, ?_⟩
+  · intro event member
+    obtain ⟨_, _, _, _, _, _, _, sp, _, _, _⟩ := checked event member
+    exact sp
+  · intro event member
+    obtain ⟨site, form, appears, found, decoded, edge, atPC, _, fetched, first, timing⟩ := checked event member
+    exact ⟨site, form, appears, atPC, found, decoded, edge, fetched, first, timing⟩
 
 end Rlp.X86_64

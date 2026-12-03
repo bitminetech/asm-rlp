@@ -42,6 +42,7 @@ theorem encode_size_attach
       TraceInitialized
         (entryReadable (.measure items data scratch itemOffset dataOffset records bytes)
           (encodeSizeMeasurePlace place)) (fun _ => False) trace →
+      (∀ event ∈ trace, MeasureEventSite place.code.base event) →
       trace = (measureCallShape place.code.base items.base data.base scratch.base
         (before.regs.get .rsp - 32) itemOffset dataOffset scratch.bytes records bytes).map
           (stackEvent (before.regs.get .rsp - 32)) →
@@ -77,7 +78,7 @@ theorem encode_size_attach
   apply encode_size_call_measure native.pc native.live valid native.codeSize native.loaded safe fetch granted outside
   intro ready pc live loaded rsp rbx rbp kept mem df
   have inner := encode_size_measure_entry entry pc live loaded rsp kept mem df
-  obtain ⟨measured, trace, run, result, returned, sp, living, direction, abi, frame, _, shape, observedSP, suffixWords, written, initialized⟩ :=
+  obtain ⟨measured, trace, run, result, returned, sp, living, direction, abi, frame, _, shape, observedSP, suffixWords, written, initialized, sites⟩ :=
     measure_fragment inner
   have stopPC : measured.rip = place.code.base + 0x371 := returned
   have stopSP : measured.regs.get .rsp = before.regs.get .rsp - 24 := by
@@ -105,7 +106,7 @@ theorem encode_size_attach
   have fullTrace := restore_raw_stack observedSP
   rw [shape, rsp] at fullTrace
   obtain ⟨out, tail, after, fields⟩ :=
-    suffix measured trace result stopPC stopSP living (direction.trans df) stopB stopP stopABI stopFrame suffixWords scratchFrame initialized fullTrace
+    suffix measured trace result stopPC stopSP living (direction.trans df) stopB stopP stopABI stopFrame suffixWords scratchFrame initialized sites fullTrace
   have atEntry := (runUntilReturn_sequential_tick place.code.base (permits authority)
     (measureFragmentBudget records) 0 6 0 ready).trans run
   exact ⟨out, trace ++ tail, runUntilReturn_attach atEntry after, fields⟩
