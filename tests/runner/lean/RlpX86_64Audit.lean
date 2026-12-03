@@ -40,3 +40,5 @@ audit_rlp_axioms Rlp.X86_64.measurePrefix_image
   Rlp.X86_64.measure_return_effects_timing
   Rlp.X86_64.measure_frame_field
   Rlp.X86_64.measure_public_status
+  Rlp.X86_64.measure_public_output_field
+  Rlp.X86_64.measure_disclosure_field

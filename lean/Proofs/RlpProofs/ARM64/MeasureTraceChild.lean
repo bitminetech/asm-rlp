@@ -24,7 +24,8 @@ theorem measure_child_load_trace {P : Addr → Prop} {base ret scratch : Addr} {
     (grant : ∀ addr ∈ measureSlotBytes scratch cursor, P addr) :
     let after := (state.writeReg64 .x14 (BitVec.ofNat 64 value)).advancePC
     ∃ event, ProtectedPrefix P base ret state [event] after ∧ after.pc = base + 0x2ec ∧
-      event.reads = measureSlotBytes scratch cursor ∧ event.writes = [] ∧ event.sp = state.sp := by
+      event.reads = measureSlotBytes scratch cursor ∧ event.writes = [] ∧ event.sp = state.sp ∧
+      [event] = measureChildLoadEvents base state.sp (scratch + BitVec.ofNat 64 (8 + 8 * cursor)) := by
   let inst : Arm64.Instr := .ldr .W64 .X64 false .x14 (.RegOffset .x6 .x12 .UXTX 3)
   have decoded : imageInstruction 0x2e8 = some inst := by decide +kernel
   obtain ⟨step, next⟩ := measure_child_load pc loaded running table position word readable
@@ -42,12 +43,17 @@ theorem measure_child_load_trace {P : Addr → Prop} {base ret scratch : Addr} {
     exact ⟨i, List.mem_range.mpr hi, by simp [BitVec.ofNat_add, BitVec.add_assoc]⟩
   have checked := ProtectedRetirement.of_step (by decide) decoded pc loaded running
     (by exact running) step (by rfl) (fetch_protected code (by decide) pc) protects
-  refine ⟨observation inst state, .next checked rfl (.empty _), next, ?_, rfl, rfl⟩
-  simp [observation, inst, dataAccesses, Arm64.evalAddrMode, Arm64.extendVal, Arm64.MemWidth.bytes,
-    address, measureSlotBytes]
-  change (List.range 8).map (fun lane => (scratch + BitVec.ofNat 64 (8 + 8 * cursor)) +
-    BitVec.ofNat 64 lane) = _
-  simp only [BitVec.ofNat_add, BitVec.add_assoc]
+  refine ⟨observation inst state, .next checked rfl (.empty _), next, ?_, rfl, rfl, ?_⟩
+  · simp [observation, inst, dataAccesses, Arm64.evalAddrMode, Arm64.extendVal, Arm64.MemWidth.bytes,
+      address, measureSlotBytes]
+    change (List.range 8).map (fun lane => (scratch + BitVec.ofNat 64 (8 + 8 * cursor)) +
+      BitVec.ofNat 64 lane) = _
+    simp only [BitVec.ofNat_add, BitVec.add_assoc]
+  · change [measureEvent state.pc state.sp (measureByteRange (state.readReg64 .x6 +
+        (state.readReg64 .x12 <<< 3)) 8)] = _
+    rw [pc, address]
+    rfl
+
 
 theorem measure_child_read_initialized {scratch : Addr} {index : Nat} {read : Event}
     {earlier : List Event} (reader : read.reads = measureSlotBytes scratch index)

@@ -41,3 +41,13 @@ audit_rlp_axioms Rlp.ARM64.HeaderSite.execute
   Rlp.ARM64.decode_pop_parent
   Rlp.ARM64.decode_restore_parent
   Rlp.ARM64.scalar_byte
+  Rlp.ARM64.decode_short_extent
+  Rlp.ARM64.decode_short_singleton
+  Rlp.ARM64.decode_short_payload
+  Rlp.ARM64.decode_long_entry
+  Rlp.ARM64.decode_arena_of_entry
+  Rlp.ARM64.DecodeArena.store
+  Rlp.ARM64.measure_execution_field
+  Rlp.ARM64.measure_frame_field
+  Rlp.ARM64.measure_public_output_field
+  Rlp.ARM64.rlp_measure.equal

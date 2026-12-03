@@ -1,5 +1,5 @@
 import RlpProofs.ARM64.MeasureEntry
-import RlpProofs.ARM64.MeasurePath
+import RlpProofs.ARM64.MeasureTraceModel
 import Proofs.ARM64.ImportedArithmetic
 
 namespace Rlp.ARM64
@@ -36,7 +36,8 @@ theorem measure_record_dispatch {base items : Addr} {state : Arm64.State}
         ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 6 ∧
           (∀ event ∈ trace, event.writes = []) ∧
           (∀ event ∈ trace, ∀ address ∈ event.reads,
-            ∃ lane, lane < 16 ∧ address = items + BitVec.ofNat 64 (itemsOffset + 32 * index + lane))) := by
+            ∃ lane, lane < 16 ∧ address = items + BitVec.ofNat 64 (itemsOffset + 32 * index + lane)) ∧
+          trace = measureDispatchEvents base state.sp (items + BitVec.ofNat 64 (itemsOffset + 32 * index))) := by
   let addr := items + BitVec.ofNat 64 (itemsOffset + 32 * index)
   let afterTest := state.advancePC
   let prior := (afterTest.writeReg64 .x7 (BitVec.ofNat 64 index)).advancePC
@@ -192,7 +193,7 @@ theorem measure_record_dispatch {base items : Addr} {state : Arm64.State}
       comparedPC (by exact loaded) (by exact running) (by exact running) sixth (by rfl)
       (fetch_protected code (by decide) comparedPC) (by simp [branch, ProtectedAccesses, dataAccesses])
     refine ⟨_, .next c1 rfl (.next c2 rfl (.next c3 rfl (.next c4 rfl
-      (.next c5 rfl (.next c6 rfl (.empty _)))))), rfl, ?_, ?_⟩
+      (.next c5 rfl (.next c6 rfl (.empty _)))))), rfl, ?_, ?_, ?_⟩
     · intro event member
       simp only [List.mem_cons, List.not_mem_nil, or_false] at member
       rcases member with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
@@ -210,6 +211,12 @@ theorem measure_record_dispatch {base items : Addr} {state : Arm64.State}
       · obtain ⟨lane, fits, rfl⟩ := List.mem_map.mp secondLane
         have lt := List.mem_range.mp fits
         exact ⟨8 + lane, by omega, by rw [addrOffset, BitVec.add_assoc, ← BitVec.ofNat_add, Nat.add_assoc]⟩
+    · change [measureEvent state.pc state.sp, measureEvent afterTest.pc state.sp, measureEvent prior.pc state.sp,
+        measureEvent indexed.pc state.sp (measureByteRange (indexed.readReg64 .x8 + 0#64) 8 ++
+          measureByteRange (indexed.readReg64 .x8 + 0#64 + 8#64) 8),
+        measureEvent fetched.pc state.sp, measureEvent compared.pc state.sp] = _
+      rw [pc, testPC, priorPC, indexedPC, fetchedPC, comparedPC, indexedAddr]
+      simp [measureDispatchEvents, measureSiteEvent, measureEvent, addr]
   all_goals simp (config := {decide := true}) [after, compared, fetched, indexed, prior, afterTest,
     addr, readPC, readFlags, Arm64.Reg.x3, Arm64.Reg.x5, Arm64.Reg.x6,
     Arm64.Reg.x7, Arm64.Reg.x8, Arm64.Reg.x9, Arm64.Reg.x10, Arm64.Reg.x30]

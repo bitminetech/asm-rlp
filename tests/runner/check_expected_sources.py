@@ -90,6 +90,21 @@ def expected_tree(trusted, revision, suite):
     return result, modules, root_module, scope["providerSHA256"][suite]
 
 
+def requirement_bytes(name, content):
+    if name != "docs/reference/rlp.md":
+        return content
+    # Only the ticks in CI-generated Results rows are mutable. The function
+    # headings, table dimensions, remaining prose and all earlier requirements
+    # are still compared byte for byte.
+    marker = b"## Results\n\n<!-- CI generates the tick table for each function here. -->\n"
+    prefix, sep, generated = content.partition(marker)
+    rows, end, suffix = generated.partition(b"\n## ")
+    tick = "✅".encode()
+    pattern = rb"^\| (x86-64|ARM64|RISC-V) \|(?: (?:" + tick + rb")? \|){4}$"
+    rows = re.sub(pattern, rb"| \1 |  |  |  |  |", rows, flags=re.MULTILINE)
+    return prefix + sep + rows + end + suffix
+
+
 def check(candidate, trusted, revision, suite):
     if candidate == trusted or trusted.is_relative_to(candidate) or candidate.is_relative_to(trusted):
         raise ValueError("the validator needs a separate trusted checkout")
@@ -107,7 +122,7 @@ def check(candidate, trusted, revision, suite):
         if paths != {p for p in expected if p.startswith(directory + "/")}:
             raise ValueError(f"{directory} contents differ from the trusted tree")
     for name, obj in expected.items():
-        if regular(candidate, name).read_bytes() != git(trusted, "cat-file", "blob", obj):
+        if requirement_bytes(name, regular(candidate, name).read_bytes()) != requirement_bytes(name, git(trusted, "cat-file", "blob", obj)):
             raise ValueError(f"source differs from the externally selected statement: {name}")
 
     # Lake records the transitive imports actually selected by the compiler.

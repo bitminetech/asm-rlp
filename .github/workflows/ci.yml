@@ -41,10 +41,10 @@ jobs:
       matrix:
         include:
           - { suite: reference, audit: RlpReferenceAudit, replay: RlpProofs.ReferenceFacts }
-          - { suite: arm64, audit: RlpARM64Audit, replay: RlpProofs.ARM64.Supporting }
+          - { suite: arm64, audit: RlpARM64Audit, replay: RlpProofs.ARM64.Supporting, equal: rlp_measure }
           - { suite: riscv64, audit: RlpRISCV64Audit, replay: RlpProofs.RISCV64.Supporting }
           - { suite: x86_64, audit: RlpX86_64Audit, replay: RlpProofs.X86_64.Supporting }
-    needs: build
+    needs: [build, linux, windows, macos]
     runs-on: ubuntu-24.04
     env:
       LEAN_NUM_THREADS: "2"
@@ -75,7 +75,9 @@ jobs:
             python3 -I tests/runner/check_lean_dependencies.py --models
           fi
           lake build "${{ matrix.audit }}"
-          python3 -I tests/runner/replay_lean.py "${{ matrix.replay }}"
+          if [ -z "${{ matrix.equal }}" ]; then
+            python3 -I tests/runner/replay_lean.py "${{ matrix.replay }}"
+          fi
       - name: Compare compiled statements with the externally pinned sources
         if: matrix.suite != 'reference'
         env:
@@ -90,6 +92,35 @@ jobs:
           python3 -I "$trusted/tests/runner/check_expected_sources.py" \
             --candidate "$GITHUB_WORKSPACE" --trusted "$trusted" \
             --revision "$RLP_EXPECTED_COMMIT" --suite "${SUITE^^}"
+      - if: matrix.equal != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: build, path: build }
+      - if: matrix.equal != '' && matrix.suite != 'riscv64'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: linked-macos-${{ matrix.suite }}
+          path: build/macos-${{ matrix.suite }}
+      - name: Replay registered equal proofs and verify every claimed build
+        if: matrix.equal != ''
+        env:
+          RLP_EXPECTED_COMMIT: ${{ vars.RLP_EXPECTED_COMMIT }}
+          SUITE: ${{ matrix.suite }}
+          FUNCTIONS: ${{ matrix.equal }}
+        run: |
+          trusted="$RUNNER_TEMP/rlp-expected"
+          claims=()
+          for f in $FUNCTIONS; do claims+=(--function "$f"); done
+          python3 -I "$trusted/tests/runner/check_equal_receipt.py" \
+            --candidate "$GITHUB_WORKSPACE" --trusted "$trusted" --build build \
+            --revision "$RLP_EXPECTED_COMMIT" --commit "$GITHUB_SHA" \
+            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --suite "${SUITE^^}" \
+            "${claims[@]}" --output "checked/equal-$SUITE.json"
+      - if: matrix.equal != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: equal-${{ matrix.suite }}-checked
+          path: checked/equal-${{ matrix.suite }}.json
+          if-no-files-found: error
       - name: Run RLP vectors against the Lean reference
         if: matrix.suite == 'reference'
         run: |
@@ -221,6 +252,7 @@ jobs:
           docker build -q -t asm-rlp-build -f platform/linux/Dockerfile platform/linux
           docker run --rm -v "$PWD:/src:ro" asm-rlp-build sh -ec '
             python3 -I tests/runner/check_x86_64_linked_image.py
+            python3 -I tests/runner/check_x86_64_archive.py
             python3 -I tests/runner/check_arm64_linked_image.py
             python3 -I tests/runner/check_riscv64_linked_image.py --archive build/linux-riscv64/libasm-rlp.a
             for routine in decode measure encodeSize encode; do
@@ -232,7 +264,7 @@ jobs:
   # On a push to main, commit them when they changed. When main has moved on,
   # the push is skipped: the newer run writes the tables then.
   results:
-    needs: [build, linux, windows, macos]
+    needs: [build, linux, windows, macos, lean, linked-images]
     if: always()
     runs-on: ubuntu-24.04
     permissions:
@@ -246,8 +278,14 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         continue-on-error: true
         with: { name: build, path: build }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { pattern: equal-*-checked, path: proofs, merge-multiple: true }
       - name: Write the tick tables
-        run: python3 -I tests/runner/tick_tables.py results build
+        env:
+          RLP_EXPECTED_COMMIT: ${{ vars.RLP_EXPECTED_COMMIT }}
+        run: |
+          python3 -I tests/runner/tick_tables.py results build --proofs proofs \
+            --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --revision "$RLP_EXPECTED_COMMIT"
       - name: Write the verification heatmap
         run: python3 -I tests/runner/heatmap.py
       - name: Write the README panels

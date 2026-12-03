@@ -131,7 +131,10 @@ theorem measure_success_entry
       call.resultAt (target.memory out) (target.status out) ∧ out.rip = place.returnAddress ∧
       out.regs.get .rsp = state.regs.get .rsp + 8 ∧ out.ms = none ∧
       trace.length ≤ call.instructionBound ∧
-      (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) := by
+      (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) ∧
+      MeasuredSuffix out.mem scratch (lengths records bytes) (measureCallCutoff records bytes scratch.bytes) ∧
+      (∀ address, ¬ writtenSlotRange scratch.base (measureCallCutoff records bytes scratch.bytes)
+          records.size address → out.mem.read address = state.mem.read address) := by
   let call := Call.measure items data scratch itemOffset dataOffset records bytes
   let allowed := permits authority
   let work := measureReverseBudget records records.size
@@ -273,7 +276,7 @@ theorem measure_success_entry
   have readyTable : ItemsAt ready.mem.read items itemOffset records := prefixMem ▸ table
   have readyDataTable : ByteListAt ready.mem.read data dataOffset bytes := prefixMem ▸ dataTable
   have readySized : Sized ready.mem.read scratch := prefixMem ▸ sized
-  obtain ⟨out, loopTrace, loopRun, loopLen, codeZero, saved, rsp, finalLive, finalLengths, loopFrame⟩ :=
+  obtain ⟨out, loopTrace, loopRun, loopLen, codeZero, saved, rsp, finalLive, finalLengths, loopFrame, exactLoopFrame⟩ :=
     measure_reverse_success (state := ready) records.size 9 wf fits (Nat.le_refl _) access
       rfl loaded prefixLive readyCount readyItems readyData readyScratch readySP readyLink native.canonicalReturn
       readyTable readyDataTable readySized enough noLengths
@@ -308,8 +311,11 @@ theorem measure_success_entry
     change (Call.measure items data scratch itemOffset dataOffset records bytes).resultAt (memory out) (status out)
     simp only [Call.resultAt, refResult]
     exact ⟨codeZero, finalLengths⟩
+  have cutoff : measureCallCutoff records bytes scratch.bytes = 0 := by
+    rw [measureCallCutoff, if_neg (by omega)]
+    exact cutoff_zero (fun i inside => Nat.lt_of_le_of_lt (subtree_le_root wf i inside) fits)
   refine ⟨out, (prelude ++ (branchTrace ++ loopTrace)).map Event.public, ?_, matchesRef, saved, rsp,
-    finalLive, ?_, ?_⟩
+    finalLive, ?_, ?_, ?_, ?_⟩
   · change scheduledRun place authority (fun _ m => m) call.instructionBound state = _
     rw [scheduledRun_idle, budgetRun]
     rfl
@@ -319,5 +325,10 @@ theorem measure_success_entry
     omega
   · intro address outside
     exact (loopFrame address outside).trans (congrArg (fun mem : Mem => mem.read address) prefixMem)
+  · rw [cutoff]
+    exact fun index _ => finalLengths.2.2 index
+  · intro address outside
+    rw [cutoff] at outside
+    exact (exactLoopFrame address outside).trans (congrArg (fun mem : Mem => mem.read address) prefixMem)
 
 end Rlp.X86_64

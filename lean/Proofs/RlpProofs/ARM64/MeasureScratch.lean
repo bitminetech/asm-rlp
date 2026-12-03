@@ -105,7 +105,9 @@ theorem measure_store_suffix {base : Addr} {state : Arm64.State} {scratch : Regi
         (∀ lane, lane < 8 → P (scratch.base + BitVec.ofNat 64 (8 + 8 * index + lane))) →
         ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 2 ∧
           trace.flatMap (·.writes) = (List.range 8).map
-            (fun lane => scratch.base + BitVec.ofNat 64 (8 + 8 * index + lane))) := by
+            (fun lane => scratch.base + BitVec.ofNat 64 (8 + 8 * index + lane)) ∧
+          (∀ event ∈ trace, event.reads = []) ∧
+          trace = measureStoreEvents base state.sp scratch.base index) := by
   obtain ⟨after, steps, next, still, stack, regs, memory, _, expected⟩ :=
     measure_store pc loaded running table position length fits canWrite
   refine ⟨after, steps, next, still, stack, regs, ?_, ?_, ?_, memory, ?_⟩
@@ -118,9 +120,9 @@ theorem measure_store_suffix {base : Addr} {state : Arm64.State} {scratch : Regi
     exact scratch_store_outside index _ valid (by unfold scratchSize at capacity; omega) outside
 
   · intro P ret code grant
-    obtain ⟨checked, trace, path, count, _, _, _, _, _, _, _, _, writes, endpoint⟩ :=
+    obtain ⟨checked, trace, path, count, _, _, _, _, _, _, _, access, writes, endpoint, observes⟩ :=
       measure_store_trace (ret := ret) pc loaded running code table position length fits canWrite grant
     rw [endpoint, ← expected] at path
-    exact ⟨trace, path, count, writes⟩
+    exact ⟨trace, path, count, writes, (fun e h => (access e h).1), observes⟩
 
 end Rlp.ARM64

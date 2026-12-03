@@ -16,7 +16,11 @@ private theorem one_child_carries {base items scratch : Addr} {state : Arm64.Sta
       after.status = .Running ∧ after.pc = base + 0x340 ∧ KeepsRegs measureRegs state after ∧
       (∀ {P : Addr → Prop} {ret : Addr}, CodeProtected P base →
         (∀ lane, lane < 8 → P (scratch + BitVec.ofNat 64 (8 + 8 * cursor + lane))) →
-        ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 5) := by
+        ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 5 ∧ (∀ e ∈ trace, e.writes = []) ∧
+          ReadsFrom trace (fun a => a ∈ measureSlotBytes scratch cursor) ∧
+          trace = (measureChildTestEvents base state.sp ++
+            measureChildLoadEvents base state.sp (scratch + BitVec.ofNat 64 (8 + 8 * cursor))) ++
+            scalarEvents base state.sp 0x2ec 2) := by
   obtain ⟨tested, testedRun, testedMem, testedStatus, testedStack, testedRegs, testedPC, testTrace⟩ :=
     measure_child_test entry.pc entry.loaded entry.running
   have takesLoad : tested.pc = base + 0x2e8 := by
@@ -53,17 +57,28 @@ private theorem one_child_carries {base items scratch : Addr} {state : Arm64.Sta
     addedStack.trans testedStack, addedStatus, addedPC,
     (KeepsRegs.of_regfile testedRegs).trans (loadKeeps.trans addKeeps), ?_⟩
   intro P ret code scratchGrant
-  obtain ⟨test, head, headCount, _⟩ := testTrace (ret := ret) code
-  obtain ⟨event, middle, _, _, _, _⟩ := measure_child_load_trace (ret := ret) takesLoad
+  obtain ⟨test, head, headCount, headAccess, actualHead⟩ := testTrace (ret := ret) code
+  obtain ⟨event, middle, _, eventRead, noWrite, _, actualLoad⟩ := measure_child_load_trace (ret := ret) takesLoad
     (testedMem.symm ▸ entry.loaded) testedStatus code ((readEq 6).trans entry.scratchBase)
     ((readEq 12).trans entry.child) (by simpa [machineMemory, testedMem] using measured)
     (testedMem.symm ▸ readable) (by
       intro addr member
       obtain ⟨lane, fits, rfl⟩ := List.mem_map.mp member
       exact scratchGrant lane (List.mem_range.mp fits))
-  obtain ⟨carry, tail, tailCount, _⟩ := addTrace (ret := ret) code
-  exact ⟨(test ++ [event]) ++ carry, (head.append middle).append tail,
-    by simp [headCount, tailCount]⟩
+  obtain ⟨carry, tail, tailCount, tailAccess, actualTail⟩ := addTrace (ret := ret) code
+  refine ⟨(test ++ [event]) ++ carry, (head.append middle).append tail,
+    by simp [headCount, tailCount], ?_, ?_, ?_⟩
+  · intro e membership
+    rcases List.mem_append.mp membership with earlier | last
+    · rcases List.mem_append.mp earlier with initial | current
+      · exact (headAccess e initial).2
+      · simpa [List.mem_singleton.mp current] using noWrite
+    · exact (tailAccess e last).2
+  · exact ((ReadsFrom.no_reads fun e h => (headAccess e h).1).append
+      (.of_flatMap (by simpa using eventRead) (fun _ h => h))).append (.no_reads fun e h => (tailAccess e h).1)
+  · have readSP : read.sp = state.sp := testedStack
+    rw [actualHead, actualLoad, actualTail, testedStack, readSP]
+    rfl
 
 /-- An unrepresentable child sum is detected on the first overflowing addition.
 Every child that was already measured still fits in its individual slot. -/
@@ -81,7 +96,11 @@ theorem measure_child_sum_overflow {base items scratch : Addr} {state : Arm64.St
         (∀ i, cursor ≤ i → i < stop → ∀ lane, lane < 8 →
           P (scratch + BitVec.ofNat 64 (8 + 8 * i + lane))) →
         ∃ trace, ProtectedPrefix P base ret state trace after ∧
-          trace.length ≤ 9 * (childIndices records cursor stop).length) := by
+          trace.length ≤ 9 * (childIndices records cursor stop).length ∧
+          (∀ e ∈ trace, e.writes = []) ∧
+          ReadsFrom trace (childReadable items scratch itemsOffset cursor cursor stop) ∧
+          trace = measureChildrenEvents base state.sp items scratch itemsOffset records data
+            (childIndices records cursor stop) total) := by
   induction partition generalizing state total with
   | done stop =>
     rw [childSum_done, Nat.add_zero] at overflow
@@ -95,10 +114,15 @@ theorem measure_child_sum_overflow {base items scratch : Addr} {state : Arm64.St
         one_child_carries entry more stopFits totalFits firstCarries lengthWord readLength
       refine ⟨after, steps, memory, stack, live, ret, kept, ?_⟩
       intro P retAddr code _ scratchGrant
-      obtain ⟨trace, path, count⟩ := traced (ret := retAddr) code (scratchGrant cursor (Nat.le_refl _) more)
-      refine ⟨trace, path, ?_⟩
-      rw [count, childIndices, if_pos more, List.length_cons]
-      omega
+      obtain ⟨trace, path, count, writes, reads, actual⟩ := traced (ret := retAddr) code (scratchGrant cursor (Nat.le_refl _) more)
+      refine ⟨trace, path, ?_, writes, reads.mono ?_, ?_⟩
+      · rw [count, childIndices, if_pos more, List.length_cons]
+        omega
+      · intro addr h
+        refine ⟨cursor, more, Or.inr ⟨Nat.le_refl _, ?_⟩⟩
+        unfold measureSlotBytes at h
+        simpa [measureByteRange, BitVec.ofNat_add, BitVec.add_assoc] using h
+      · rw [actual, childIndices, if_pos more, measureChildrenEvents, if_pos firstCarries, List.append_nil]
     · have fits := Nat.lt_of_not_ge firstCarries
       obtain ⟨after, one, memory, stack, updated, kept, oneTrace⟩ :=
         measure_child_iteration entry more stopFits fits countWord lengthWord readRecord readLength
@@ -111,13 +135,27 @@ theorem measure_child_sum_overflow {base items scratch : Addr} {state : Arm64.St
       refine ⟨final, steps_then one tail, unchanged.trans memory, sp.trans stack, live, nextPC,
         kept.trans retained, ?_⟩
       intro P ret code recordGrant scratchGrant
-      obtain ⟨first, head, headCount, _, _⟩ := oneTrace (ret := ret) code
+      obtain ⟨first, head, headCount, firstReads, firstWrites, headEvents⟩ := oneTrace (ret := ret) code
         (recordGrant cursor (Nat.le_refl _) more) (scratchGrant cursor (Nat.le_refl _) more)
-      obtain ⟨last, rest, tailCount⟩ := restTrace (ret := ret) code
+      obtain ⟨last, rest, tailCount, restWrites, restReads, tailEvents⟩ := restTrace (ret := ret) code
         (fun i lo hi => recordGrant i (by omega) hi) (fun i lo hi => scratchGrant i (by omega) hi)
-      refine ⟨first ++ last, head.append rest, ?_⟩
-      rw [List.length_append, headCount]
-      conv_rhs => rw [childIndices, if_pos more, Nat.max_eq_right positive, List.length_cons]
-      omega
+      refine ⟨first ++ last, head.append rest, ?_, ?_, ?_, ?_⟩
+      · rw [List.length_append, headCount]
+        conv_rhs => rw [childIndices, if_pos more, Nat.max_eq_right positive, List.length_cons]
+        omega
+      · intro e h
+        exact (List.mem_append.mp h).elim (firstWrites e) (restWrites e)
+      · have readHead : ReadsFrom first (childReadable items scratch itemsOffset cursor cursor limit) :=
+          ReadsFrom.of_flatMap firstReads (fun _ h => ⟨cursor, more,
+            (List.mem_append.mp h).elim (fun hh => Or.inr ⟨Nat.le_refl _, hh⟩)
+              (fun hh => Or.inl ⟨Nat.le_refl _, hh⟩)⟩)
+        refine readHead.append (ReadsFrom.mono restReads ?_)
+        intro addr read
+        obtain ⟨i, inside, property⟩ := read
+        exact ⟨i, inside, property.elim (fun h => Or.inl ⟨by have := h.1; omega, h.2⟩)
+          (fun h => Or.inr ⟨by have := h.1; omega, h.2⟩)⟩
+      · rw [headEvents, tailEvents, stack]
+        conv_rhs => rw [childIndices, if_pos more, Nat.max_eq_right positive]
+        rw [measureChildrenEvents, if_neg firstCarries, List.append_assoc]
 
 end Rlp.ARM64

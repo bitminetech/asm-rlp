@@ -24,7 +24,7 @@ theorem measure_return_effects_timing {c : Call} {p : Placement} {a : Authority}
   have same : (out, trace) = (final, events) := Option.some.inj (actual.symm.trans run)
   cases same
   have native := entry.2.2.2.2
-  obtain ⟨direction, callee, effects, timing⟩ :=
+  obtain ⟨direction, callee, effects, timing, _⟩ :=
     measure_trace_effects_timing native.pc native.loaded actual
   exact ⟨⟨saved, stack, callee, direction.trans native.df, live⟩, effects, timing⟩
 
@@ -44,10 +44,10 @@ theorem measure_frame_field :
     rw [equal, same]
   · have enough : scratchSize records.size ≤ scratch.bytes := by omega
     by_cases fits : subtreeLength records bytes 0 < wordLimit
-    · obtain ⟨out, _, run, _, _, _, _, _, frame⟩ := measure_success_entry entry enough fits
+    · obtain ⟨out, _, run, _, _, _, _, _, frame, _⟩ := measure_success_entry entry enough fits
       have equal : final = out := congrArg Prod.fst (Option.some.inj (actual.symm.trans run))
       exact equal ▸ frame addr (outside scratch (by simp [Call.mutableRegions]))
-    · obtain ⟨out, _, run, _, _, _, _, _, frame⟩ :=
+    · obtain ⟨out, _, run, _, _, _, _, _, frame, _⟩ :=
         measure_overflow_entry entry enough (Nat.le_of_not_gt fits)
       have equal : final = out := congrArg Prod.fst (Option.some.inj (actual.symm.trans run))
       exact equal ▸ frame addr (outside scratch (by simp [Call.mutableRegions]))
@@ -85,5 +85,74 @@ theorem measure_public_status
     change target.status x = err.code at resultX
     change target.status y = err.code at resultY
     exact resultX.trans resultY.symm
+
+/-- Borrowed output bytes agree across schedules when the caller supplies
+the same public shape and the same initial value at that byte. -/
+theorem measure_public_output_field :
+    ∀ c d p a s u ex ey, Entry target .measure c p a s → Entry target .measure d p a u →
+    c.samePublic d → Preserves (p.footprint c) ex → Preserves (p.footprint d) ey →
+    ∀ x tx y ty, target.run p a ex c.instructionBound s = some (x, tx) →
+    target.run p a ey d.instructionBound u = some (y, ty) →
+    ∀ region ∈ c.mutableRegions, ∀ addr, region.Contains addr → ¬ c.permitsSecretOutput addr →
+      target.memory s addr = target.memory u addr → target.memory x addr = target.memory y addr := by
+  intro c d p a s u ex ey left right same leftSchedule rightSchedule x tx y ty runX runY
+  obtain ⟨items, data, scratch, iOff, dOff, records, leftBytes, rfl⟩ := measure_call left.1
+  obtain ⟨items', data', scratch', iOff', dOff', records', rightBytes, rfl⟩ := measure_call right.1
+  simp only [Call.samePublic, Prod.mk.injEq] at same
+  obtain ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, shape⟩ := same
+  obtain ⟨finalX, traceX, scheduledX, _, _, _, _, _, _, leftSuffix, leftFrame⟩ :=
+    measure_scheduled left leftSchedule
+  obtain ⟨finalY, traceY, scheduledY, _, _, _, _, _, _, rightSuffix, rightFrame⟩ :=
+    measure_scheduled right rightSchedule
+  have actualX : (x, tx) = (finalX, traceX) := Option.some.inj (runX.symm.trans scheduledX)
+  have actualY : (y, ty) = (finalY, traceY) := Option.some.inj (runY.symm.trans scheduledY)
+  cases actualX
+  cases actualY
+  intro region member addr borrowed _ before
+  have regionEq : region = scratch := by simpa [Call.mutableRegions] using member
+  subst region
+  have inLeft : p.footprint (.measure items data scratch iOff dOff records leftBytes) addr :=
+    ⟨scratch, by simp [Call.mutableRegions], borrowed⟩
+  have inRight : p.footprint (.measure items data scratch iOff dOff records rightBytes) addr :=
+    ⟨scratch, by simp [Call.mutableRegions], borrowed⟩
+  have cutoff : measureCallCutoff records leftBytes scratch.bytes = measureCallCutoff records rightBytes scratch.bytes := by
+    simp only [measureCallCutoff, cutoff_public shape]
+  rw [← cutoff] at rightSuffix rightFrame
+  change x.mem.read addr = y.mem.read addr
+  by_cases written : writtenSlotRange scratch.base (measureCallCutoff records leftBytes scratch.bytes) records.size addr
+  · obtain ⟨i, start, stop, lane, inside, rfl⟩ := written
+    have li : i < (lengths records leftBytes).size := by simpa only [lengths_size]
+    have ri : i < (lengths records rightBytes).size := by simpa only [lengths_size]
+    have sameLength : (lengths records leftBytes)[i] = (lengths records rightBytes)[i] := by
+      simp only [public_lengths shape]
+    have xl := (leftSuffix ⟨i, li⟩ start).2 ⟨lane, inside⟩
+    have yl := (rightSuffix ⟨i, ri⟩ start).2 ⟨lane, inside⟩
+    exact xl.trans (by rw [sameLength]; exact yl.symm)
+  · exact (leftFrame addr inLeft written).trans (before.trans (rightFrame addr inRight written).symm)
+
+/-- The measure disclosure contract includes the preserved scratch header on
+all three outcomes, including an overflow after writing a suffix. -/
+theorem measure_disclosure_field {c : Call} {p : Placement} {a : Authority} {s out : Cpu}
+    {trace : List Rlp.Baseline.Event} {external : Nat → Memory → Memory}
+    (entry : Entry target .measure c p a s) (schedule : Preserves (p.footprint c) external)
+    (actual : target.run p a external c.instructionBound s = some (out, trace)) :
+    target.disclosures c s out trace := by
+  obtain ⟨items, data, scratch, iOff, dOff, records, bytes, rfl⟩ := measure_call entry.1
+  obtain ⟨final, events, run, result, _, _, _, _, _, _, frame⟩ := measure_scheduled entry schedule
+  have same : (out, trace) = (final, events) := Option.some.inj (actual.symm.trans run)
+  cases same
+  refine ⟨result, ?_⟩
+  intro address header
+  have sized : Sized s.mem.read scratch := entry.2.1.2.2.2
+  have within : scratch.Contains address := by
+    obtain ⟨lo, hi⟩ := header
+    have enough : 8 ≤ scratch.bytes := sized.2.2.1
+    exact ⟨lo, Nat.lt_of_lt_of_le hi (Nat.add_le_add_left enough _)⟩
+  apply frame address ⟨scratch, by simp [Call.mutableRegions], within⟩
+  by_cases short : scratch.bytes < scratchSize records.size
+  · rw [measureCallCutoff, if_pos short]
+    rintro ⟨_, start, stop, _⟩
+    omega
+  · exact writtenSlot_header_disjoint sized (Nat.le_of_not_gt short) header
 
 end Rlp.X86_64

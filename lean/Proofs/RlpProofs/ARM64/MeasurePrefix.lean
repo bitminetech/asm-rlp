@@ -25,7 +25,8 @@ theorem measure_prefix_length (site : HeaderSite) {base : Addr} {state : Arm64.S
         else base + BitVec.ofNat 64 (site.guard.offset + 8)) ∧
       (∀ {P : Addr → Prop} {ret : Addr}, CodeProtected P base →
         ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 9 ∧
-          (∀ event ∈ trace, event.reads = [] ∧ event.writes = [])) := by
+          (∀ event ∈ trace, event.reads = [] ∧ event.writes = []) ∧
+          trace = measureHeaderEvents base state.sp site.offset (state.readReg64 site.source)) := by
   obtain ⟨head, mem, status, next, sp, kept, header⟩ := site.execute pc loaded running
   have atGuard : (executeFragment (program base) state site.instructions).pc =
       base + BitVec.ofNat 64 site.guard.offset := by
@@ -70,10 +71,12 @@ theorem measure_prefix_length (site : HeaderSite) {base : Addr} {state : Arm64.S
     rw [exit]
     rfl
   · intro P ret code
-    obtain ⟨headerTrace, pre, preCount, preAccess⟩ := measure_header_trace site (ret := ret) pc loaded running code
-    obtain ⟨guardTrace, guard, guardCount, guardAccess⟩ := protectedGuard (ret := ret) code
-    exact ⟨headerTrace ++ guardTrace, pre.append guard, by simp [preCount, guardCount], fun e member =>
-      (List.mem_append.mp member).elim (preAccess e) (guardAccess e)⟩
+    obtain ⟨headerTrace, pre, preCount, preAccess, actualHead⟩ := measure_header_trace site (ret := ret) pc loaded running code
+    obtain ⟨guardTrace, guard, guardCount, guardAccess, actualTail⟩ := protectedGuard (ret := ret) code
+    refine ⟨headerTrace ++ guardTrace, pre.append guard, by simp [preCount, guardCount],
+      (fun e member => (List.mem_append.mp member).elim (preAccess e) (guardAccess e)), ?_⟩
+    rw [actualHead, actualTail, sp]
+    cases site <;> rfl
 
 set_option maxRecDepth 16384 in
 theorem measure_byte_prefix_jump {base : Addr} {state : Arm64.State}

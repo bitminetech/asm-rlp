@@ -29,3 +29,10 @@ import RlpProofs.ARM64.DecodeCloseTest
 import RlpProofs.ARM64.DecodePop
 import RlpProofs.ARM64.DecodeRestore
 import RlpProofs.ARM64.DecodeScalar
+import RlpProofs.ARM64.DecodeShortGuard
+import RlpProofs.ARM64.DecodeShortSingleton
+import RlpProofs.ARM64.DecodeShortPayload
+import RlpProofs.ARM64.DecodeLongEntry
+import RlpProofs.ARM64.DecodeArena
+import RlpProofs.ARM64.MeasureBaselineFields
+import RlpProofs.ARM64.MeasurePublicTrace

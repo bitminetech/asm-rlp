@@ -1,6 +1,7 @@
 import RlpProofs.ARM64.MeasureLoop
 import RlpProofs.ARM64.MeasureOverflowRecord
 import RlpProofs.WorkBound
+import RlpProofs.ARM64.MeasureWrittenRange
 
 namespace Rlp.ARM64
 
@@ -29,7 +30,14 @@ theorem measure_loop_protected_overflow {P : Addr → Prop} {base items dataBase
     ∃ final trace, ProtectedPath P base link state trace final ∧
       trace.length ≤ 3 + 24 * records.size + 9 * childIterations records records.size ∧ final.status = .Running ∧
       final.pc = link ∧ final.readReg64 .x0 = 7#64 ∧ final.sp = state.sp ∧
-      ∀ addr, ¬scratch.Contains addr → final.mem.read8 addr = state.mem.read8 addr := by
+      (∀ addr, ¬scratch.Contains addr → final.mem.read8 addr = state.mem.read8 addr) ∧
+      AccessTrace (measureInputByte items dataBase start records) (measureSuffixByte scratch.base records 0)
+        [] trace ∧
+      (∃ first, ScratchSuffix final.mem scratch records data first ∧
+        WritesTo trace (measureSuffixByte scratch.base records first)) ∧
+      (∀ addr, addr ∈ trace.flatMap (·.writes) ↔
+        writtenSlotRange scratch.base (measureStoreCutoff records data records.size) records.size addr) ∧
+      trace = measureLoopEvents base state.sp items dataBase scratch.base start records data records.size := by
   let Inv (n : Nat) (s : Arm64.State) : Prop :=
     n ≤ records.size ∧ s.pc = base + 0x270 ∧ (program base).CodeLoaded s.mem ∧
     s.status = .Running ∧ s.readReg64 .x7 = BitVec.ofNat 64 n ∧
@@ -38,12 +46,20 @@ theorem measure_loop_protected_overflow {P : Addr → Prop} {base items dataBase
     MeasureLoopMemory items dataBase scratch start records data s.mem ∧
     ScratchSuffix s.mem scratch records data n ∧
     (∀ addr, ¬scratch.Contains addr → s.mem.read8 addr = state.mem.read8 addr)
-  have go (n : Nat) (s : Arm64.State) (ready : Inv n s) :
+  have go (n : Nat) (s : Arm64.State) (ready : Inv n s) (prior : List Addr)
+      (initialized : ∀ a, measureSuffixByte scratch.base records n a → a ∈ prior) :
       ∃ final trace, ProtectedPath P base link s trace final ∧
         trace.length ≤ 3 + 24 * n + 9 * childIterations records n ∧ final.status = .Running ∧
         final.pc = link ∧ final.readReg64 .x0 = 7#64 ∧ final.sp = state.sp ∧
-        ∀ addr, ¬scratch.Contains addr → final.mem.read8 addr = state.mem.read8 addr := by
-    induction n generalizing s with
+        (∀ addr, ¬scratch.Contains addr → final.mem.read8 addr = state.mem.read8 addr) ∧
+        AccessTrace (measureInputByte items dataBase start records) (measureSuffixByte scratch.base records 0)
+          prior trace ∧
+        (∃ first, first ≤ n ∧ ScratchSuffix final.mem scratch records data first ∧
+          WritesTo trace (measureSuffixByte scratch.base records first)) ∧
+        (∀ addr, addr ∈ trace.flatMap (·.writes) ↔
+          writtenSlotRange scratch.base (measureStoreCutoff records data n) n addr) ∧
+        trace = measureLoopEvents base s.sp items dataBase scratch.base start records data n := by
+    induction n generalizing s prior with
     | zero =>
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, suffix, _⟩ := ready
       exact (Nat.not_le_of_lt (suffix 0 (Nat.le_refl _) wf.nonempty).1 rootOverflow).elim
@@ -63,11 +79,19 @@ theorem measure_loop_protected_overflow {P : Addr → Prop} {base items dataBase
           measure_overflow_record wf inside here code live atTable atData atScratch atCursor
             (Nat.lt_of_le_of_lt bound countFits) (layout.record n inside) (layout.readRecord n inside)
             (layout.readLeaf n inside) children (fun _ => Nat.lt_of_le_of_lt endBound countFits) overflow
-        obtain ⟨trace, path, count⟩ := proof codeProtected grants.record grants.scratch (grants.payload n inside)
+        obtain ⟨trace, path, count, writes, reads, actual⟩ := proof codeProtected grants.record grants.scratch (grants.payload n inside)
         refine ⟨final, trace, atLink ▸ path, ?_, status, ret.trans atLink, result, stack.trans atSP,
-          fun addr outside => by rw [memory]; exact frame addr outside⟩
-        rw [childIterations]
-        omega
+          (fun addr outside => by rw [memory]; exact frame addr outside), ?_, ?_, ?_, ?_⟩
+        · rw [childIterations]
+          omega
+        · exact measure_iteration_accesses reads initialized
+            (.of_flatMap (List.flatMap_eq_nil_iff.mpr writes) (by simp))
+        · exact ⟨n + 1, Nat.le_refl _, memory.symm ▸ suffix,
+            .of_flatMap (List.flatMap_eq_nil_iff.mpr writes) (by simp)⟩
+        · rw [measureStoreCutoff, if_pos overflow]
+          exact written_slots_empty (List.flatMap_eq_nil_iff.mpr writes)
+        · rw [measureLoopEvents, if_neg (Nat.not_lt_of_ge overflow)]
+          exact actual
       · obtain ⟨next, _, loopPC, still, stack, loadedNext, nextTable, nextData,
           nextScratch, nextCursor, nextLink, nextSuffix, unchanged, memory, proof⟩ :=
           measure_iteration wf inside here code live atTable atData atScratch atCursor
@@ -80,12 +104,30 @@ theorem measure_loop_protected_overflow {P : Addr → Prop} {base items dataBase
             ?_, nextSuffix, fun addr outside => (unchanged addr outside).trans (frame addr outside)⟩
           rw [memory]
           exact layout.update recordOutside leafOutside valid capacity n inside _
-        obtain ⟨first, prefixPath, headCount, _⟩ := proof (ret := link) codeProtected grants
-        obtain ⟨final, tail, body, tailCount, status, ret, result, stack', finalFrame⟩ := ih next after
-        refine ⟨final, first ++ tail, prefixPath.close body, ?_, status, ret, result, stack', finalFrame⟩
-        rw [List.length_append, childIterations]
-        omega
-  exact go records.size state ⟨Nat.le_refl _, pc, loaded, running, cursor, table, dataPtr, scratchPtr,
+        obtain ⟨first, prefixPath, headCount, writes, reads, headActual⟩ := proof (ret := link) codeProtected grants
+        obtain ⟨final, tail, body, tailCount, status, ret, result, stack', finalFrame, tailAccess, ⟨firstIndex, firstBound, finalSuffix, suffixWrites⟩, tailWritten, tailActual⟩ :=
+          ih next after (first.flatMap (·.writes) ++ prior) (measure_initialize_suffix initialized writes)
+        refine ⟨final, first ++ tail, prefixPath.close body, ?_, status, ret, result, stack', finalFrame, ?_, ?_, ?_, ?_⟩
+        · rw [List.length_append, childIterations]
+          omega
+        · exact (measure_iteration_accesses reads initialized (measure_store_writes inside writes)).append tailAccess
+        · have covers : WritesTo first (measureSuffixByte scratch.base records firstIndex) := by
+            refine WritesTo.of_flatMap writes ?_
+            intro addr member
+            obtain ⟨lane, fits, rfl⟩ := List.mem_map.mp member
+            exact ⟨n, firstBound, inside, lane, List.mem_range.mp fits, rfl⟩
+          exact ⟨firstIndex, by omega, finalSuffix, writes_append covers suffixWrites⟩
+        · rw [measureStoreCutoff, if_neg overflow]
+          exact written_slots_add (cutoff_le n) writes tailWritten
+        · rw [headActual, tailActual, stack, measureLoopEvents, if_pos (Nat.lt_of_not_ge overflow), List.append_assoc]
+  have initial : Inv records.size state := ⟨Nat.le_refl _, pc, loaded, running, cursor, table, dataPtr, scratchPtr,
     savedLink, rfl, input, (fun i ge lt => (Nat.not_lt_of_ge ge lt).elim), fun _ _ => rfl⟩
+  have initialized : ∀ a, measureSuffixByte scratch.base records records.size a → a ∈ ([] : List Addr) := by
+    intro a h
+    obtain ⟨i, lo, hi, _⟩ := h
+    omega
+  obtain ⟨final, trace, path, bound, live, ret, status, sp, memory, pathAccess, ⟨first, _, tail, writes⟩, exactRange, actual⟩ :=
+    go records.size state initial [] initialized
+  exact ⟨final, trace, path, bound, live, ret, status, sp, memory, pathAccess, ⟨first, tail, writes⟩, exactRange, actual⟩
 
 end Rlp.ARM64

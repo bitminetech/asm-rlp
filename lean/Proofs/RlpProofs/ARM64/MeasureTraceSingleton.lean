@@ -1,4 +1,4 @@
-import RlpProofs.ARM64.MeasurePath
+import RlpProofs.ARM64.MeasureTraceModel
 import Proofs.ARM64.ImportedArithmetic
 
 namespace Rlp.ARM64
@@ -31,7 +31,9 @@ theorem measure_singleton_trace {P : Addr → Prop} {base ret : Addr} {state : A
       after.mem = state.mem ∧ after.sp = state.sp ∧ after.status = .Running ∧
       trace.flatMap (·.reads) = [state.readReg64 .x5 + state.readReg64 .x10] ∧
       (∀ e ∈ trace, e.writes = [] ∧ e.timingInputs = []) ∧
-      after = singletonEndpoint base state := by
+      after = singletonEndpoint base state ∧
+      trace = measureSingletonEvents base state.sp (state.readReg64 .x5 + state.readReg64 .x10)
+        (decide small) := by
   let byte := state.mem.read8 (state.readReg64 .x5 + state.readReg64 .x10)
   let fetched := (state.writeReg64 .x12 (byte.zeroExtend 64)).advancePC
   let flags := (Arm64.AddWithCarry64 (byte.zeroExtend 64) (~~~128#64) true).2
@@ -119,7 +121,7 @@ theorem measure_singleton_trace {P : Addr → Prop} {base ret : Addr} {state : A
       (fetch_protected code (by decide) ready) (by simp [ProtectedAccesses, jumpStore, dataAccesses])
     refine ⟨after, _, .next checkedLoad rfl (.next checkedCompare rfl
       (.next (checkBranch branch running) rfl
-        (.next checkedMove rfl (.next checkedJump rfl (.empty _))))), ?_, ?_, rfl, rfl, running, ?_, ?_, ?_⟩
+        (.next checkedMove rfl (.next checkedJump rfl (.empty _))))), ?_, ?_, rfl, rfl, running, ?_, ?_, ?_, ?_⟩
     · change 5 = (if byte.toNat < 128 then 5 else 3)
       rw [if_pos small]
     · change after.pc = (if byte.toNat < 128 then base + 0x328 else base + 0x2a8)
@@ -132,11 +134,22 @@ theorem measure_singleton_trace {P : Addr → Prop} {base ret : Addr} {state : A
       rcases member with rfl | rfl | rfl | rfl | rfl <;> exact ⟨rfl, rfl⟩
     · unfold singletonEndpoint
       rw [if_pos (show (state.mem.read8 _).toNat < 128 from small)]
+    · change [observation loadInst state, measureEvent fetched.pc state.sp, measureEvent tested.pc state.sp,
+        measureEvent selected.pc state.sp, measureEvent one.pc state.sp] =
+        measureSingletonEvents base state.sp (state.readReg64 .x5 + state.readReg64 .x10) (decide (byte.toNat < 128))
+      have firstEvent : observation loadInst state =
+          measureEvent state.pc state.sp [state.readReg64 .x5 + state.readReg64 .x10] := by
+        unfold observation
+        change { measureEvent state.pc state.sp with reads := (observation loadInst state).reads } = _
+        rw [payloadReads]
+        rfl
+      rw [firstEvent, pc, fetchedPC, testedPC, selectedPC, ready, decide_eq_true small]
+      rfl
   · have large : 128 ≤ byte.toNat := by omega
     simp only [decide_eq_true_eq, if_pos large] at branch
     let after := tested.setPC (tested.pc + 0xc)
     refine ⟨after, _, .next checkedLoad rfl (.next checkedCompare rfl
-      (.next (checkBranch branch running) rfl (.empty _))), ?_, ?_, rfl, rfl, running, ?_, ?_, ?_⟩
+      (.next (checkBranch branch running) rfl (.empty _))), ?_, ?_, rfl, rfl, running, ?_, ?_, ?_, ?_⟩
     · change 3 = (if byte.toNat < 128 then 5 else 3)
       rw [if_neg small]
     · change tested.pc + 0xc = (if byte.toNat < 128 then base + 0x328 else base + 0x2a8)
@@ -149,5 +162,15 @@ theorem measure_singleton_trace {P : Addr → Prop} {base ret : Addr} {state : A
       rcases member with rfl | rfl | rfl <;> exact ⟨rfl, rfl⟩
     · unfold singletonEndpoint
       rw [if_neg (show ¬ (state.mem.read8 _).toNat < 128 from small)]
+    · change [observation loadInst state, measureEvent fetched.pc state.sp, measureEvent tested.pc state.sp] =
+        measureSingletonEvents base state.sp (state.readReg64 .x5 + state.readReg64 .x10) (decide (byte.toNat < 128))
+      have firstEvent : observation loadInst state =
+          measureEvent state.pc state.sp [state.readReg64 .x5 + state.readReg64 .x10] := by
+        unfold observation
+        change { measureEvent state.pc state.sp with reads := (observation loadInst state).reads } = _
+        rw [payloadReads]
+        rfl
+      rw [firstEvent, pc, fetchedPC, testedPC, decide_eq_false small]
+      rfl
 
 end Rlp.ARM64

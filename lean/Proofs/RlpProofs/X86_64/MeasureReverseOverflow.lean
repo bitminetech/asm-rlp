@@ -37,11 +37,17 @@ theorem measure_reverse_overflow {allowed : Access → Bool} {code items data sc
     ∃ out trace, runUntilReturn code.base allowed sequential (measureReverseBudget records cursor) 0 tick state =
       some (out, trace) ∧ trace.length ≤ measureReverseBudget records cursor ∧
       out.regs.get .rax = 7 ∧ out.rip = link ∧ out.regs.get .rsp = stack + 8 ∧ out.ms = none ∧
-      (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) := by
+      (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) ∧
+      MeasuredSuffix out.mem scratch (lengths records bytes) (measureStoreCutoff records bytes cursor) ∧
+      (∀ address, ¬ writtenSlotRange scratch.base (measureStoreCutoff records bytes cursor) cursor address →
+        out.mem.read address = state.mem.read address) := by
   let Result : Nat → Cpu → List Event → Prop := fun budget out trace =>
     trace.length ≤ budget ∧ out.regs.get .rax = 7 ∧ out.rip = link ∧ out.regs.get .rsp = stack + 8 ∧
       out.ms = none ∧
-      (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address)
+      (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) ∧
+      MeasuredSuffix out.mem scratch (lengths records bytes) (measureStoreCutoff records bytes cursor) ∧
+      (∀ address, ¬ writtenSlotRange scratch.base (measureStoreCutoff records bytes cursor) cursor address →
+        out.mem.read address = state.mem.read address)
   cases cursor with
   | zero => obtain ⟨_, impossible, _⟩ := overflow; omega
   | succ index =>
@@ -134,7 +140,9 @@ theorem measure_reverse_overflow {allowed : Access → Bool} {code items data sc
           rw [pos] at enough
           exact Nat.mod_eq_of_lt (by omega)
         by_cases fitRecord : subtreeLength records bytes index < wordLimit
-        · have earlier : ∃ i < index, wordLimit ≤ subtreeLength records bytes i := by
+        · have cutoff : measureStoreCutoff records bytes (index + 1) = measureStoreCutoff records bytes index := by
+            rw [measureStoreCutoff, if_neg (Nat.not_le_of_lt fitRecord)]
+          have earlier : ∃ i < index, wordLimit ≤ subtreeLength records bytes i := by
             obtain ⟨i, before, over⟩ := overflow
             have distinct : i ≠ index := by
               intro eq
@@ -176,7 +184,10 @@ theorem measure_reverse_overflow {allowed : Access → Bool} {code items data sc
                 (nextLive : next.ms = none) (nextRegs : next.regs = computed.regs)
                 (nextCode : ImageLoaded code.base next.mem) (nextScratch : Sized next.mem.read scratch)
                 (nextSuffix : MeasuredSuffix next.mem scratch (lengths records bytes) index)
-                (writes : ∀ address, ¬ scratch.Contains address → next.mem.read address = computed.mem.read address) :
+                (writes : ∀ address, ¬ scratch.Contains address → next.mem.read address = computed.mem.read address)
+              (exactWrite : ∀ address,
+                (∀ lane < 8, address ≠ scratch.base + BitVec.ofNat 64 (8 + 8 * index + lane)) →
+                next.mem.read address = computed.mem.read address) :
                 ∃ out tail, runUntilReturn code.base allowed sequential work 0 (storeTick + 2) next =
                   some (out, tail) ∧ Result work out tail := by
               have frame (address : Val) (outside : ¬ scratch.Contains address) :
@@ -205,12 +216,22 @@ theorem measure_reverse_overflow {allowed : Access → Bool} {code items data sc
                 rwa [nextRegs, src .rdx (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)]
               have nextStack : next.regs.get .rsp = stack := by
                 rwa [nextRegs, src .rsp (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)]
-              obtain ⟨out, trace, actual, len, status, rip, sp, running, frameAgain⟩ :=
+              obtain ⟨out, trace, actual, len, status, rip, sp, running, frameAgain, finalSuffix, exactAgain⟩ :=
                 measure_reverse_overflow index (storeTick + 2) wf earlier (by omega) grants nextPC nextCode nextLive
                   nextIndex nextItems nextData nextScratchBase nextStack linkFrame returnPC
                   (table.transport itemsFrame) (dataLayout.transport bytesFrame) nextScratch enough nextSuffix
-              exact ⟨out, trace, actual, len, status, rip, sp, running,
-                fun a outside => (frameAgain a outside).trans (frame a outside)⟩
+              refine ⟨out, trace, actual, len, status, rip, sp, running,
+                (fun a outside => (frameAgain a outside).trans (frame a outside)), by rwa [cutoff], ?_⟩
+              intro address outside
+              rw [cutoff] at outside
+              have later : ¬ writtenSlotRange scratch.base (measureStoreCutoff records bytes index) index address := by
+                rintro ⟨i, lower, upper, lane, inside, eq⟩
+                exact outside ⟨i, lower, Nat.lt_succ_of_lt upper, lane, inside, eq⟩
+              have thisSlot (lane : Nat) (inside : lane < 8) :
+                  address ≠ scratch.base + BitVec.ofNat 64 (8 + 8 * index + lane) :=
+                fun eq => outside ⟨index, cutoff_le index, Nat.lt_succ_self _, lane, inside, eq⟩
+              exact (exactAgain address later).trans ((exactWrite address thisSlot).trans
+                (congrArg (fun mem : Mem => mem.read address) sourceMem))
             obtain ⟨out, lead, tail, n, actual, done⟩ :=
               measure_store_suffix (fuel := work) (tick := storeTick) present storePC (by rwa [sourceMem])
                 grants.codeValid grants.imageFits grants.codeSeparate (by rwa [sourceMem]) (by simpa using enough)
@@ -248,10 +269,15 @@ theorem measure_reverse_overflow {allowed : Access → Bool} {code items data sc
               (by rwa [oldMem, currentStack, returnWord]) (by rw [currentStack]; exact grants.linkRead)
           have padded := runUntilReturn_moreFuel code.base allowed sequential run (work + 2)
           rw [show recordCost + (work + 2) = limit + 2 by unfold limit; omega] at padded
+          have memory := mem.trans oldMem
+          have cutoff : measureStoreCutoff records bytes (index + 1) = index + 1 := by
+            rw [measureStoreCutoff, if_pos (Nat.le_of_not_gt fitRecord)]
           exact ⟨out, trace, padded, by unfold limit; omega, status,
             by simpa only [oldMem, currentStack, returnWord] using rip,
             by simpa only [currentStack] using sp, live,
-            fun address _ => congrArg (fun memory => Mem.read memory address) (mem.trans oldMem)⟩
+            (fun address _ => congrArg (fun memory => Mem.read memory address) memory),
+            by rwa [memory, cutoff],
+            fun address _ => congrArg (fun memory => Mem.read memory address) memory⟩
       obtain ⟨out, lead, tail, n, actual, done⟩ :=
         measure_index_record (fuel := limit + 2) (tick := tick + 2) nonemptyPC
           (by rwa [guardMem]) guardLive (grants.fetch 0x2b0 3 (by decide)) (grants.fetch 0x2b3 3 (by decide))

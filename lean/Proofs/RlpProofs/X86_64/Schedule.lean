@@ -589,7 +589,7 @@ def restrictAuthority (authority : Authority) (kept : Val → Prop) : Authority 
   readable a := authority.readable a ∧ kept a
   writable a := authority.writable a ∧ kept a
 
-private theorem permit_byte {authority : Authority} {access : Access}
+theorem permit_byte {authority : Authority} {access : Access}
     (allowed : permits authority access = true) :
     ∀ address ∈ access.addresses, match access.kind with
     | .fetch => authority.executable address

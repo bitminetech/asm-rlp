@@ -23,7 +23,11 @@ theorem measure_scheduled
       out.rip = place.returnAddress ∧ out.regs.get .rsp = state.regs.get .rsp + 8 ∧ out.ms = none ∧
       trace.length ≤ call.instructionBound ∧
       (∀ address, place.footprint call address → ¬ scratch.Contains address →
-        out.mem.read address = state.mem.read address) := by
+        out.mem.read address = state.mem.read address) ∧
+      MeasuredSuffix out.mem scratch (lengths records bytes) (measureCallCutoff records bytes scratch.bytes) ∧
+      (∀ address, place.footprint call address →
+        ¬ writtenSlotRange scratch.base (measureCallCutoff records bytes scratch.bytes)
+          records.size address → out.mem.read address = state.mem.read address) := by
   let call := Call.measure items data scratch itemOffset dataOffset records bytes
   let narrow := restrictAuthority authority (place.footprint call)
   have restricted : Entry target .measure call place narrow state := entry_restrict entry
@@ -31,17 +35,25 @@ theorem measure_scheduled
     some (out, trace) ∧ call.resultAt (target.memory out) (target.status out) ∧
     out.rip = place.returnAddress ∧ out.regs.get .rsp = state.regs.get .rsp + 8 ∧ out.ms = none ∧
     trace.length ≤ call.instructionBound ∧
-    (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) := by
+    (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) ∧
+    MeasuredSuffix out.mem scratch (lengths records bytes) (measureCallCutoff records bytes scratch.bytes) ∧
+    (∀ address, ¬ writtenSlotRange scratch.base (measureCallCutoff records bytes scratch.bytes)
+      records.size address → out.mem.read address = state.mem.read address) := by
     by_cases insufficient : scratch.bytes < scratchSize records.size
     · obtain ⟨out, trace, run, result, rip, rsp, mem, live, length⟩ :=
         measure_insufficient_target restricted insufficient
-      refine ⟨out, trace, run, result, rip, rsp, live, ?_, fun _ _ => by rw [mem]⟩
-      change trace.length ≤ 2048 * (1 + records.size)
-      omega
+      refine ⟨out, trace, run, result, rip, rsp, live, ?_, (fun _ _ => by rw [mem]), ?_,
+        fun _ _ => by rw [mem]⟩
+      · change trace.length ≤ 2048 * (1 + records.size)
+        omega
+      · intro i start
+        rw [measureCallCutoff, if_pos insufficient] at start
+        have bound : i.val < records.size := by simpa only [lengths_size] using i.isLt
+        omega
     · by_cases fits : subtreeLength records bytes 0 < wordLimit
       · exact measure_success_entry restricted (by omega) fits
       · exact measure_overflow_entry restricted (by omega) (Nat.le_of_not_gt fits)
-  obtain ⟨out, trace, run, result, rip, rsp, live, length, unchanged⟩ := serial
+  obtain ⟨out, trace, run, result, rip, rsp, live, length, unchanged, suffix, exactFrame⟩ := serial
   obtain ⟨actual, scheduled, agree⟩ := scheduled_transfer preserves run
   have statusEq : target.status actual = target.status out :=
     (congrArg status agree.1).symm
@@ -51,13 +63,28 @@ theorem measure_scheduled
     simpa only [coreState] using (congrArg Cpu.regs agree.1)
   have liveEq : out.ms = actual.ms := by
     simpa only [coreState] using (congrArg Cpu.ms agree.1)
-  refine ⟨actual, trace, scheduled, ?_, ripEq.symm.trans rip, ?_, liveEq.symm.trans live, length, ?_⟩
+  refine ⟨actual, trace, scheduled, ?_, ripEq.symm.trans rip, ?_, liveEq.symm.trans live, length, ?_, ?_, ?_⟩
   · rw [statusEq]
     exact call.resultAt_transport entry.2.1 result fun r member addr inside =>
       agree.2 addr ⟨r, List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append.mpr (Or.inr member))), inside⟩
   · rw [← regsEq, rsp]
   · intro address borrowed outside
     exact (agree.2 address borrowed).symm.trans (unchanged address outside)
+  · intro i written
+    obtain ⟨fits, lanes⟩ := suffix i written
+    refine ⟨fits, fun lane => ?_⟩
+    have inside : scratch.Contains (scratch.base + BitVec.ofNat 64 (8 + 8 * i.val + lane.val)) := by
+      have short : ¬ scratch.bytes < scratchSize records.size := by
+        intro insufficient
+        rw [measureCallCutoff, if_pos insufficient] at written
+        have bound : i.val < records.size := by simpa only [lengths_size] using i.isLt
+        omega
+      have sized : Sized state.mem.read scratch := entry.2.1.2.2.2
+      apply writtenSlot_inside sized (Nat.le_of_not_gt short)
+      exact ⟨i.val, written, by simpa only [lengths_size] using i.isLt, lane.val, lane.isLt, rfl⟩
+    exact (agree.2 _ ⟨scratch, by simp [call, Call.mutableRegions], inside⟩).symm.trans (lanes lane)
+  · intro address borrowed outside
+    exact (agree.2 address borrowed).symm.trans (exactFrame address outside)
 
 /-- A fitting measurement or capacity refusal gives the same reference result
 under every schedule preserving its borrowed locations. -/
@@ -79,6 +106,9 @@ theorem measure_scheduled_fitting_or_insufficient
       trace.length ≤ call.instructionBound ∧
       (∀ address, place.footprint call address → ¬ scratch.Contains address →
         out.mem.read address = state.mem.read address) :=
-  measure_scheduled entry preserves
+  by
+    obtain ⟨out, trace, run, result, rip, rsp, live, length, outside, _⟩ :=
+      measure_scheduled entry preserves
+    exact ⟨out, trace, run, result, rip, rsp, live, length, outside⟩
 
 end Rlp.X86_64

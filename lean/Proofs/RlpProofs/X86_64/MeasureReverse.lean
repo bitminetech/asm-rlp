@@ -1,5 +1,5 @@
 import RlpProofs.X86_64.MeasureRecord
-import RlpProofs.X86_64.MeasureInvariant
+import RlpProofs.X86_64.MeasureWrites
 import RlpProofs.WorkBound
 
 namespace Rlp.X86_64
@@ -63,11 +63,15 @@ theorem measure_reverse_success {allowed : Access → Bool} {code items data scr
       some (out, trace) ∧ trace.length ≤ measureReverseBudget records cursor ∧
       (out.regs.get .rax).toNat = 0 ∧ out.rip = link ∧ out.regs.get .rsp = stack + 8 ∧ out.ms = none ∧
       LengthsAt out.mem.read scratch (lengths records bytes) ∧
-      (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) := by
+      (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) ∧
+      (∀ address, ¬ writtenSlotRange scratch.base 0 cursor address →
+        out.mem.read address = state.mem.read address) := by
   let Result : Nat → Cpu → List Event → Prop := fun budget out trace =>
     trace.length ≤ budget ∧ (out.regs.get .rax).toNat = 0 ∧ out.rip = link ∧ out.regs.get .rsp = stack + 8 ∧
       out.ms = none ∧ LengthsAt out.mem.read scratch (lengths records bytes) ∧
-      (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address)
+      (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) ∧
+      (∀ address, ¬ writtenSlotRange scratch.base 0 cursor address →
+        out.mem.read address = state.mem.read address)
   cases cursor with
   | zero =>
     have zero : state.regs.get .r9 = 0 := indexNat pos
@@ -88,18 +92,20 @@ theorem measure_reverse_success {allowed : Access → Bool} {code items data scr
       rw [nextStack, nextMem, returnWord] at rip
       rw [nextStack] at rsp
       have outMem := memory.trans nextMem
-      refine ⟨out, tail, actual, Nat.le_of_eq length, ?_, rip, rsp, running, ?_, ?_⟩
+      refine ⟨out, tail, actual, Nat.le_of_eq length, ?_, rip, rsp, running, ?_, ?_, ?_⟩
       · rw [status]; rfl
       · rw [outMem]
         exact measuredSuffix_finished sized (by simpa using enough) suffix
+      · intro address _
+        rw [outMem]
       · intro address _
         rw [outMem]
     obtain ⟨out, leading, tail, len, actual, result⟩ :=
       measure_loop_guard (fuel := 2) (tick := tick) pc imageLoaded live
         (grants.canonicalCode 0x34e (by decide)) (grants.fetch 0x2a7 3 (by decide))
         (grants.fetch 0x2aa 6 (by decide)) finish
-    obtain ⟨limit, status, rip, rsp, running, lengthsAt, frame⟩ := result
-    refine ⟨out, leading ++ tail, actual, ?_, status, rip, rsp, running, lengthsAt, frame⟩
+    obtain ⟨limit, status, rip, rsp, running, lengthsAt, frame, exactFrame⟩ := result
+    refine ⟨out, leading ++ tail, actual, ?_, status, rip, rsp, running, lengthsAt, frame, exactFrame⟩
     change (leading ++ tail).length ≤ 4
     rw [List.length_append, len]
     omega
@@ -225,7 +231,10 @@ theorem measure_reverse_success {allowed : Access → Bool} {code items data scr
               (nextLive : next.ms = none) (nextRegs : next.regs = computed.regs)
               (nextCode : ImageLoaded code.base next.mem) (nextScratch : Sized next.mem.read scratch)
               (nextSuffix : MeasuredSuffix next.mem scratch (lengths records bytes) index)
-              (writes : ∀ address, ¬ scratch.Contains address → next.mem.read address = computed.mem.read address) :
+              (writes : ∀ address, ¬ scratch.Contains address → next.mem.read address = computed.mem.read address)
+              (exactWrite : ∀ address,
+                (∀ lane < 8, address ≠ scratch.base + BitVec.ofNat 64 (8 + 8 * index + lane)) →
+                next.mem.read address = computed.mem.read address) :
               ∃ out tail, runUntilReturn code.base allowed sequential work 0 (storeTick + 2) next =
                 some (out, tail) ∧ Result work out tail := by
             have frame (address : Val) (outside : ¬ scratch.Contains address) :
@@ -254,12 +263,21 @@ theorem measure_reverse_success {allowed : Access → Bool} {code items data scr
               rwa [nextRegs, src .rdx (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)]
             have nextStack : next.regs.get .rsp = stack := by
               rwa [nextRegs, src .rsp (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)]
-            obtain ⟨out, trace, actual, len, status, rip, sp, running, lengthsAt, frameAgain⟩ :=
+            obtain ⟨out, trace, actual, len, status, rip, sp, running, lengthsAt, frameAgain, exactAgain⟩ :=
               measure_reverse_success index (storeTick + 2) wf fits (by omega) grants nextPC nextCode nextLive
                 nextIndex nextItems nextData nextScratchBase nextStack linkFrame returnPC
                 (table.transport itemsFrame) (dataLayout.transport bytesFrame) nextScratch enough nextSuffix
-            exact ⟨out, trace, actual, len, status, rip, sp, running, lengthsAt,
-              fun a outside => (frameAgain a outside).trans (frame a outside)⟩
+            refine ⟨out, trace, actual, len, status, rip, sp, running, lengthsAt,
+              (fun a outside => (frameAgain a outside).trans (frame a outside)), ?_⟩
+            intro address outside
+            have later : ¬ writtenSlotRange scratch.base 0 index address := by
+              rintro ⟨i, lower, upper, lane, inside, eq⟩
+              exact outside ⟨i, lower, Nat.lt_succ_of_lt upper, lane, inside, eq⟩
+            have thisSlot (lane : Nat) (inside : lane < 8) :
+                address ≠ scratch.base + BitVec.ofNat 64 (8 + 8 * index + lane) :=
+              fun eq => outside ⟨index, Nat.zero_le _, Nat.lt_succ_self _, lane, inside, eq⟩
+            exact (exactAgain address later).trans ((exactWrite address thisSlot).trans
+              (congrArg (fun mem : Mem => mem.read address) sourceMem))
           obtain ⟨out, lead, tail, n, actual, done⟩ :=
             measure_store_suffix (fuel := work) (tick := storeTick) present storePC (by rwa [sourceMem])
               grants.codeValid grants.imageFits grants.codeSeparate (by rwa [sourceMem]) (by simpa using enough)

@@ -13,7 +13,8 @@ private def measureSiteCheck (site : Site) : Bool :=
   decide (siteAt site.offset = some site) &&
     match decodeForm site.bytes 0 with
     | some (form, _) =>
-      (!isCall form && calleeSaved.all form.keepsRegister) &&
+      ((!isCall form && calleeSaved.all form.keepsRegister) &&
+        (decide (form = .ret) || form.keepsRegister .rsp)) &&
         decide (timingClass form = .publicLength → site.offset ∈ publicLengthSites)
     | none => false
 
@@ -25,13 +26,15 @@ private theorem measure_site_facts {site : Site} {form : Form}
     (member : site ∈ Routine.measure.sites) (decode : decodeForm site.bytes 0 = some (form, site.length)) :
     siteAt site.offset = some site ∧ (∀ relative, form ≠ .call relative) ∧
       (∀ r ∈ calleeSaved, form.keepsRegister r = true) ∧
+      (form ≠ .ret → form.keepsRegister .rsp = true) ∧
       (timingClass form = .publicLength → site.offset ∈ publicLengthSites) := by
   have checked := List.all_eq_true.mp measure_sites_checked site member
-  simp only [measureSiteCheck, decode, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at checked
-  refine ⟨checked.1, ?_, List.all_eq_true.mp checked.2.1.2, checked.2.2⟩
-  intro relative equal
-  subst form
-  cases checked.2.1.1
+  simp only [measureSiteCheck, decode, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at checked
+  refine ⟨checked.1, ?_, List.all_eq_true.mp checked.2.1.1.2, ?_, checked.2.2⟩
+  · intro relative equal
+    subst form
+    cases checked.2.1.1.1
+  · exact fun notReturn => checked.2.1.2.resolve_left notReturn
 
 private theorem delta_eq {base rip : Val} {n : Nat}
     (offset : (rip - base).toNat = n) : rip = base + BitVec.ofNat 64 n := by
@@ -119,8 +122,9 @@ theorem measure_run_sites {base : Val} {state out : Cpu} {allowed : Access → B
     out.flags.df = state.flags.df ∧ (∀ r ∈ calleeSaved, out.regs.get r = state.regs.get r) ∧
     ∀ event ∈ trace, ∃ site form, site ∈ Routine.measure.sites ∧ siteAt site.offset = some site ∧
       decodeForm site.bytes 0 = some (form, site.length) ∧ Routine.measure.validEdge site form = true ∧
-      event.pc = base + BitVec.ofNat 64 site.offset ∧
+      event.pc = base + BitVec.ofNat 64 site.offset ∧ event.sp = state.regs.get .rsp ∧
       event.public.fetched = (Access.mk .fetch event.pc site.length).addresses ∧
+      event.pc ∈ event.public.fetched ∧
       (timingClass form = .publicLength → site.offset ∈ publicLengthSites) := by
   induction fuel generalizing tick state out trace with
   | zero => contradiction
@@ -140,8 +144,8 @@ theorem measure_run_sites {base : Val} {state out : Cpu} {allowed : Access → B
       rw [stepped] at run
       simp only [Bind.bind, Option.bind] at run
       obtain ⟨site, member, offset⟩ := List.mem_map.mp entryPC
-      obtain ⟨_, _, expected, decoded, edge⟩ := site_checked member
-      obtain ⟨located, noCall, keeps, timing⟩ := measure_site_facts member decoded
+      obtain ⟨_, positive, expected, decoded, edge⟩ := site_checked member
+      obtain ⟨located, noCall, keeps, keepsStack, timing⟩ := measure_site_facts member decoded
       obtain ⟨length, fetched, observed, _, live, retires, semantic⟩ := stepLoaded_facts stepped
       have offsetEq : (prepared.rip - base).toNat = site.offset := offset.symm
       have decodedSame := Option.some.inj ((fetch_offset offsetEq located fetched).symm.trans decoded)
@@ -160,14 +164,19 @@ theorem measure_run_sites {base : Val} {state out : Cpu} {allowed : Access → B
 
       have thisEvent : ∃ site form, site ∈ Routine.measure.sites ∧ siteAt site.offset = some site ∧
           decodeForm site.bytes 0 = some (form, site.length) ∧ Routine.measure.validEdge site form = true ∧
-          event.pc = base + BitVec.ofNat 64 site.offset ∧
+          event.pc = base + BitVec.ofNat 64 site.offset ∧ event.sp = state.regs.get .rsp ∧
           event.public.fetched = (Access.mk .fetch event.pc site.length).addresses ∧
+          event.pc ∈ event.public.fetched ∧
           (timingClass form = .publicLength → site.offset ∈ publicLengthSites) := by
-        refine ⟨site, form, member, located, decoded, edge, ?_, ?_, timing⟩
+        refine ⟨site, form, member, located, decoded, edge, ?_, ?_, ?_, ?_, timing⟩
         · rw [observed]
           exact atPC
         · rw [observed]
+          rfl
+        · rw [observed]
           exact public_fetch form site.length prepared
+        · rw [observed, public_fetch]
+          exact List.mem_map.mpr ⟨0, List.mem_range.mpr positive, by simp [observation]⟩
       by_cases done : form = .ret
       · rw [if_pos (by simp [done])] at run
         have equal : [event] = trace := congrArg Prod.snd (Option.some.inj run)
@@ -201,7 +210,11 @@ theorem measure_run_sites {base : Val} {state out : Cpu} {allowed : Access → B
           intro ev included
           rcases List.mem_cons.mp included with rfl | later
           · exact thisEvent
-          · exact tailSites ev later
+          · have unchanged : next.regs.get .rsp = state.regs.get .rsp := by
+              rw [← semantic]
+              exact step_keeps_register live lock (keepsStack done)
+            obtain ⟨site, form, member, location, decode, edge, pc, sp, fetched, first, timing⟩ := tailSites ev later
+            exact ⟨site, form, member, location, decode, edge, pc, sp.trans unchanged, fetched, first, timing⟩
 
 /-- Fetch and timing classifications for any successful loaded measure run.
 The same instruction-site certificates apply under a preserving schedule. -/
@@ -213,7 +226,8 @@ theorem measure_trace_effects_timing {place : Placement}
     (image : ImageLoaded place.code.base state.mem)
     (run : scheduledRun place authority external fuel state = some (out, trace)) :
     out.flags.df = state.flags.df ∧ (∀ r ∈ calleeSaved, out.regs.get r = state.regs.get r) ∧
-      supportedEffects .measure state trace ∧ scalarTiming state trace := by
+      supportedEffects .measure state trace ∧ scalarTiming state trace ∧
+      (∀ event ∈ trace, event.sp = state.regs.get .rsp ∧ event.pc ∈ event.fetched) := by
   have origin : state.rip - BitVec.ofNat 64 Routine.measure.offset = place.code.base := by
     rw [entryPC, BitVec.add_sub_cancel]
   have start : (state.rip - place.code.base).toNat ∈ Routine.measure.sites.map Site.offset := by
@@ -229,7 +243,7 @@ theorem measure_trace_effects_timing {place : Placement}
     have pub : events.map Event.public = trace := congrArg Prod.snd (Option.some.inj run)
     have result : actual = out := congrArg Prod.fst (Option.some.inj run)
     obtain ⟨direction, saved, facts⟩ := measure_run_sites start core
-    refine ⟨result ▸ direction, result ▸ saved, ?_, .intro .measure ?_⟩
+    refine ⟨result ▸ direction, result ▸ saved, ?_, .intro .measure ?_, ?_⟩
     · change ∀ event ∈ trace, ∃ r site form,
         allowedRoutine .measure r ∧ site ∈ r.sites ∧
         event.pc = (state.rip - BitVec.ofNat 64 Routine.measure.offset) + BitVec.ofNat 64 site.offset ∧
@@ -238,7 +252,7 @@ theorem measure_trace_effects_timing {place : Placement}
       rw [origin, ← pub]
       intro event member
       obtain ⟨raw, inTrace, rfl⟩ := List.mem_map.mp member
-      obtain ⟨site, form, inRoutine, located, decode, edge, pc, _, _⟩ := facts raw inTrace
+      obtain ⟨site, form, inRoutine, located, decode, edge, pc, _, _, _, _⟩ := facts raw inTrace
       exact ⟨.measure, site, form, .inl rfl, inRoutine, pc,
         (fetchForm_at (state := { state with rip := raw.pc }) image pc located).trans decode, edge⟩
     · change ∀ event ∈ trace, ∃ off form length,
@@ -249,7 +263,12 @@ theorem measure_trace_effects_timing {place : Placement}
       rw [origin, ← pub]
       intro event member
       obtain ⟨raw, inTrace, rfl⟩ := List.mem_map.mp member
-      obtain ⟨site, form, _, located, decode, _, pc, fetched, timing⟩ := facts raw inTrace
+      obtain ⟨site, form, _, located, decode, _, pc, _, fetched, _, timing⟩ := facts raw inTrace
       exact ⟨site.offset, form, site.length, pc, (fetchForm_at (state := { state with rip := raw.pc }) image pc located).trans decode, fetched, timing⟩
+    · rw [← pub]
+      intro event member
+      obtain ⟨raw, inTrace, rfl⟩ := List.mem_map.mp member
+      obtain ⟨site, form, inRoutine, located, decode, edge, pc, stack, fetched, first, timing⟩ := facts raw inTrace
+      exact ⟨stack, first⟩
 
 end Rlp.X86_64

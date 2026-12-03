@@ -124,6 +124,8 @@ theorem measure_store_suffix {code scratch : Region} {state : Cpu}
       ImageLoaded code.base next.mem → Sized next.mem.read scratch →
       MeasuredSuffix next.mem scratch expected slot →
       (∀ address, ¬ scratch.Contains address → next.mem.read address = state.mem.read address) →
+      (∀ address, (∀ lane < 8, address ≠ scratch.base + BitVec.ofNat 64 (8 + 8 * slot + lane)) →
+        next.mem.read address = state.mem.read address) →
       ∃ out tail, runUntilReturn code.base allowed sequential fuel 0 (tick + 2) next =
         some (out, tail) ∧ post out tail) :
     ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧
@@ -155,7 +157,7 @@ theorem measure_store_suffix {code scratch : Region} {state : Cpu}
       ∃ out tail, runUntilReturn code.base allowed sequential fuel 0 (tick + 2) next =
         some (out, tail) ∧ post out tail := by
     rw [addr, content] at nextMem
-    refine continues next nextPC nextLive nextRegs nextCode ?_ ?_ ?_
+    refine continues next nextPC nextLive nextRegs nextCode ?_ ?_ ?_ ?_
     · rw [nextMem]
       exact scratch_store_header sized extent
     · rw [nextMem]
@@ -163,6 +165,12 @@ theorem measure_store_suffix {code scratch : Region} {state : Cpu}
     · intro address outside
       rw [nextMem]
       exact scratch_store_outside sized extent outside
+    · intro address outside
+      rw [nextMem]
+      apply writeN_frame
+      intro lane inside hit
+      apply outside lane (by exact inside)
+      simpa only [BitVec.add_assoc, ← BitVec.ofNat_add] using hit.symm
   exact measure_store_loop pc imageLoaded codeValid imageFits live target storeFetch jumpFetch
     allowedWrite outsideCode nextStep
 

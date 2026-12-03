@@ -28,7 +28,8 @@ theorem measure_child_test {base : Addr} {state : Arm64.State}
         then base + 0x304 else base + 0x2e8) ∧
       (∀ {P : Addr → Prop} {ret : Addr}, CodeProtected P base →
         ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 2 ∧
-          ∀ event ∈ trace, event.reads = [] ∧ event.writes = []) := by
+          (∀ event ∈ trace, event.reads = [] ∧ event.writes = []) ∧
+          trace = measureChildTestEvents base state.sp) := by
   let flags := (Arm64.AddWithCarry64 (state.readReg64 .x12) (~~~(state.readReg64 .x11)) true).2
   let compared := (state.setPState flags).advancePC
   let after := (program base).evalInst (.bCond .CS 0x20) compared
@@ -50,17 +51,21 @@ theorem measure_child_test {base : Addr} {state : Arm64.State}
     split <;> exact running
   have protectedPath {P : Addr → Prop} {ret : Addr} (code : CodeProtected P base) :
       ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 2 ∧
-        ∀ event ∈ trace, event.reads = [] ∧ event.writes = [] := by
+        (∀ event ∈ trace, event.reads = [] ∧ event.writes = []) ∧
+        trace = measureChildTestEvents base state.sp := by
     have one := ProtectedRetirement.of_step (by decide) child_test_decoded.1 pc loaded running
       (by exact running) first (by rfl) (fetch_protected code (by decide) pc)
       (by simp [ProtectedAccesses, compareChild, dataAccesses])
     have two := ProtectedRetirement.of_step (by decide) child_test_decoded.2 atBranch
       (by exact loaded) (by exact running) afterRunning second (by rfl)
       (fetch_protected code (by decide) atBranch) (by simp [ProtectedAccesses, dataAccesses])
-    refine ⟨_, .next one rfl (.next two rfl (.empty _)), rfl, ?_⟩
-    intro event member
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-    rcases member with rfl | rfl <;> exact ⟨rfl, rfl⟩
+    refine ⟨_, .next one rfl (.next two rfl (.empty _)), rfl, ?_, ?_⟩
+    · intro event member
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+      rcases member with rfl | rfl <;> exact ⟨rfl, rfl⟩
+    · change [measureEvent state.pc state.sp, measureEvent compared.pc state.sp] = _
+      rw [pc, atBranch]
+      rfl
   refine ⟨after, .step first (.step second (.refl _)), ?_, ?_, ?_, ?_, ?_, protectedPath⟩
   all_goals
     unfold after Arm64.Program.evalInst Arm64.execInstWithSvc
@@ -129,7 +134,9 @@ theorem measure_child_advance {base items : Addr} {state : Arm64.State}
         ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 4 ∧
           trace.flatMap (·.reads) = measureByteRange
             (items + BitVec.ofNat 64 (itemsOffset + 32 * cursor + 24)) 8 ∧
-          (∀ event ∈ trace, event.writes = [])) := by
+          (∀ event ∈ trace, event.writes = []) ∧
+          trace = measureChildAdvanceEvents base state.sp
+            (items + BitVec.ofNat 64 (itemsOffset + 32 * cursor + 24))) := by
   let indexed := (state.writeReg64 .x15 (items + BitVec.ofNat 64 (itemsOffset + 32 * cursor))).advancePC
   let child := (indexed.writeReg64 .x15 (BitVec.ofNat 64 count)).advancePC
   let advanced := (child.writeReg64 .x12 (BitVec.ofNat 64 (cursor + count))).advancePC
@@ -196,13 +203,18 @@ theorem measure_child_advance {base items : Addr} {state : Arm64.State}
     have d := ProtectedRetirement.of_step (by decide) child_advance_decoded.2.2.2 advancedPC
       (by exact loaded) (by exact running) (by exact running) fourth (by rfl)
       (fetch_protected code (by decide) advancedPC) (by simp [ProtectedAccesses, dataAccesses])
-    refine ⟨_, .next a rfl (.next b rfl (.next c rfl (.next d rfl (.empty _)))), rfl, ?_, ?_⟩
+    refine ⟨_, .next a rfl (.next b rfl (.next c rfl (.next d rfl (.empty _)))), rfl, ?_, ?_, ?_⟩
     · change measureByteRange (indexed.readReg64 .x15 + 24) 8 ++ [] = _
       simp only [List.append_nil]
       exact congrArg (fun p => measureByteRange p 8) indexedAddr
     · intro event member
       simp only [List.mem_cons, List.not_mem_nil, or_false] at member
       rcases member with rfl | rfl | rfl | rfl <;> rfl
+    · change [measureEvent state.pc state.sp, measureEvent indexed.pc state.sp
+        (measureByteRange (indexed.readReg64 .x15 + 24) 8), measureEvent child.pc state.sp,
+          measureEvent advanced.pc state.sp] = _
+      rw [pc, indexedPC, childPC, advancedPC, indexedAddr]
+      rfl
 
 structure ChildRegisters (base items scratch : Addr) (itemsOffset cursor stop total : Nat)
     (state : Arm64.State) : Prop where
@@ -242,7 +254,11 @@ theorem measure_child_iteration {base items scratch : Addr} {state : Arm64.State
         ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 9 ∧
           trace.flatMap (·.reads) = measureByteRange (scratch + BitVec.ofNat 64 (8 + 8 * cursor)) 8 ++
             measureByteRange (items + BitVec.ofNat 64 (itemsOffset + 32 * cursor + 24)) 8 ∧
-          (∀ event ∈ trace, event.writes = [])) := by
+          (∀ event ∈ trace, event.writes = []) ∧
+          trace = ((measureChildTestEvents base state.sp ++
+            measureChildLoadEvents base state.sp (scratch + BitVec.ofNat 64 (8 + 8 * cursor))) ++
+            scalarEvents base state.sp 0x2ec 2) ++
+            measureChildAdvanceEvents base state.sp (items + BitVec.ofNat 64 (itemsOffset + 32 * cursor + 24))) := by
   obtain ⟨tested, testedRun, testedMem, testedStatus, testedStack, testedRegs, testedPC, testTrace⟩ :=
     measure_child_test entry.pc entry.loaded entry.running
   have takesLoad : tested.pc = base + 0x2e8 := by
@@ -317,9 +333,9 @@ theorem measure_child_iteration {base items scratch : Addr} {state : Arm64.State
         addedReadOther _ (by decide) (by decide) (by decide)
 
   · intro P ret code recordGrant scratchGrant
-    obtain ⟨test, pathTest, lenTest, testAccess⟩ := testTrace (ret := ret) code
-    obtain ⟨addition, pathAdd, lenAdd, addAccess⟩ := addTrace (ret := ret) code
-    obtain ⟨advance, pathAdvance, lenAdvance, readsAdvance, writesAdvance⟩ :=
+    obtain ⟨test, pathTest, lenTest, testAccess, testEvents⟩ := testTrace (ret := ret) code
+    obtain ⟨addition, pathAdd, lenAdd, addAccess, addedEvents⟩ := addTrace (ret := ret) code
+    obtain ⟨advance, pathAdvance, lenAdvance, readsAdvance, writesAdvance, advanceEvents⟩ :=
       advanceTrace (ret := ret) code recordGrant
     have address : tested.readReg64 .x6 + (tested.readReg64 .x12 <<< 3) =
         scratch + BitVec.ofNat 64 (8 + 8 * cursor) := by
@@ -349,7 +365,7 @@ theorem measure_child_iteration {base items scratch : Addr} {state : Arm64.State
       List.flatMap_eq_nil_iff.mpr fun e he => (addAccess e he).1
     let trace := test ++ [observation loadChildLength tested] ++ addition ++ advance
     refine ⟨trace, ((pathTest.append pathRead).append pathAdd).append pathAdvance,
-      by simp [trace, lenTest, lenAdd, lenAdvance], ?_, ?_⟩
+      by simp [trace, lenTest, lenAdd, lenAdvance], ?_, ?_, ?_⟩
     · simp [trace, List.flatMap_append, noTest, noAdd, readsLoad, readsAdvance]
     · intro event member
       have h : event ∈ test ∨ event = observation loadChildLength tested ∨ event ∈ addition ∨ event ∈ advance := by
@@ -359,5 +375,15 @@ theorem measure_child_iteration {base items scratch : Addr} {state : Arm64.State
       · rfl
       · exact (addAccess _ h).2
       · exact writesAdvance _ h
+    · have loadedEvent : observation loadChildLength tested =
+          measureSiteEvent base state.sp 0x2e8 (measureByteRange (scratch + BitVec.ofNat 64 (8 + 8 * cursor)) 8) := by
+        change measureEvent tested.pc tested.sp (observation loadChildLength tested).reads = _
+        rw [takesLoad, testedStack, readsLoad]
+        rfl
+      have keptSP : added.sp = state.sp := addedStack.trans testedStack
+      have readSP : read.sp = state.sp := testedStack
+      change (((test ++ [observation loadChildLength tested]) ++ addition) ++ advance) = _
+      rw [testEvents, loadedEvent, addedEvents, advanceEvents, keptSP, readSP]
+      rfl
 
 end Rlp.ARM64

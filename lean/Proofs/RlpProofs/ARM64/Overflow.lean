@@ -1,5 +1,5 @@
 import RlpProofs.ARM64.Arithmetic
-import RlpProofs.ARM64.MeasurePath
+import RlpProofs.ARM64.MeasureTraceModel
 
 namespace Rlp.ARM64
 
@@ -80,7 +80,8 @@ theorem CarrySite.trace (site : CarrySite) {P : Addr → Prop} {base ret : Addr}
     (code : CodeProtected P base) :
     let after := (program base).evalInst site.branchInstruction (site.added state)
     ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 2 ∧
-      (∀ event ∈ trace, event.reads = [] ∧ event.writes = []) := by
+      (∀ event ∈ trace, event.reads = [] ∧ event.writes = []) ∧
+      trace = scalarEvents base state.sp site.offset 2 := by
   let added := site.added state
   let after := (program base).evalInst site.branchInstruction added
   have mem : added.mem = state.mem := by cases state; rfl
@@ -108,12 +109,18 @@ theorem CarrySite.trace (site : CarrySite) {P : Addr → Prop} {base ret : Addr}
     site.decoded.2 next (mem.symm ▸ loaded) active afterActive second
     (by rfl) (fetch_protected code (by cases site <;> decide) next)
     (by simp [Crypto.ARM64.Imported.ProtectedAccesses, CarrySite.branchInstruction, Crypto.ARM64.Imported.dataAccesses])
-  refine ⟨_, .next initial (by cases site <;> rfl) (.next branch rfl (.empty _)), rfl, ?_⟩
-  intro e member
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with rfl | rfl
-  · cases site <;> exact ⟨rfl, rfl⟩
-  · exact ⟨rfl, rfl⟩
+  refine ⟨_, .next initial (by cases site <;> rfl) (.next branch rfl (.empty _)), rfl, ?_, ?_⟩
+  · intro e member
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+    rcases member with rfl | rfl
+    · cases site <;> exact ⟨rfl, rfl⟩
+    · exact ⟨rfl, rfl⟩
+  · have first : observation site.addInstruction state = measureEvent state.pc state.sp := by
+      cases site <;> rfl
+    have later : observation site.branchInstruction added = measureEvent added.pc state.sp := by
+      cases site <;> rfl
+    rw [first, later, pc, next]
+    cases site <;> rfl
 
 
 /-- Each overflow guard executes the recorded ADDS and conditional branch. The
@@ -130,7 +137,8 @@ theorem CarrySite.step (site : CarrySite) {base : Addr} {state : Arm64.State}
         then base + BitVec.ofNat 64 site.overflowOffset else base + BitVec.ofNat 64 (site.offset + 8)) ∧
       (∀ {P : Addr → Prop} {ret : Addr}, CodeProtected P base →
         ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 2 ∧
-          ∀ event ∈ trace, event.reads = [] ∧ event.writes = []) := by
+          (∀ event ∈ trace, event.reads = [] ∧ event.writes = []) ∧
+          trace = scalarEvents base state.sp site.offset 2) := by
   let added := site.added state
   have addedMemory : added.mem = state.mem := by cases state; rfl
   have addedStack : added.sp = state.sp := by cases site <;> cases state <;> rfl

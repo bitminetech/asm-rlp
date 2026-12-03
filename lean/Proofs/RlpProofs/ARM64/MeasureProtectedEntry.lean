@@ -1,13 +1,17 @@
 import RlpProofs.ARM64.MeasureTraceCapacity
 import RlpProofs.ARM64.MeasureTraceCursor
 import RlpProofs.ARM64.MeasureTraceEntry
-import RlpProofs.ARM64.MeasureLoopEntry
+import RlpProofs.ARM64.MeasureGrantTransport
 
 namespace Rlp.ARM64
 
 open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
 open Rlp.Baseline (Placement Event)
 open Crypto.Baseline (Region Authority)
+
+def measureSetupEvents (base sp items data scratch : Addr) : List Event :=
+  (measureEntryEvents base sp items data scratch ++ scalarEvents base sp 0x258 4) ++
+    scalarEvents base sp 0x268 2
 
 /-- A sufficient scratch loan reaches the reverse loop after twelve
 protected retirements with the actual linked ABI fields loaded. -/
@@ -27,20 +31,23 @@ theorem measure_protected_setup
       initial.readReg64 .x6 = scratch.base + 8 ∧
       initial.readReg64 .x7 = BitVec.ofNat 64 records.size ∧
       initial.readReg64 .x30 = p.returnAddress ∧ records.size < wordLimit ∧
-      CodeProtected P p.code.base ∧ nonvolatile initial = nonvolatile state ∧ initial.vregs = state.vregs := by
+      CodeProtected P p.code.base ∧ nonvolatile initial = nonvolatile state ∧ initial.vregs = state.vregs ∧
+      AccessTrace (measureAbiReadable (.measure items data scratch itemsOffset dataOffset records bytes))
+        scratch.Contains [] trace ∧ trace.flatMap (·.writes) = [] ∧
+      trace = measureSetupEvents p.code.base state.sp items.base data.base scratch.base := by
   let call := Call.measure items data scratch itemsOffset dataOffset records bytes
   let P := p.footprint call
   have native : NativeEntry call p authority state := entry.2.2.2.2
   obtain ⟨prepared, first, headPath, headCount, head, headVec, tableReg, countReg, dataReg, _,
-    countNat, scratchNat, countFits, code, _, _⟩ := measure_loads_trace_of_entry entry
+    countNat, scratchNat, countFits, code, preWrites, firstActual⟩ := measure_loads_trace_of_entry entry
   obtain ⟨checked, middle, capacityPath, middleCount, memComp, liveComp, spComp, keepComp, vecComp,
-    branch, _, _, retained⟩ :=
+    branch, capAccess, capacityActual, retained⟩ :=
     measure_capacity_trace (ret := p.returnAddress) head.pc (head.memory.symm ▸ native.loaded)
       head.status (countNat.symm ▸ countFits) code
   have noShort : ¬scratch.bytes < 8 + 8 * records.size := Nat.not_lt_of_ge capacity
   rw [countNat, scratchNat, if_neg noShort] at branch
   have memory := memComp.trans head.memory
-  obtain ⟨initial, last, init, initCount, next, memInit, active, spInit, nvInit, vecInit, initialized, _⟩ :=
+  obtain ⟨initial, last, init, initCount, next, memInit, active, spInit, nvInit, vecInit, initialized, initActual⟩ :=
     measure_initialize_trace (ret := p.returnAddress) branch (memory.symm ▸ native.loaded) liveComp code
   have wholeMem := memInit.trans memory
   have argument : state.readReg64 .x2 = scratch.base :=
@@ -73,10 +80,31 @@ theorem measure_protected_setup
     simpa (config := {decide := true}) [readings, Arm64.Reg.x30, Arm64.Reg.x6, Arm64.Reg.x7] using
       (retained 30 (by decide)).trans (loadedLink.trans native.savedLink)
 
-  exact ⟨initial, (first ++ middle) ++ last, (headPath.append capacityPath).append init,
+  refine ⟨initial, (first ++ middle) ++ last, (headPath.append capacityPath).append init,
     by simp [headCount, middleCount, initCount], next, active, wholeMem,
     spInit.trans (spComp.trans head.stack), initialItems, initialData, initialScratch, initialCount,
     initialLink, by unfold wordLimit; omega, code, nvInit.trans (keepComp.trans head.preserved),
-    vecInit.trans (vecComp.trans headVec)⟩
+    vecInit.trans (vecComp.trans headVec), ?_, ?_, ?_⟩
+  · have pre : AccessTrace (measureAbiReadable call) scratch.Contains [] first := by
+      rw [firstActual]
+      exact measure_entry_accesses entry
+    have cap : AccessTrace (measureAbiReadable call) scratch.Contains [] middle :=
+      AccessTrace.of_bounds (.no_reads (fun e h => (capAccess e h).1))
+        (.of_flatMap (List.flatMap_eq_nil_iff.mpr (fun e h => (capAccess e h).2)) (by simp))
+    have initSafety : AccessTrace (measureAbiReadable call) scratch.Contains [] last := by
+      rw [initActual]
+      simp [AccessTrace, measureEvent]
+    have preEmpty : first.flatMap (·.writes) = [] := List.flatMap_eq_nil_iff.mpr (fun e h => (preWrites e h).1)
+    have capEmpty : middle.flatMap (·.writes) = [] := List.flatMap_eq_nil_iff.mpr (fun e h => (capAccess e h).2)
+    have both : AccessTrace (measureAbiReadable call) scratch.Contains [] (first ++ middle) :=
+      pre.append (by simpa [preEmpty] using cap)
+    exact both.append (by simpa [List.flatMap_append, preEmpty, capEmpty] using initSafety)
+  · rw [List.flatMap_append, List.flatMap_append,
+      List.flatMap_eq_nil_iff.mpr (fun e h => (preWrites e h).1),
+      List.flatMap_eq_nil_iff.mpr (fun e h => (capAccess e h).2), initActual]
+    rfl
+
+  · rw [firstActual, capacityActual, initActual, spComp.trans head.stack, head.stack]
+    rfl
 
 end Rlp.ARM64

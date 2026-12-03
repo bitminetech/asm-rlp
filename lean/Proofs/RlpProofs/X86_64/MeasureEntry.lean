@@ -1,5 +1,6 @@
 import RlpProofs.X86_64.Measure
 import RlpProofs.X86_64.Target
+import RlpProofs.X86_64.Schedule
 
 namespace Rlp.X86_64
 
@@ -22,6 +23,28 @@ private theorem refusal_fetch_bounds :
     (measurePrefixForms ++ measureRefusalForms).all
       (fun row => decide (row.1 + row.2.2 ≤ image.size)) = true := by decide +kernel
 
+/-- Capacity refusal borrows only the entry-readable headers and caller link. -/
+def refusalAuthority (place : Rlp.Baseline.Placement) (call : Call) (authority : Authority) : Authority where
+  executable address := authority.executable address ∧ place.code.Contains address
+  readable address := authority.readable address ∧
+    (call.inputReadable address ∨ call.headerReadable address ∨ place.callerLink.Contains address)
+  writable _ := False
+
+private theorem refusal_widen {place : Rlp.Baseline.Placement} {call : Call} {authority : Authority}
+    {access : Access} (allowed : permits (refusalAuthority place call authority) access = true) :
+    permits authority access = true := by
+  classical
+  unfold permits
+  rw [decide_eq_true_eq]
+  intro address member
+  have lane := permit_byte allowed address member
+  cases access with
+  | mk kind _ _ =>
+    cases kind
+    · exact lane.1
+    · exact lane.1
+    · exact lane.elim
+
 /-- The admitted ABI entry establishes all grants for the sequential
 insufficient-scratch execution. The native result agrees with the portable
 reference, and the entire memory is unchanged. -/
@@ -36,8 +59,11 @@ theorem measure_insufficient_entry
       some (out, trace) ∧
       (Call.measure items data scratch itemsOffset dataOffset records bytes).resultAt (memory out) (status out) ∧
       out.regs.get .rsp = state.regs.get .rsp + 8 ∧ out.rip = place.returnAddress ∧
-      out.mem = state.mem ∧ out.ms = none ∧ trace.length = 10 := by
+      out.mem = state.mem ∧ out.ms = none ∧ trace.length = 10 ∧
+      (∀ event ∈ trace, event.accesses.all (permits (refusalAuthority place
+        (.measure items data scratch itemsOffset dataOffset records bytes) authority)) = true) := by
   let call := Call.measure items data scratch itemsOffset dataOffset records bytes
+  let limited := refusalAuthority place call authority
   obtain ⟨_, layout, placement, _, native⟩ := entry
   obtain ⟨itemsLayout, dataLayout, _, scratchLayout⟩ := layout
   obtain ⟨itemsSized, offsetLower, _, itemsSpace, _, itemsCount⟩ := itemsLayout.1
@@ -59,15 +85,16 @@ theorem measure_insufficient_entry
     unfold scratchSize
     omega
   have fetch (row : Nat × Form × Nat) (listed : row ∈ measurePrefixForms ++ measureRefusalForms) :
-      permits authority ⟨.fetch, place.code.base + BitVec.ofNat 64 row.1, row.2.2⟩ = true := by
+      permits limited ⟨.fetch, place.code.base + BitVec.ofNat 64 row.1, row.2.2⟩ = true := by
     apply permits_of_lanes
     intro i inRow
-    apply mayExecute
-    rw [BitVec.add_assoc, ← BitVec.ofNat_add]
-    have inside := decide_eq_true_eq.mp ((List.all_eq_true.mp refusal_fetch_bounds) row listed)
-    exact code_address codeValid (show row.1 + i < place.code.bytes by
-      have mapped := native.codeSize
-      omega)
+    have belongs : place.code.Contains (place.code.base + BitVec.ofNat 64 row.1 + BitVec.ofNat 64 i) := by
+      rw [BitVec.add_assoc, ← BitVec.ofNat_add]
+      have inside := decide_eq_true_eq.mp ((List.all_eq_true.mp refusal_fetch_bounds) row listed)
+      exact code_address codeValid (show row.1 + i < place.code.bytes by
+        have mapped := native.codeSize
+        omega)
+    exact ⟨mayExecute _ belongs, belongs⟩
   have itemsHeaderValid : (Region.mk items.base 24).Valid := by
     change items.base.toNat + items.bytes ≤ 2 ^ 64 at itemsValid
     change items.base.toNat + 24 ≤ 2 ^ 64
@@ -81,21 +108,21 @@ theorem measure_insufficient_entry
     change scratch.base.toNat + 8 ≤ 2 ^ 64
     omega
   have itemRead (offset : Nat) (fitsHeader : offset + 8 ≤ 24) :
-      permits authority ⟨.read, state.regs.get .rdi + BitVec.ofNat 64 offset, 8⟩ = true := by
+      permits limited ⟨.read, state.regs.get .rdi + BitVec.ofNat 64 offset, 8⟩ = true := by
     apply permits_of_lanes
     intro i lane
-    apply mayRead
-    apply Or.inl
+    suffices inside : call.inputReadable _ from
+      ⟨mayRead _ (.inl inside), .inl inside⟩
     unfold Call.inputReadable
     left
     left
     rw [args.1, BitVec.add_assoc, ← BitVec.ofNat_add]
     exact code_address itemsHeaderValid (show offset + i < 24 by omega)
-  have dataRead : permits authority ⟨.read, state.regs.get .rsi + 8, 8⟩ = true := by
+  have dataRead : permits limited ⟨.read, state.regs.get .rsi + 8, 8⟩ = true := by
     apply permits_of_lanes
     intro i lane
-    apply mayRead
-    apply Or.inl
+    suffices inside : call.inputReadable _ from
+      ⟨mayRead _ (.inl inside), .inl inside⟩
     change (_ ∨ _) ∨ (Region.mk data.base 24).Contains _ ∨ _
     right
     left
@@ -103,19 +130,19 @@ theorem measure_insufficient_entry
     change (Region.mk data.base 24).Contains (data.base + (BitVec.ofNat 64 8 + BitVec.ofNat 64 i))
     rw [← BitVec.ofNat_add]
     exact code_address dataHeaderValid (show 8 + i < 24 by omega)
-  have scratchRead : permits authority ⟨.read, state.regs.get .rdx, 8⟩ = true := by
+  have scratchRead : permits limited ⟨.read, state.regs.get .rdx, 8⟩ = true := by
     apply permits_of_lanes
     intro i lane
-    apply mayRead
-    refine Or.inr (Or.inl ?_)
+    suffices inside : call.headerReadable _ from
+      ⟨mayRead _ (.inr (.inl inside)), .inr (.inl inside)⟩
     change (Region.mk scratch.base 8).Contains _
     rw [args.2.2]
     exact code_address scratchHeaderValid lane
-  have linkRead : permits authority ⟨.read, state.regs.get .rsp, 8⟩ = true := by
+  have linkRead : permits limited ⟨.read, state.regs.get .rsp, 8⟩ = true := by
     apply permits_of_lanes
     intro i lane
-    apply mayRead
-    refine Or.inr (Or.inr (linkWithin _ ?_))
+    suffices inside : place.callerLink.Contains _ from
+      ⟨mayRead _ (.inr (.inr (linkWithin _ inside))), .inr (.inr inside)⟩
     rw [← native.linkBase]
     exact code_address linkValid (native.linkSize.symm ▸ lane)
   have safe : canonical (place.code.base + 0x351) = true := by
@@ -128,10 +155,12 @@ theorem measure_insufficient_entry
     exact native.canonicalReturn
   have pc : state.rip = place.code.base + 0x280 := native.pc
   obtain ⟨out, trace, run, result, sp, rip, mem, live, steps⟩ :=
-    measure_insufficient_loaded place.code.base (permits authority) state pc native.loaded native.live
+    measure_insufficient_loaded place.code.base (permits limited) state pc native.loaded native.live
       fetch (itemRead 8 (by decide)) (itemRead 16 (by decide)) dataRead scratchRead safe
       canonicalLink linkRead records.size scratch.bytes countWord scratchWord fits insufficient
-  refine ⟨out, trace, run, ?_, sp, rip.trans native.link, mem, live, steps⟩
+  have wide : runUntilReturn place.code.base (permits authority) sequential 10 0 0 state = some (out, trace) :=
+    runUntilReturn_widen run (fun _ permission => refusal_widen permission)
+  refine ⟨out, trace, wide, ?_, sp, rip.trans native.link, mem, live, steps, runUntilReturn_permits run⟩
   have exactRef := measure_short records bytes scratch.bytes insufficient
   have statusOne : status out = 1 := by
     unfold status
@@ -158,7 +187,7 @@ theorem measure_insufficient_target
       out.regs.get .rsp = state.regs.get .rsp + 8 ∧
       out.mem = state.mem ∧ out.ms = none ∧ events.length = 10 := by
   let call := Call.measure items data scratch itemsOffset dataOffset records bytes
-  obtain ⟨out, trace, actual, reference, stack, pc, preserved, live, length⟩ :=
+  obtain ⟨out, trace, actual, reference, stack, pc, preserved, live, length, _⟩ :=
     measure_insufficient_entry entry insufficient
   have enough : 10 ≤ call.instructionBound := by
     change 10 ≤ 2048 * (1 + records.size)

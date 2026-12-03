@@ -1,4 +1,4 @@
-import RlpProofs.ARM64.MeasurePath
+import RlpProofs.ARM64.MeasureTraceModel
 import RlpProofs.ARM64.MeasureStore
 
 namespace Rlp.ARM64
@@ -24,7 +24,8 @@ theorem measure_store_trace {P : Addr → Prop} {base ret scratch : Addr} {state
       (∀ event ∈ trace, event.reads = [] ∧ event.sp = state.sp) ∧
       trace.flatMap (·.writes) = (List.range 8).map
         (fun lane => scratch + BitVec.ofNat 64 (8 + 8 * index + lane)) ∧
-      after = storedMeasure base scratch state index value := by
+      after = storedMeasure base scratch state index value ∧
+      trace = measureStoreEvents base state.sp scratch index := by
   let addr := scratch + BitVec.ofNat 64 (8 + 8 * index)
   let stored := (state.setMem (state.mem.write64 addr (BitVec.ofNat 64 value))).advancePC
   let after := stored.setPC (base + 0x270)
@@ -53,7 +54,7 @@ theorem measure_store_trace {P : Addr → Prop} {base ret scratch : Addr} {state
     (by exact running) (by exact running) branchStep (by rfl) (fetch_protected code (by decide) storedPC)
     (by simp [ProtectedAccesses, dataAccesses])
   refine ⟨after, _, .next checked1 rfl (.next checked2 rfl (.empty _)), rfl, rfl, running,
-    rfl, rfl, rfl, rfl, write_word_at state scratch (8 + 8 * index) value fits, ?_, ?_, rfl⟩
+    rfl, rfl, rfl, rfl, write_word_at state scratch (8 + 8 * index) value fits, ?_, ?_, rfl, ?_⟩
   · intro event member
     simp only [List.mem_cons, List.not_mem_nil, or_false] at member
     rcases member with rfl | rfl <;> exact ⟨rfl, rfl⟩
@@ -62,5 +63,14 @@ theorem measure_store_trace {P : Addr → Prop} {base ret scratch : Addr} {state
     change (List.range 8).map (fun lane => (scratch + BitVec.ofNat 64 (8 + 8 * index)) +
       BitVec.ofNat 64 lane) = _
     simp only [BitVec.ofNat_add, BitVec.add_assoc]
+
+  · have exactStore : observation storeLength state =
+        measureSiteEvent base state.sp 0x328 [] (measureByteRange (scratch + BitVec.ofNat 64 (8 + 8 * index)) 8) := by
+      simp [observation, storeLength, dataAccesses, Arm64.evalAddrMode, Arm64.extendVal,
+        Arm64.MemWidth.bytes, address, pc, measureSiteEvent, measureEvent, timingInputs]
+      exact ⟨rfl, rfl⟩
+    change [observation storeLength state, measureEvent stored.pc state.sp] = _
+    rw [exactStore, storedPC]
+    rfl
 
 end Rlp.ARM64

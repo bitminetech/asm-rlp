@@ -14,10 +14,14 @@ An OS cell gets a tick when that target's runner printed PASS for the
 function. A function with no vectors of its own (an L0 helper) is tested
 through the functions that call it: it gets a tick when every L2 function
 that reaches it passed on that target. A missing results file leaves the
-cells of its target empty. The proof cells stay empty: CI checks no proofs.
+cells of its target empty. An equal tick requires a checked receipt from this
+CI run covering every supported build of the ISA.
 """
 
+import argparse
 import glob
+import json
+from pathlib import Path
 import os
 import re
 import sys
@@ -97,15 +101,46 @@ def tick(function, role, os_name, isa, results_dir, graph, roles):
     return bool(tested_by) and tested_by <= ok
 
 
-def table(function, role, results_dir, graphs, roles):
+def checked_proofs(proof_dir, commit, run, revision):
+    if proof_dir is None:
+        return set()
+    registry = json.loads(Path("lean/verification-scope.json").read_text())["claims"]
+    selected = {(c["isa"], c["function"]): c for c in registry}
+    proofs = set()
+    for path in sorted(proof_dir.glob("equal-*.json")):
+        receipt = json.loads(path.read_text())
+        if (receipt["candidate"], receipt["ciRun"], receipt["expectedCommit"]) != (commit, run, revision):
+            raise ValueError(f"{path}: proof belongs to another candidate, run or statement revision")
+        for claim in receipt["checked"]:
+            isa, function = claim["isa"], claim["function"]
+            expected = selected[(isa, function)]
+            target = isa.lower()
+            if any(claim.get(key) != value for key, value in expected.items()) or claim["proof"] != "equal":
+                raise ValueError(f"{path}: unregistered proof")
+            artifacts = claim["artifacts"]
+            if set(artifacts) != {o + "-" + target for o in expected["os"]}:
+                raise ValueError(f"{path}: incomplete build coverage for {function}")
+            for platform, files in artifacts.items():
+                runner = "runner.exe" if platform.startswith("windows-") else "runner"
+                if set(files) != {"libasm-rlp.a", runner} or not all(
+                    re.fullmatch("[0-9a-f]{64}", sha) for sha in files.values()
+                ):
+                    raise ValueError(f"{path}: missing build digest for {platform}")
+            if (function, target) in proofs:
+                raise ValueError(f"{path}: duplicate receipt for {isa}.{function}")
+            proofs.add((function, target))
+    return proofs
+
+
+def table(function, role, results_dir, graphs, roles, proofs):
     lines = [f"### `{function}`", "", "| ISA | Linux | Windows | macOS | `equal` |", "|---|---|---|---|---|"]
     for isa, label in ISAS:
         cells = [TICK if tick(function, role, o, isa, results_dir, graphs[isa], roles) else "" for o in OSES]
-        lines.append("| " + " | ".join([label] + cells + [""]) + " |")
+        lines.append("| " + " | ".join([label] + cells + [TICK if (function, isa) in proofs else ""]) + " |")
     return "\n".join(lines)
 
 
-def main(results_dir, build_dir):
+def main(results_dir, build_dir, proofs):
     docs = documented()
     roles = {f: r for _, functions in docs for f, r in functions}
     graphs = {isa: callers(build_dir, isa) for isa, _ in ISAS}
@@ -117,7 +152,7 @@ def main(results_dir, build_dir):
             sys.exit(f"{path}: no Results section")
         end = re.search(r"^## ", text[m.end():], re.M)
         rest = text[m.end() + end.start():] if end else ""
-        tables = "\n\n".join(table(f, r, results_dir, graphs, roles) for f, r in functions)
+        tables = "\n\n".join(table(f, r, results_dir, graphs, roles, proofs) for f, r in functions)
         new = text[: m.end()] + "\n" + MARKER + "\n\n" + tables + "\n" + ("\n" + rest if rest else "")
         if new != text:
             with open(path, "w", encoding="utf-8") as f:
@@ -126,6 +161,14 @@ def main(results_dir, build_dir):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        sys.exit("usage: tick_tables.py RESULTS_DIR BUILD_DIR")
-    main(sys.argv[1], sys.argv[2])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("results_dir")
+    parser.add_argument("build_dir")
+    parser.add_argument("--proofs", type=Path)
+    parser.add_argument("--commit")
+    parser.add_argument("--run")
+    parser.add_argument("--revision")
+    args = parser.parse_args()
+    if args.proofs is not None and not all((args.commit, args.run, args.revision)):
+        parser.error("receipt input requires --commit, --run and --revision")
+    main(args.results_dir, args.build_dir, checked_proofs(args.proofs, args.commit, args.run, args.revision))

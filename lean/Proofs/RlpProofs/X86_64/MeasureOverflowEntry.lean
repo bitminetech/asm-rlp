@@ -22,7 +22,10 @@ theorem measure_overflow_entry
       call.resultAt (target.memory out) (target.status out) ∧ out.rip = place.returnAddress ∧
       out.regs.get .rsp = state.regs.get .rsp + 8 ∧ out.ms = none ∧
       trace.length ≤ call.instructionBound ∧
-      (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) := by
+      (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) ∧
+      MeasuredSuffix out.mem scratch (lengths records bytes) (measureCallCutoff records bytes scratch.bytes) ∧
+      (∀ address, ¬ writtenSlotRange scratch.base (measureCallCutoff records bytes scratch.bytes)
+          records.size address → out.mem.read address = state.mem.read address) := by
   let call := Call.measure items data scratch itemOffset dataOffset records bytes
   let allowed := permits authority
   let work := measureReverseBudget records records.size
@@ -164,7 +167,7 @@ theorem measure_overflow_entry
   have readyTable : ItemsAt ready.mem.read items itemOffset records := prefixMem ▸ table
   have readyDataTable : ByteListAt ready.mem.read data dataOffset bytes := prefixMem ▸ dataTable
   have readySized : Sized ready.mem.read scratch := prefixMem ▸ sized
-  obtain ⟨out, loopTrace, loopRun, loopLen, codeSeven, saved, rsp, finalLive, loopFrame⟩ :=
+  obtain ⟨out, loopTrace, loopRun, loopLen, codeSeven, saved, rsp, finalLive, loopFrame, finalSuffix, exactLoopFrame⟩ :=
     measure_reverse_overflow (state := ready) records.size 9 wf
       ⟨0, wf.nonempty, overflow⟩ (Nat.le_refl _) access
       rfl loaded prefixLive readyCount readyItems readyData readyScratch readySP readyLink native.canonicalReturn
@@ -200,8 +203,10 @@ theorem measure_overflow_entry
     change (out.regs.get .rax).toNat = _
     rw [codeSeven]
     rfl
+  have cutoff : measureCallCutoff records bytes scratch.bytes = measureStoreCutoff records bytes records.size :=
+    if_neg (Nat.not_lt_of_ge enough)
   refine ⟨out, (prelude ++ (branchTrace ++ loopTrace)).map Event.public, ?_, matchesRef, saved, rsp,
-    finalLive, ?_, ?_⟩
+    finalLive, ?_, ?_, ?_, ?_⟩
   · change scheduledRun place authority (fun _ m => m) call.instructionBound state = _
     rw [scheduledRun_idle, budgetRun]
     rfl
@@ -211,5 +216,9 @@ theorem measure_overflow_entry
     omega
   · intro address outside
     exact (loopFrame address outside).trans (congrArg (fun mem : Mem => mem.read address) prefixMem)
+  · rwa [cutoff]
+  · intro address outside
+    rw [cutoff] at outside
+    exact (exactLoopFrame address outside).trans (congrArg (fun mem : Mem => mem.read address) prefixMem)
 
 end Rlp.X86_64

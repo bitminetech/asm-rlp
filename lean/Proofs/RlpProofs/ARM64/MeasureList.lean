@@ -26,7 +26,11 @@ theorem measure_list_setup {base items scratch : Addr} {state : Arm64.State}
       (∀ {P : Addr → Prop} {ret : Addr}, CodeProtected P base →
         (∀ lane, lane < 8 → P (items + BitVec.ofNat 64 (itemsOffset + 32 * index + 24 + lane))) →
         ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 4 ∧
-          (∀ event ∈ trace, event.writes = [])) := by
+          (∀ event ∈ trace, event.writes = []) ∧
+          ReadsFrom trace (fun addr => addr ∈
+            measureByteRange (items + BitVec.ofNat 64 (itemsOffset + 32 * index + 24)) 8) ∧
+          trace = measureListSetupEvents base state.sp
+            (items + BitVec.ofNat 64 (itemsOffset + 32 * index + 24))) := by
   let one := readWordResult state 11 8 24
   let two := addWordResult one 11 11 7
   let three := (two.writeReg64 .x12 (BitVec.ofNat 64 (index + 1))).advancePC
@@ -104,10 +108,18 @@ theorem measure_list_setup {base items scratch : Addr} {state : Arm64.State}
       (by decide +kernel : imageInstruction 0x2dc = some zeroSum) threePC (by exact loaded)
       (by exact running) (by exact running) fourth (by rfl) (fetch_protected code (by decide) threePC)
       (by simp [ProtectedAccesses, dataAccesses, zeroSum])
-    refine ⟨_, .next head rfl (.next stop rfl (.next child rfl (.next zero rfl (.empty _)))), rfl, ?_⟩
-    intro event member
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-    rcases member with rfl | rfl | rfl | rfl <;> rfl
+    refine ⟨_, .next head rfl (.next stop rfl (.next child rfl (.next zero rfl (.empty _)))), rfl, ?_, ?_, ?_⟩
+    · intro event member
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+      rcases member with rfl | rfl | rfl | rfl <;> rfl
+    · apply ReadsFrom.of_flatMap ?_ (fun _ h => h)
+      change measureByteRange (state.readReg64 .x8 + 24#64) 8 ++ [] = _
+      rw [List.append_nil, address]
+    · change [measureEvent state.pc state.sp
+        (measureByteRange (state.readReg64 .x8 + 24#64) 8), measureEvent one.pc state.sp,
+        measureEvent two.pc state.sp, measureEvent three.pc state.sp] = _
+      rw [pc, onePC, twoPC, threePC, address]
+      rfl
 
 /-- Enter and complete the recorded child loop for one well-formed list whose
 encoded subtree length fits. The payload sum agrees with the reference. -/
@@ -138,7 +150,10 @@ theorem measure_list_payload {base items scratch : Addr} {state : Arm64.State}
           P (scratch + BitVec.ofNat 64 (8 + 8 * i + lane))) →
         ∃ trace, ProtectedPrefix P base ret state trace after ∧
           trace.length = 6 + 9 * (childrenOf records index).length ∧
-          (∀ event ∈ trace, event.writes = [])) := by
+          (∀ event ∈ trace, event.writes = []) ∧
+          ReadsFrom trace (childReadable items scratch itemsOffset index (index + 1) (index + (recordAt records index).items)) ∧
+          trace = measureListSetupEvents base state.sp (items + BitVec.ofNat 64 (itemsOffset + 32 * index + 24)) ++
+            measureChildrenEvents base state.sp items scratch itemsOffset records data (childrenOf records index) 0) := by
   have partition := (wf.record index inside).2.2
   rw [kind] at partition
   obtain ⟨prepared, moves, memory, stack, ready, kept, setupTrace⟩ := measure_list_setup pc loaded running table scratchBase
@@ -155,12 +170,22 @@ theorem measure_list_payload {base items scratch : Addr} {state : Arm64.State}
     by simpa using digest, kept.trans retained, ?_⟩
   intro P ret code recordGrant scratchGrant
   have nonemptyCount := (wf.record index inside).1
-  obtain ⟨first, head, headCount, headWrites⟩ := setupTrace (ret := ret) code
+  obtain ⟨first, head, headCount, headWrites, headReads, headEvents⟩ := setupTrace (ret := ret) code
     (recordGrant index (Nat.le_refl _) (by omega))
-  obtain ⟨tail, rest, tailCount, tailWrites⟩ := sumTrace (ret := ret) code
+  obtain ⟨tail, rest, tailCount, tailWrites, tailReads, tailEvents⟩ := sumTrace (ret := ret) code
     (fun i lower upper => recordGrant i (by omega) upper) scratchGrant
-  exact ⟨first ++ tail, head.append rest, by simp [List.length_append, headCount, tailCount, childrenOf, ← Nat.add_assoc],
-    fun e member => (List.mem_append.mp member).elim (headWrites e) (tailWrites e)⟩
+  refine ⟨first ++ tail, head.append rest, by simp [List.length_append, headCount, tailCount, childrenOf, ← Nat.add_assoc],
+    (fun e member => (List.mem_append.mp member).elim (headWrites e) (tailWrites e)), ?_, ?_⟩
+  · refine ReadsFrom.append ?_ ?_
+    · refine ReadsFrom.mono headReads ?_
+      intro addr read
+      exact ⟨index, by omega, Or.inl ⟨Nat.le_refl _, read⟩⟩
+    · refine ReadsFrom.mono tailReads ?_
+      intro addr read
+      obtain ⟨i, hi, lane⟩ := read
+      exact ⟨i, hi, lane.elim (fun h => Or.inl ⟨by have := h.1; omega, h.2⟩) Or.inr⟩
+  · rw [headEvents, tailEvents, stack]
+    rfl
 
 /-- Follow a list record through its exact child sum and length prefix. When
 the payload fits but the encoded length overflows, the machine reaches the
@@ -193,7 +218,9 @@ theorem measure_list_length {base items scratch : Addr} {state : Arm64.State}
           P (scratch + BitVec.ofNat 64 (8 + 8 * i + lane))) →
         ∃ trace, ProtectedPrefix P base ret state trace after ∧
           trace.length = 15 + 9 * (childrenOf records index).length ∧
-          (∀ event ∈ trace, event.writes = [])) := by
+          (∀ event ∈ trace, event.writes = []) ∧
+          ReadsFrom trace (childReadable items scratch itemsOffset index (index + 1) (index + (recordAt records index).items)) ∧
+          trace = measureListLengthEvents base state.sp items scratch itemsOffset index records data) := by
   obtain ⟨payloadState, head, mem, sp, live, atHeader, payloadReg, observed, payloadTrace⟩ :=
     measure_list_payload wf inside kind pc loaded running table scratchBase position record
       countWord readable children stopFits payloadFits
@@ -210,13 +237,19 @@ theorem measure_list_length {base items scratch : Addr} {state : Arm64.State}
   refine ⟨after, steps_then head tail, memAfter.trans mem, liveAfter, stack.trans sp,
     observed.trans kept, result, branch, ?_⟩
   intro P ret code recordGrant scratchGrant
-  obtain ⟨first, protectedPayload, headCount, headWrites⟩ :=
+  obtain ⟨first, protectedPayload, headCount, headWrites, headReads, payloadEvents⟩ :=
     payloadTrace (ret := ret) code recordGrant scratchGrant
-  obtain ⟨last, protectedHeader, tailCount, tailAccess⟩ := prefixTrace (ret := ret) code
-  refine ⟨first ++ last, protectedPayload.append protectedHeader, ?_, ?_⟩
+  obtain ⟨last, protectedHeader, tailCount, tailAccess, prefixEvents⟩ := prefixTrace (ret := ret) code
+  refine ⟨first ++ last, protectedPayload.append protectedHeader, ?_, ?_, ?_, ?_⟩
   · rw [List.length_append, headCount, tailCount]
     omega
   · intro event member
     exact (List.mem_append.mp member).elim (headWrites event) (fun h => (tailAccess event h).2)
+  · exact headReads.append (.no_reads fun e h => (tailAccess e h).1)
+  · have actual : payloadState.readReg64 HeaderSite.list.source =
+        BitVec.ofNat 64 (childSum records data (index + 1) (index + (recordAt records index).items)) := payloadReg
+    rw [payloadEvents, prefixEvents, sp, actual]
+    rw [measureListLengthEvents, if_pos payloadFits]
+    rfl
 
 end Rlp.ARM64

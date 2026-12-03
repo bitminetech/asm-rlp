@@ -1,6 +1,7 @@
 import RlpProofs.ARM64.MeasureEntry
 import RlpProofs.ARM64.Fragment
 import RlpProofs.ARM64.MeasureTraceSingleton
+import RlpProofs.ARM64.MeasureAccess
 import Proofs.ARM64.ImportedArithmetic
 
 namespace Rlp.ARM64
@@ -36,7 +37,11 @@ theorem measure_leaf_length {base items : Addr} {state : Arm64.State} {itemsOffs
       (∀ {P : Addr → Prop} {ret : Addr}, CodeProtected P base →
         (∀ lane, lane < 8 → P (items + BitVec.ofNat 64 (itemsOffset + 32 * index + 16 + lane))) →
         ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 3 ∧
-          (∀ event ∈ trace, event.writes = [])) := by
+          (∀ event ∈ trace, event.writes = []) ∧
+          ReadsFrom trace (fun a => a ∈ measureByteRange
+            (items + BitVec.ofNat 64 (itemsOffset + 32 * index + 16)) 8) ∧
+          trace = measureLeafLoadEvents base state.sp
+            (items + BitVec.ofNat 64 (itemsOffset + 32 * index + 16))) := by
   let withLength := readWordResult state 11 8 16
   let flags := (Arm64.AddWithCarry64 (BitVec.ofNat 64 length) (~~~1#64) true).2
   let tested := (withLength.setPState flags).advancePC
@@ -114,14 +119,22 @@ theorem measure_leaf_length {base items : Addr} {state : Arm64.State} {itemsOffs
       (by decide +kernel : imageInstruction 0x28c = some cmp) loadPC (by exact loaded)
       (by exact running) (by exact running) second (by rfl) (fetch_protected code (by decide) loadPC)
       (by simp [ProtectedAccesses, dataAccesses, cmp])
-    have tested := ProtectedRetirement.of_step (by decide)
+    have checkedTest := ProtectedRetirement.of_step (by decide)
       (by decide +kernel : imageInstruction 0x290 = some test) testedPC (by exact loaded)
       (by exact running) (by exact running) branch (by rfl) (fetch_protected code (by decide) testedPC)
       (by simp [ProtectedAccesses, dataAccesses, test])
-    refine ⟨_, .next head rfl (.next compared rfl (.next tested rfl (.empty _))), rfl, ?_⟩
-    intro event member
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-    rcases member with rfl | rfl | rfl <;> rfl
+    refine ⟨_, .next head rfl (.next compared rfl (.next checkedTest rfl (.empty _))), rfl, ?_, ?_, ?_⟩
+    · intro event member
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+      rcases member with rfl | rfl | rfl <;> rfl
+    · apply ReadsFrom.of_flatMap ?_ (fun _ h => h)
+      change measureByteRange (state.readReg64 .x8 + 16#64) 8 ++ [] = _
+      rw [List.append_nil, address]
+    · change [measureEvent state.pc state.sp
+        (measureByteRange (state.readReg64 .x8 + 16#64) 8),
+        measureEvent withLength.pc state.sp, measureEvent tested.pc state.sp] = _
+      rw [pc, loadPC, testedPC, address]
+      rfl
 
 @[local simp] private theorem readReg64_setPState (s : Arm64.State) (flags : Arm64.PState) (r : Arm64.Reg) :
     (s.setPState flags).readReg64 r = s.readReg64 r := by
@@ -147,7 +160,9 @@ theorem measure_singleton {base : Addr} {state : Arm64.State}
         ∃ trace, ProtectedPrefix P base ret state trace after ∧
           trace.length = (if byte.toNat < 128 then 5 else 3) ∧
           trace.flatMap (·.reads) = [state.readReg64 .x5 + state.readReg64 .x10] ∧
-          (∀ event ∈ trace, event.writes = [])) := by
+          (∀ event ∈ trace, event.writes = []) ∧
+          trace = measureSingletonEvents base state.sp (state.readReg64 .x5 + state.readReg64 .x10)
+            (decide (byte.toNat < 128))) := by
   let byte := state.mem.read8 (state.readReg64 .x5 + state.readReg64 .x10)
   let fetched := (state.writeReg64 .x12 (byte.zeroExtend 64)).advancePC
   let flags := (Arm64.AddWithCarry64 (byte.zeroExtend 64) (~~~128#64) true).2
@@ -184,11 +199,13 @@ theorem measure_singleton {base : Addr} {state : Arm64.State}
       ∃ trace, ProtectedPrefix P base ret state trace (singletonEndpoint base state) ∧
         trace.length = (if byte.toNat < 128 then 5 else 3) ∧
         trace.flatMap (·.reads) = [state.readReg64 .x5 + state.readReg64 .x10] ∧
-        (∀ event ∈ trace, event.writes = []) := by
-    obtain ⟨after, trace, path, len, _, _, _, _, reads, writes, endState⟩ :=
+        (∀ event ∈ trace, event.writes = []) ∧
+        trace = measureSingletonEvents base state.sp (state.readReg64 .x5 + state.readReg64 .x10)
+          (decide (byte.toNat < 128)) := by
+    obtain ⟨after, trace, path, len, _, _, _, _, reads, writes, endState, actual⟩ :=
       measure_singleton_trace (ret := ret) pc loaded running code readable grant
     rw [endState] at path
-    exact ⟨trace, path, len, reads, fun e h => (writes e h).1⟩
+    exact ⟨trace, path, len, reads, (fun e h => (writes e h).1), actual⟩
   by_cases small : byte.toNat < 128
   · let selected := tested.advancePC
     have notLarge : ¬128 ≤ byte.toNat := by omega

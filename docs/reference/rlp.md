@@ -314,6 +314,7 @@ rlp_measure(items, data, scratch) -> status
 ### Proofs
 
 - `equal` covers status and every subtree length and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). Expected statements by ISA: [x86-64](../../lean/Proofs/RlpProofs/X86_64/Expected.lean#L6), [ARM64](../../lean/Proofs/RlpProofs/ARM64/Expected.lean#L6), [RISC-V](../../lean/Proofs/RlpProofs/RISCV64/Expected.lean#L6).
+- The ARM64 theorem covers every caller-provided scratch capacity, including partial writes before overflow. CI publishes `equal-arm64-checked` with the statement revision, fresh kernel replay module and archive and runner digests for each OS. [ARM64 proof](../../lean/Proofs/RlpProofs/ARM64/MeasurePublicTrace.lean) · [Receipt checker](../../tests/runner/check_equal_receipt.py)
 
 ## Type `Items`
 
