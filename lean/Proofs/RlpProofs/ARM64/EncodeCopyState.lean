@@ -20,6 +20,40 @@ private theorem outsideCopy {i : BitVec 5} (lo : 12 ≤ i.toNat) (hi : i.toNat �
   have := congrArg BitVec.toNat equal
   omega
 
+/-- Scalar temporaries, memory updates and control flow do not change
+the live loop registers. -/
+theorem copy_loop_write_kept (q : Arm64.State) (r : BitVec 5) (value : Addr)
+    (temporary : r.toNat < 12 ∨ 16 < r.toNat) :
+    CopyKeepsLoop q (q.writeReg64 (.gpr r) value) := by
+  intro i lo hi
+  have different := outsideCopy lo hi r temporary
+  have notZero := outsideCopy lo hi 31#5 (by decide)
+  simp [different, notZero]
+  split <;> rfl
+
+theorem copy_loop_mem_kept (q : Arm64.State) (m : Arm64.Memory) :
+    CopyKeepsLoop q (q.setMem m) := by
+  intro i _ _
+  cases q
+  rfl
+
+theorem copy_loop_advance_kept (q : Arm64.State) :
+    CopyKeepsLoop q q.advancePC := by
+  intro i _ _
+  exact reg_advance q _
+
+theorem copy_loop_pc_kept (q : Arm64.State) (pc : Addr) :
+    CopyKeepsLoop q (q.setPC pc) := by
+  intro i _ _
+  cases q
+  rfl
+
+theorem copy_loop_flags_kept (q : Arm64.State) (flags : Arm64.PState) :
+    CopyKeepsLoop q (q.setPState flags) := by
+  intro i _ _
+  cases q
+  rfl
+
 theorem EncodeCopyWidth.pair_keeps_loop (kind : EncodeCopyWidth) (s : Arm64.State) :
     CopyKeepsLoop s (kind.stored (kind.loaded s)) := by
   intro i lo hi

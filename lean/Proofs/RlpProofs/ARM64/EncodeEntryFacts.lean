@@ -21,6 +21,7 @@ private theorem pc_mem (s : Arm64.State) (pc : Addr) (value : Addr) :
       ((s.writeReg64 .x30 value).setPC pc).vregs = s.vregs := ⟨rfl, rfl, rfl⟩
 
 set_option maxRecDepth 16384 in
+set_option maxHeartbeats 2000000 in
 /-- The nested measure call sees the original ABI arguments, the caller's
 48-byte frame, and exact saved-word layout. -/
 theorem encode_entry_facts (s : Arm64.State) (base : Addr) :
