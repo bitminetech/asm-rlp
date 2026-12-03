@@ -8,19 +8,19 @@ open Rlp.Baseline (Placement Event)
 open Rlp.Layout
 
 set_option maxRecDepth 32768
-set_option maxHeartbeats 12000000
+set_option maxHeartbeats 230000
 
+#check "encode_size_prologue_control"
 theorem encode_size_prologue_control (s : CPU) {base : Addr}
     (pc : s.pc = Routine.encodeSize.address base) :
     ControlPath .encodeSize base s (positionRows s encodeSizePrologue) (runEncodeSizePrologue s) := by
   rw [← encode_size_run_prologue]
-
   apply ControlPath.of_rows encodeSizePrologue (fun row hit => encode_size_wrapper_sites row (List.mem_append_left _ hit))
   intro j bound
   change j < 7 at bound
   interval_cases j <;> simp [encodeSizePrologue, pc, Op.step, Crypto.Poly1305.RISCV64.Op.step,
     Crypto.ChaCha20.RISCV64.Op.step, Crypto.HMACSHA256.RISCV64.Op.step,
-    Instruction.step, Crypto.RISCV64.Width.store, BitVec.add_assoc]
+    Instruction.step, Crypto.RISCV64.pc_put, Crypto.RISCV64.pc_write, Crypto.RISCV64.pc_advance, BitVec.add_assoc]
 
 def encodeSizeEpiloguePrefix : List (Nat × Op) := encodeSizeEpilogue.take 4
 
@@ -29,6 +29,7 @@ def beforeEncodeSizeRet (s : CPU) : CPU := applySites s encodeSizeEpiloguePrefix
 theorem encode_size_return_site : Routine.encodeSize.opAt 0x2e = some measureRet := by
   decide +kernel
 
+#check "encode_size_epilogue_control"
 theorem encode_size_epilogue_control (s : CPU) {base : Addr}
     (pc : s.pc = Routine.encodeSize.address base + 0x26#64) :
     ControlPath .encodeSize base s (positionRows s encodeSizeEpiloguePrefix) (beforeEncodeSizeRet s) ∧
@@ -46,6 +47,7 @@ theorem encode_size_epilogue_control (s : CPU) {base : Addr}
       Crypto.Poly1305.RISCV64.Op.step, Crypto.ChaCha20.RISCV64.Op.step,
       Crypto.HMACSHA256.RISCV64.Op.step, Instruction.step, Crypto.RISCV64.Width.load, BitVec.add_assoc]
 
+#check "encode_size_prologue_operands"
 theorem encode_size_prologue_operands (s : CPU) {c : Call} {p : Placement}
     (valid : p.stack.Valid) (alignment : p.stack.base.toNat % 8 = 0) (bytes : p.stack.bytes = 32)
     (baseSP : s.reg 2#5 - 32#64 = p.stack.base) :
@@ -69,6 +71,7 @@ theorem encode_size_prologue_operands (s : CPU) {c : Call} {p : Placement}
         Crypto.RISCV64.reg_advance, Crypto.RISCV64.reg_write, Crypto.RISCV64.reg_put, if_neg, if_pos]
       first | simpa using w0 | simpa using w8 | simpa using w16
 
+#check "encode_size_epilogue_operands"
 theorem encode_size_epilogue_operands (s : CPU) {c : Call} {p : Placement}
     (valid : p.stack.Valid) (alignment : p.stack.base.toNat % 8 = 0) (bytes : p.stack.bytes = 32)
     (baseSP : s.reg 2#5 = p.stack.base) :
@@ -97,28 +100,22 @@ private theorem saved_ne_link_or_zero (r : Reg) (saved : r ∈ calleeSaved) :
   have check : calleeSaved.all (fun j => decide (j ≠ 1#5 ∧ j ≠ 0#5)) = true := by decide
   exact of_decide_eq_true (List.all_eq_true.mp check r saved)
 
+#check "encode_size_prologue_preserves"
 theorem encode_size_prologue_preserves (s : CPU) (r : Reg) (kept : r ∈ calleeSaved)
     (r2 : r ≠ 2#5) (r9 : r ≠ 9#5) (r18 : r ≠ 18#5) :
     (runEncodeSizePrologue s).reg r = s.reg r := by
-  let setup := applySites s (encodeSizePrologue.take 6)
-  have prep : setup.reg r = s.reg r := by
-    apply measure_frame_rows
-    have touched : (encodeSizePrologue.take 6).all (fun row =>
-      (measureWrites row.2).all (fun x => decide (x ∈ ([2#5,9#5,18#5] : List Reg)))) = true := by decide +kernel
-    intro row member h
-    have one := of_decide_eq_true (List.all_eq_true.mp (List.all_eq_true.mp touched row member) r h)
-    simp only [List.mem_cons, List.not_mem_nil, or_false, r2, r9, r18] at one
-  have jump : runEncodeSizePrologue s = {setup.put 1#5 (setup.pc + 4#64) with pc := setup.pc + (-0xdc#64)} := by
-    rw [← encode_size_run_prologue]
-    have split : encodeSizePrologue = encodeSizePrologue.take 6 ++ [(12,encodeSizeJal)] := rfl
-    conv_lhs => rw [split]
-    rw [List.foldl_append]
-    rfl
-  have no := saved_ne_link_or_zero r kept
-  rw [jump]
-  change (setup.put 1#5 (setup.pc + 4#64)).reg r = _
-  simp [Crypto.RISCV64.reg_put, no.1, no.2, prep]
+  obtain ⟨away, nonzero⟩ := saved_ne_link_or_zero r kept
+  change (sizeLinkCPU (sizePrepareCPU s)).reg r = _
+  rw [(sizeLinkCPU_effect _).2.1, Crypto.RISCV64.reg_put]
+  have nz : r ≠ (0 : Reg) := nonzero
+  have noLink : r ≠ (1 : Reg) := away
+  rw [if_neg nz, if_neg noLink, sizePrepareCPU_reg s nz]
+  have a2 : r ≠ (2 : Reg) := r2
+  have a9 : r ≠ (9 : Reg) := r9
+  have a18 : r ≠ (18 : Reg) := r18
+  rw [if_neg a18, if_neg a9, if_neg a2]
 
+#check "encode_size_epilogue_preserves"
 theorem encode_size_epilogue_preserves (s : CPU) (r : Reg) (kept : r ∈ calleeSaved)
     (r2 : r ≠ 2#5) (r9 : r ≠ 9#5) (r18 : r ≠ 18#5) :
     (runEncodeSizeEpilogue s).reg r = s.reg r := by

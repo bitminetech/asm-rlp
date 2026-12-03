@@ -54,11 +54,13 @@ theorem ControlPath.timing_from_image {r : Routine} {p : Placement} {state : Sta
     exact (allPerm_true_iff _ (·.x) _ _).mp (current.executable r) (off + j) (by omega)
   have byte (j : Nat) (inside : j < 2) :
       row.1.mem.read8 (row.1.pc + BitVec.ofNat 64 j) =
-        state.cpu.mem.read8 (row.1.pc + BitVec.ofNat 64 j) :=
+        state.cpu.mem.read8 (row.1.pc + BitVec.ofNat 64 j) := by
     have sourceByte : source.mem.read8 (row.1.pc + BitVec.ofNat 64 j) =
         state.cpu.mem.read8 (row.1.pc + BitVec.ofNat 64 j) := by
       rw [pc, BitVec.add_assoc, ← BitVec.ofNat_add]
-      exact congrArg UInt8.toBitVec ((current.loaded r _ (by omega)).trans (image.loaded r _ (by omega)).symm)
+      have within : off + j < byteLength r.instructions := by omega
+      exact congrArg UInt8.toBitVec ((current.loaded r (off+j) within).trans
+        (image.loaded r (off+j) within).symm)
     exact (read8_of_cell _ (path.executableCells allowed row seen _ (executable j inside))).trans sourceByte
   have low : row.1.mem.read8 row.1.pc = state.cpu.mem.read8 row.1.pc := by simpa using byte 0 (by decide)
   have high := byte 1 (by decide)

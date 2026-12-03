@@ -74,7 +74,8 @@ theorem sizePrepareCPU_mem (s : CPU) :
   have addZero (x : Addr) : x + (0 : Addr) = x := BitVec.add_zero x
   simp only [saveMem, immutableRegs, allocReg _ (r := 2) (by decide),
     allocReg _ (r := 1) (by decide), allocReg _ (r := 9) (by decide),
-    allocReg _ (r := 18) (by decide), allocMem, addZero]
+    allocReg _ (r := 18) (by decide), allocMem, addZero, if_true, if_neg (show (1 : Reg) ≠ 2 by decide),
+    if_neg (show (9 : Reg) ≠ 2 by decide), if_neg (show (18 : Reg) ≠ 2 by decide)]
 
 #print axioms sizeLinkCPU_effect
 #print axioms sizePrepareCPU_pc

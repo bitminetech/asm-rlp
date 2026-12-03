@@ -14,15 +14,16 @@ open Rlp.Layout
 set_option maxRecDepth 32768
 set_option maxHeartbeats 18000000
 
-theorem EncodeSizeSerial.runSail {c : Call} {p : Placement} {auth : Authority} {state : State}
+theorem EncodeSizeSerial.runSailUnder {c : Call} {p : Placement} {auth : Authority} {state : State}
     (path : EncodeSizeSerial p c state.cpu)
     (entry : Entry c p auth state) (place : p.valid c auth)
     (origin : Rlp.Baseline.function c = .encodeSize)
-    {advance : Nat → Memory → Memory} (keep : Preserves (p.footprint c) advance) :
+    {advance : Nat → Memory → Memory} {P : Addr → Prop}
+    (covers : ∀ a, p.footprint c a → P a) (keep : Preserves P advance) :
     ∃ out, target.run p auth advance c.instructionBound state = some (out, path.events) ∧
-      BorrowAgreement (p.footprint c) path.final out.cpu ∧ StateAgrees out.machine out.cpu ∧
+      BorrowAgreement P path.final out.cpu ∧ StateAgrees out.machine out.cpu ∧
       target.callsAndEffects .encodeSize state path.events ∧ target.timing state path.events := by
-  let P := p.footprint c
+  have loan : Preserves (p.footprint c) advance := fun tick m a here => keep tick m a (covers a here)
   have endpoint1 : p.code.Contains path.beforeMeasure.pc := by
     rw [path.reachedMeasure, ← BitVec.add_zero (Routine.measure.address p.code.base)]
     exact entry.code .measure 0 (by omega)
@@ -58,7 +59,7 @@ theorem EncodeSizeSerial.runSail {c : Call} {p : Placement} {auth : Authority} {
     (path.beforeReturn,measureRet) List.mem_cons_self
   have retScope : (Access.fetch path.beforeReturn.pc 2).Within P := by
     intro j inside
-    exact ⟨p.code, List.mem_cons_self, returnReady.2.2 j (by change j < 2 at inside; omega)⟩
+    exact covers _ ⟨p.code, List.mem_cons_self, returnReady.2.2 j (by change j < 2 at inside; omega)⟩
   have returned : (measureRet.step path.beforeReturn).pc = p.returnAddress := by
     rw [← path.actualReturn]
     exact path.exits
@@ -67,12 +68,22 @@ theorem EncodeSizeSerial.runSail {c : Call} {p : Placement} {auth : Authority} {
         BorrowAgreement P path.final final := by
     rw [path.actualReturn]
     exact borrowed_last_return keep agreement path.returnsAt encode_size_return_site returnReady.1 returnReady.2.1 retScope returned
+  have widen {rows : List (CPU × Op)} (ready : PrefixReadiness c p rows) :
+      ∀ row ∈ rows, row.1.pc.toNat % 2 = 0 ∧
+        (row.2.accesses row.1).all (Access.permitted row.1.mem) = true ∧
+        (∀ a ∈ row.2.accesses row.1, a.Within P) ∧
+        (Access.fetch row.1.pc 2).Within P ∧
+        atCallerReturn p row.2 (row.2.step row.1) = false := by
+    intro row seen
+    obtain ⟨aligned, allowed, within, fetch, moves⟩ := ready.safe row seen
+    exact ⟨aligned, allowed, fun a mem j fit => covers _ (within a mem j fit),
+      fun j fit => covers _ (fetch j fit), moves⟩
   obtain ⟨logical, replay, copied⟩ :=
-    path.startPath.borrowed_return keep stage1.safe (BorrowAgreement.refl P state.cpu)
-      (fun tick s h => path.measurePath.borrowed_return keep stage2.safe h
-        (fun tick' s' h' => path.sizePath.borrowed_return keep stage3.safe h'
-          (fun tick'' s'' h'' => path.restorePath.borrowed_return keep stage4.safe h'' closing)))
-  have safeData : ∀ e ∈ path.events, ∀ a ∈ e.reads ++ e.writes, P a := by
+    path.startPath.borrowed_return keep (widen stage1) (BorrowAgreement.refl P state.cpu)
+      (fun tick s h => path.measurePath.borrowed_return keep (widen stage2) h
+        (fun tick' s' h' => path.sizePath.borrowed_return keep (widen stage3) h'
+          (fun tick'' s'' h'' => path.restorePath.borrowed_return keep (widen stage4) h'' closing)))
+  have safeData : ∀ e ∈ path.events, ∀ a ∈ e.reads ++ e.writes, p.footprint c a := by
     intro e observed a accessed
     simp only [EncodeSizeSerial.events, List.mem_append, List.mem_singleton] at observed
     rcases observed with first | inner | tail | restore | rfl
@@ -87,7 +98,7 @@ theorem EncodeSizeSerial.runSail {c : Call} {p : Placement} {auth : Authority} {
 
     simp only [EncodeSizeSerial.events, List.length_append, List.length_map, List.length_singleton]
     omega
-  obtain ⟨m, executed, matches⟩ := replay.runSail keep entry.placement entry.image safeData entry.board entry.view enough
+  obtain ⟨m, executed, matches⟩ := replay.runSail loan entry.placement entry.image safeData entry.board entry.view enough
   have startPC : state.cpu.pc = (routine .encodeSize).address p.code.base := by
     have h := entry.pc
     rwa [origin] at h
@@ -117,6 +128,16 @@ theorem EncodeSizeSerial.runSail {c : Call} {p : Placement} {auth : Authority} {
     · exact path.restorePath.timing_from_image entry.image image3 entry.board.decode stage4.allowed e restore
     · exact linkPath.timing_from_image entry.image image4 entry.board.decode lastAllowed _ List.mem_cons_self
 
-#print axioms EncodeSizeSerial.runSail
+theorem EncodeSizeSerial.runSail {c : Call} {p : Placement} {auth : Authority} {state : State}
+    (path : EncodeSizeSerial p c state.cpu)
+    (entry : Entry c p auth state) (place : p.valid c auth)
+    (origin : Rlp.Baseline.function c = .encodeSize)
+    {advance : Nat → Memory → Memory} (keep : Preserves (p.footprint c) advance) :
+    ∃ out, target.run p auth advance c.instructionBound state = some (out, path.events) ∧
+      BorrowAgreement (p.footprint c) path.final out.cpu ∧ StateAgrees out.machine out.cpu ∧
+      target.callsAndEffects .encodeSize state path.events ∧ target.timing state path.events :=
+  path.runSailUnder entry place origin (fun _ here => here) keep
+
+#print axioms EncodeSizeSerial.runSailUnder
 
 end Rlp.RISCV64

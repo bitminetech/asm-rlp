@@ -28,16 +28,29 @@ theorem encode_size_execution {p : Placement} {auth : Authority} {state : State}
       call.resultAt (target.memory final) (target.status final) ∧
       target.callsAndEffects .encodeSize state trace ∧ target.timing state trace ∧
       (∀ a, p.footprint call a → ¬p.stack.Contains a → ¬scratch.Contains a → ¬out.Contains a →
-        final.cpu.mem.read8 a = state.cpu.mem.read8 a) := by
+        final.cpu.mem.read8 a = state.cpu.mem.read8 a) ∧
+      (advance = (fun _ bytes => bytes) →
+        ∀ a, ¬p.stack.Contains a → ¬scratch.Contains a → ¬out.Contains a →
+        final.cpu.mem.read8 a = state.cpu.mem.read8 a) ∧
+      MeasuredSuffix final.cpu scratch.base rs payload (measureCallCutoff rs payload scratch.bytes) ∧
+      (∀ a, scratch.Contains a →
+        ¬writtenSlotRange scratch.base (measureCallCutoff rs payload scratch.bytes) rs.size a →
+        final.cpu.mem.read8 a = state.cpu.mem.read8 a) ∧
+      (∀ err, rlp_encode_size rs payload scratch.bytes = .error err →
+        ∀ a, out.Contains a → final.cpu.mem.read8 a = state.cpu.mem.read8 a) := by
   let call := Call.encodeSize items data scratch out ioff doff rs payload
-  obtain ⟨serial, result, saved, frame⟩ := encode_size_serial valid place entry stackBytes
+  obtain ⟨serial, result, saved, frame, scratchFrame, scratchResult, refusedFrame⟩ := encode_size_serial valid place entry stackBytes
   obtain ⟨final, actual, related, matched, calls, timing⟩ := serial.runSail entry place rfl keep
   have work : serial.events.length ≤ call.instructionBound := by
     have total := serial.work
     simp only [EncodeSizeSerial.events, List.length_append, List.length_map, List.length_singleton]
     omega
   have regs (r : Crypto.RISCV64.Reg) : final.cpu.reg r = serial.final.reg r := by simp [CPU.reg, related.registers]
-  refine ⟨final, serial.events, actual, work, ?_, ?_, calls, timing, ?_⟩
+  have holdScratch (a : Addr) (within : scratch.Contains a) : p.footprint call a :=
+    ⟨scratch, by simp [call, Call.inputs, Call.mutableRegions], within⟩
+  have holdOut (a : Addr) (within : out.Contains a) : p.footprint call a :=
+    ⟨out, by simp [call, Call.inputs, Call.mutableRegions], within⟩
+  refine ⟨final, serial.events, actual, work, ?_, ?_, calls, timing, ?_, ?_, ?_, ?_, ?_⟩
   · constructor
     · rw [matched.regs.pc, ← related.pc, serial.exits]
     · intro r kept
@@ -56,6 +69,34 @@ theorem encode_size_execution {p : Placement} {auth : Authority} {state : State}
     exact read8_of_cell addr (related.memory addr scope)
   · intro addr held noStack noScratch noOut
     exact read8_of_cell addr ((related.memory addr held).symm.trans (frame addr noStack noScratch noOut))
+
+  · intro idle a noStack noScratch noOut
+    obtain ⟨other, runIdle, agree, _, _, _⟩ :=
+      serial.runSailUnder entry place rfl (P := fun _ => True) (fun _ _ => True.intro)
+        (advance := fun _ bytes => bytes) (fun _ _ _ _ => rfl)
+    rw [idle] at actual
+    have same : final = other := congrArg Prod.fst (Option.some.inj (actual.symm.trans runIdle))
+    rw [same]
+    exact read8_of_cell a ((agree.memory a True.intro).symm.trans (frame a noStack noScratch noOut))
+  · intro i lower upper
+    obtain ⟨bounded, bytes⟩ := scratchResult i lower upper
+    refine ⟨bounded, ?_⟩
+    intro k
+    have sized : Sized state.cpu.mem.read8 scratch := valid.1.2.2.2
+    have fit : scratchSize rs.size ≤ scratch.bytes := by
+      by_contra short
+      unfold measureCallCutoff at lower
+      rw [if_pos (by omega : scratch.bytes < scratchSize rs.size)] at lower
+      omega
+    have inside := Crypto.ARM64.Imported.caller_region_contains_offset scratch sized.1
+      (8 + 8 * i + k.val) (by unfold scratchSize at fit; have := k.isLt; omega)
+    exact (read8_of_cell _ (related.memory _ (holdScratch _ inside)).symm).trans (bytes k)
+  · intro a inside notWritten
+    exact read8_of_cell a ((related.memory a (holdScratch a inside)).symm.trans
+      (scratchFrame a inside notWritten))
+  · intro err reason a inside
+    exact read8_of_cell a ((related.memory a (holdOut a inside)).symm.trans
+      (refusedFrame err reason a inside))
 
 #print axioms encode_size_execution
 
