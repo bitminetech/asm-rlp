@@ -234,6 +234,7 @@ LOCAL_FUNCTION rlp_measure
     j       5f
 2:  HEADER_SIZE t5, t2, t3
     add     t5, t5, t2
+    bltu    t5, t2, 92f
     j       5f
     /* List: header and the encoded lengths of its children. */
 3:  ld      t2, RLP_ITEM_ITEMS(a7)
@@ -245,6 +246,7 @@ LOCAL_FUNCTION rlp_measure
     add     t4, t4, a6
     ld      t4, 0(t4)
     add     t5, t5, t4
+    bltu    t5, t4, 92f
     slli    t4, t3, RLP_ITEM_SHIFT
     add     t4, t4, a3
     ld      t4, RLP_ITEM_ITEMS(t4)
@@ -252,6 +254,7 @@ LOCAL_FUNCTION rlp_measure
     j       4b
 6:  HEADER_SIZE t6, t5, t4
     add     t5, t5, t6
+    bltu    t5, t6, 92f
 5:  slli    t4, a4, 3
     add     t4, t4, a6
     sd      t5, 0(t4)
@@ -259,6 +262,8 @@ LOCAL_FUNCTION rlp_measure
 9:  li      a0, RLP_OK
     ret
 91: li      a0, RLP_BUFFER_TOO_SMALL
+    ret
+92: li      a0, RLP_LENGTH_OVERFLOW
     ret
 END_FUNCTION rlp_measure
 
@@ -279,7 +284,11 @@ FUNCTION rlp_encode_size
     bnez    a0, 1f
     ld      t0, RLP_SCRATCH_LENGTHS(s1)
     addi    t0, t0, RLP_BL_FIXED
-    sd      t0, 0(s2)
+    li      t1, RLP_BL_FIXED
+    bgeu    t0, t1, 2f
+    li      a0, RLP_LENGTH_OVERFLOW
+    j       1f
+2:  sd      t0, 0(s2)
 1:  UNWIND_BEGIN_EPILOGUE
     ld      ra, 0(sp)
     UNWIND_RESTORE ra
@@ -319,8 +328,10 @@ FUNCTION rlp_encode
     call    rlp_measure
     bnez    a0, 99f
     ld      t0, RLP_SCRATCH_LENGTHS(s3)
-    ld      t1, RLP_BL_SIZE(s4)
     li      t2, RLP_BL_FIXED
+    addi    t1, t0, RLP_BL_FIXED
+    bltu    t1, t2, 92f
+    ld      t1, RLP_BL_SIZE(s4)
     bltu    t1, t2, 91f
     sub     t1, t1, t2
     bltu    t1, t0, 91f
@@ -417,6 +428,8 @@ FUNCTION rlp_encode
 90: li      a0, RLP_OK
     j       99f
 91: li      a0, RLP_BUFFER_TOO_SMALL
+    j       99f
+92: li      a0, RLP_LENGTH_OVERFLOW
 99: UNWIND_BEGIN_EPILOGUE
     ld      ra, 0(sp)
     UNWIND_RESTORE ra

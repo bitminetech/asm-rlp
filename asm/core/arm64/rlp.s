@@ -226,7 +226,8 @@ LOCAL_FUNCTION rlp_measure
     mov     x13, #1
     b       5f
 2:  HEADER_SIZE x14, x11
-    add     x13, x14, x11
+    adds    x13, x14, x11
+    b.cs    92f
     b       5f
     /* List: header and the encoded lengths of its children. */
 3:  ldr     x11, [x8, #RLP_ITEM_ITEMS]
@@ -236,18 +237,22 @@ LOCAL_FUNCTION rlp_measure
 4:  cmp     x12, x11
     b.hs    6f
     ldr     x14, [x6, x12, lsl #3]
-    add     x13, x13, x14
+    adds    x13, x13, x14
+    b.cs    92f
     add     x15, x3, x12, lsl #RLP_ITEM_SHIFT
     ldr     x15, [x15, #RLP_ITEM_ITEMS]
     add     x12, x12, x15
     b       4b
 6:  HEADER_SIZE x14, x13
-    add     x13, x13, x14
+    adds    x13, x13, x14
+    b.cs    92f
 5:  str     x13, [x6, x7, lsl #3]
     b       1b
 9:  mov     x0, #RLP_OK
     ret
 91: mov     x0, #RLP_BUFFER_TOO_SMALL
+    ret
+92: mov     x0, #RLP_LENGTH_OVERFLOW
     ret
 END_FUNCTION rlp_measure
 
@@ -265,7 +270,8 @@ FUNCTION rlp_encode_size
     bl      rlp_measure
     cbnz    x0, 1f
     ldr     x9, [x19, #RLP_SCRATCH_LENGTHS]
-    add     x9, x9, #RLP_BL_FIXED
+    adds    x9, x9, #RLP_BL_FIXED
+    b.cs    2f
     str     x9, [x20]
 1:  UNWIND_BEGIN_EPILOGUE
     ldp     x19, x20, [sp, #16]
@@ -274,6 +280,8 @@ FUNCTION rlp_encode_size
     UNWIND_RESTORE_FPLR_X 32
     UNWIND_END_EPILOGUE
     ret
+2:  mov     x0, #RLP_LENGTH_OVERFLOW
+    b       1b
 END_FUNCTION rlp_encode_size
 
 /*
@@ -298,10 +306,10 @@ FUNCTION rlp_encode
     bl      rlp_measure
     cbnz    x0, 99f
     ldr     x9, [x21, #RLP_SCRATCH_LENGTHS]
-    ldr     x10, [x22, #RLP_BL_SIZE]
-    subs    x10, x10, #RLP_BL_FIXED
-    b.lo    91f
-    cmp     x10, x9
+    adds    x10, x9, #RLP_BL_FIXED
+    b.cs    92f
+    ldr     x11, [x22, #RLP_BL_SIZE]
+    cmp     x11, x10
     b.lo    91f
     mov     x10, #RLP_BL_FIXED
     stp     x10, x9, [x22, #RLP_BL_OFFSET]
@@ -389,6 +397,8 @@ FUNCTION rlp_encode
 90: mov     x0, #RLP_OK
     b       99f
 91: mov     x0, #RLP_BUFFER_TOO_SMALL
+    b       99f
+92: mov     x0, #RLP_LENGTH_OVERFLOW
 99: UNWIND_BEGIN_EPILOGUE
     ldp     x21, x22, [sp, #32]
     UNWIND_RESTORE_REGP x21, x22, 32

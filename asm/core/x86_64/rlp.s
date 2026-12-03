@@ -276,7 +276,9 @@ LOCAL_FUNCTION rlp_measure
     mov     $1, %edi
     jmp     5f
 2:  HEADER_SIZE %rax, %r11
-    lea     (%rax,%r11), %rdi
+    mov     %rax, %rdi
+    add     %r11, %rdi
+    jc      92f                         /* encoded length does not fit in u64 */
     jmp     5f
     /* List: header and the encoded lengths of its children. */
 3:  mov     RLP_ITEM_ITEMS(%r10), %r11
@@ -286,17 +288,21 @@ LOCAL_FUNCTION rlp_measure
 4:  cmp     %r11, %rcx
     jae     6f
     add     (%rdx,%rcx,8), %rdi
+    jc      92f
     mov     %rcx, %rax
     shl     $RLP_ITEM_SHIFT, %rax
     add     RLP_ITEM_ITEMS(%r8,%rax), %rcx
     jmp     4b
 6:  HEADER_SIZE %rax, %rdi
     add     %rax, %rdi
+    jc      92f
 5:  mov     %rdi, (%rdx,%r9,8)
     jmp     1b
 9:  xor     %eax, %eax
     ret
 91: mov     $RLP_BUFFER_TOO_SMALL, %eax
+    ret
+92: mov     $RLP_LENGTH_OVERFLOW, %eax
     ret
 END_FUNCTION rlp_measure
 
@@ -316,7 +322,10 @@ FUNCTION rlp_encode_size
     jnz     1f
     mov     RLP_SCRATCH_LENGTHS(%rbx), %rcx
     add     $RLP_BL_FIXED, %rcx
+    jc      2f
     mov     %rcx, (%rbp)
+    jmp     1f
+2:  mov     $RLP_LENGTH_OVERFLOW, %eax
 1:  UNWIND_BEGIN_EPILOGUE
     add     $8, %rsp
     UNWIND_FREE 8
@@ -346,6 +355,9 @@ FUNCTION rlp_encode
     test    %rax, %rax
     jnz     99f
     mov     RLP_SCRATCH_LENGTHS(%rbp), %r9
+    mov     %r9, %r10
+    add     $RLP_BL_FIXED, %r10
+    jc      92f
     mov     RLP_BL_SIZE(%r13), %r10
     sub     $RLP_BL_FIXED, %r10
     jb      91f
@@ -457,6 +469,8 @@ FUNCTION rlp_encode
 90: xor     %eax, %eax
     jmp     99f
 91: mov     $RLP_BUFFER_TOO_SMALL, %eax
+    jmp     99f
+92: mov     $RLP_LENGTH_OVERFLOW, %eax
 99: UNWIND_BEGIN_EPILOGUE
     add     $8, %rsp
     UNWIND_FREE 8

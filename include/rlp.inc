@@ -17,6 +17,9 @@
 .set RLP_NEGATIVE_LENGTH, 5        /* "negative length" */
 .set RLP_NON_CANONICAL, 6          /* DecodingError with no message */
 
+/* The complete encoded length or its ByteList size cannot be stored in a u64. */
+.set RLP_LENGTH_OVERFLOW, 7
+
 /* ---------------------------------------------------------------- Item kinds */
 
 .set RLP_KIND_BYTES, 1
