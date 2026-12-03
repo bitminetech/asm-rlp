@@ -33,19 +33,25 @@ theorem encode_restore_frame {P : Addr → Prop} {base : Addr} {entry s : Arm64.
     intro n hn
     simpa only [BitVec.ofNat_add, BitVec.add_assoc] using preserved (off+n) (by omega)
   have entryMem := (encode_entry_facts entry base).1
+  have fromSaved (off : Nat) (fits : off + 8 ≤ 48) :
+      s.mem.read64 (s.sp + BitVec.ofNat 64 off) =
+        (encodeFrameMemory entry.mem (encodeStack entry) (entry.readReg64 .x29) (entry.readReg64 .x30)
+          (entry.readReg64 .x19) (entry.readReg64 .x20) (entry.readReg64 .x21) (entry.readReg64 .x22)).read64
+          (encodeStack entry+BitVec.ofNat 64 off) :=
+    (changeWord off fits).trans (congrArg₂ Arm64.Memory.read64 entryMem
+      (congrArg (· + BitVec.ofNat 64 off) stack))
   have w29 : s.mem.read64 s.sp = entry.readReg64 .x29 := by
     simpa only [show BitVec.ofNat 64 0 = 0#64 from rfl, BitVec.add_zero] using
-      (changeWord 0 (by decide)).trans (by rw [stack, entryMem]; exact saved.1)
-  have w30 := (changeWord 8 (by decide)).trans (by rw [stack, entryMem]; exact saved.2.1)
-  have w19 := (changeWord 16 (by decide)).trans (by rw [stack, entryMem]; exact saved.2.2.1)
-  have w20 := (changeWord 24 (by decide)).trans (by rw [stack, entryMem]; exact saved.2.2.2.1)
-  have w21 := (changeWord 32 (by decide)).trans (by rw [stack, entryMem]; exact saved.2.2.2.2.1)
-  have w22 := (changeWord 40 (by decide)).trans (by rw [stack, entryMem]; exact saved.2.2.2.2.2)
+      ((fromSaved 0 (by decide)).trans (by simpa only [show BitVec.ofNat 64 0 = 0#64 from rfl, BitVec.add_zero] using saved.1))
+  have w30 : s.mem.read64 (s.sp+8#64) = entry.readReg64 .x30 := (fromSaved 8 (by decide)).trans saved.2.1
+  have w19 : s.mem.read64 (s.sp+16#64) = entry.readReg64 .x19 := (fromSaved 16 (by decide)).trans saved.2.2.1
+  have w20 : s.mem.read64 (s.sp+24#64) = entry.readReg64 .x20 := (fromSaved 24 (by decide)).trans saved.2.2.2.1
+  have w21 : s.mem.read64 (s.sp+32#64) = entry.readReg64 .x21 := (fromSaved 32 (by decide)).trans saved.2.2.2.2.1
+  have w22 : s.mem.read64 (s.sp+40#64) = entry.readReg64 .x22 := (fromSaved 40 (by decide)).trans saved.2.2.2.2.2
   obtain ⟨final, trace, path, cost, endPC, live, sp, mem, vectors, x0, x19, x20, x21, x22, x29, x30, others⟩ :=
     encode_epilogue _ _ _ _ _ _ pc loaded running code aligned readable frame w19 w20 w21 w22 w29 w30
   have returnedSP : final.sp = entry.sp := by
-    rw [sp, stack, encodeStack, BitVec.add_assoc]
-    rfl
+    rw [sp, stack, encodeStack, BitVec.add_assoc, show -48#64+48#64 = 0#64 from rfl, BitVec.add_zero]
   refine ⟨final, trace, path, cost, endPC, live, returnedSP, mem, vectors, x0, ?_⟩
   funext i
   let r := BitVec.ofNat 5 (18+i.val)

@@ -110,7 +110,7 @@ theorem encode_body_of_measurement
       simpa only [EncodeSizeMeasureResult, if_neg noSmall, if_neg noOverflow] using measured
     exact encode_success_body wf enough fits capacity ok.2 returnPC mapped running nested.code ok.1
       itemPtr dataPtr scratchPtr outPtr itemLayout dataLayout layoutOut scratchAt.1
-      outItems outData scratchOut.symm rItemsHeader rItems rDataHeader rData rScratch rOut wOut
+      outItems outData (fun a h => scratchOut a ⟨h.2,h.1⟩) rItemsHeader rItems rDataHeader rData rScratch rOut wOut
       nested.itemsGrant nested.dataGrant nested.scratchGrant outGrant
   · have rSlot (room : scratchSize records.size ≤ scratch.bytes) :
         s.mem.canRead (scratch.base+8#64) 8 = true :=
@@ -132,8 +132,7 @@ theorem encode_body_of_measurement
         layoutOut rSlot rCap ownSlot (fun i h =>
           outGrant _ (caller_region_contains_offset _ outputAt.1 _ (by have := outputAt.2.2.1; omega)))
     refine ⟨after, trace, path, by omega, atExit, live, code, ?_, sp, vectors, kept, ?_, ?_⟩
-    · change matchesResult (rlp_encode records bytes scratch.bytes output.bytes) _ _
-      rw [failed,status]
+    · simp only [call, Call.resultAt, failed, status]
       cases error <;> decide
     · intro a _
       rw [mem]

@@ -36,7 +36,7 @@ theorem encode_scheduled_result
       intro r member a contained
       have inside : p.footprint call a := ⟨r, by
         simp only [Placement.footprint, List.mem_cons]
-        exact .inr (.inr member), contained⟩
+        exact .inr (.inr (List.mem_append_right _ member)), contained⟩
       change serial.mem.read8 a = final.mem.read8 a
       simp only [Arm64.Memory.read8, agrees a inside])
   · intro identity

@@ -1,3 +1,4 @@
+import RlpProofs.Region
 import RlpProofs.ARM64.EncodeTraversal
 import RlpProofs.ARM64.EncodeWordLoad
 import RlpProofs.ARM64.EncodeMove
@@ -88,7 +89,7 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     rw [i1, show s1.mem = s.mem from m1]
     exact read_word_at table.1.2.2.2.2.1
   have itemHeader (off : Nat) (fits : off+8 ≤ 24) :
-      s.mem.canRead (items.base+BitVec.ofNat 64 off) 8 = true :=
+      s.mem.canRead (items.base+BitVec.ofNat 64 off) 8 = true := by
     have valid := (subregion (start := 0) (len := 24) table.1.1.1
       (by have := table.1.2.1; have := table.1.2.2.2.1; omega) (by decide)).1
     have hdr : (Region.mk items.base 24).Valid := by simpa using valid
