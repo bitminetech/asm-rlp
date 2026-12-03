@@ -24,7 +24,11 @@ def scanApproach (a : DecodeAddresses) (pc : Addr) :=
   apply if_neg
   intro eq
   have h := congrArg (fun x : Addr => x-a.base) eq
-  simp [BitVec.add_comm a.base] at h
+  simp only [BitVec.add_comm a.base,BitVec.add_sub_cancel] at h
+  exact (by decide : (0x1b8 : Addr) ≠ 0x38) h
+
+theorem scanApproach_world_check (w : DecodeWorld) : scanApproach w.addresses (w.base+0x1b8) = checkEvents w.addresses :=
+  scanApproach_check w.addresses
 
 def storeEvents (a : DecodeAddresses) (k : Kind) (count : Nat) :=
   emitEvents a.base a.sp a.table k count ++ [measureEvent (a.base+0x1b4) a.sp]
@@ -37,7 +41,7 @@ a completed extent. A successful store or parent restore visits the test again. 
 def scanEvents (a : DecodeAddresses) (input : ByteArray) (cap pos stop : Nat) (bound : stop ≤ input.size)
     (fs : List (Frame input.size)) (count : Nat) : List Event :=
   if here : pos < stop then
-    let parsed := headerEvents a.base a.sp a.wire input pos stop fs.isEmpty input[pos]'(by omega) bound
+    let parsed := headerEvents a.base a.sp a.wire input pos stop fs.isEmpty (input[pos]'(by omega)) bound
     parsed ++ (match readHeader input pos stop here bound fs.isEmpty with
       | .error _ => []
       | .ok head =>

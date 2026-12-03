@@ -24,9 +24,14 @@ private def decoderExitOffset : Status → Nat
   | .nonCanonical => DecodeExit.nonCanonical.offset
   | .lengthOverflow => 0
 
-private def resultOffset : Result (Array Record) → Nat
+def resultOffset : Result (Array Record) → Nat
   | .ok _ => DecodeExit.ok.offset
   | .error status => decoderExitOffset status
+
+theorem resultOffset_fits (result : Result (Array Record)) : resultOffset result + 8 ≤ 0x234 := by
+  cases result with
+  | ok _ => decide
+  | error status => cases status <;> decide
 
 def decoderEvents (base sp : Addr) (encoded items : Region) (offset : Nat) (bytes : ByteArray) :=
   if bytes.size = 0 then startEvents base sp encoded.base ++ decodeStraight (base+0x204) sp 2
@@ -45,15 +50,15 @@ theorem decode_scheduled {encoded items : Region} {off : Nat} {bytes : ByteArray
     ∃ out trace, target.run p auth external (Call.decode encoded items off bytes).instructionBound s =
       some (out,trace) ∧ trace = decoderEvents p.code.base s.sp encoded items off bytes ∧
       trace.length ≤ (Call.decode encoded items off bytes).instructionBound ∧
-      target.returned p s out ∧ (Call.decode encoded items off bytes).resultAt (machineMemory out) (target.status out) ∧
+      target.timing s trace ∧ target.returned p s out ∧ (Call.decode encoded items off bytes).resultAt (machineMemory out) (target.status out) ∧
       (∀ addr, p.footprint (.decode encoded items off bytes) addr → ¬items.Contains addr →
         out.mem.read8 addr = s.mem.read8 addr) ∧
       (external = (fun _ m => m) → ∀ addr, ¬items.Contains addr → out.mem.read8 addr = s.mem.read8 addr) ∧
       (∀ addr, items.Contains addr → out.mem.read8 addr =
         (applyDecodeWrites items.base s.mem (decodeWrites bytes items.bytes)).read8 addr) := by
   by_cases empty : bytes.size = 0
-  · obtain ⟨out,tr,run,len,shape,abi,value,frame,allMem⟩ := decode_empty_scheduled_frame entry empty preserves
-    refine ⟨out,tr,run,by simpa [decoderEvents,empty] using shape,by simp [len,Call.instructionBound,empty],abi,value,
+  · obtain ⟨out,tr,run,len,shape,timed,abi,value,frame,allMem⟩ := decode_empty_scheduled_frame entry empty preserves
+    refine ⟨out,tr,run,by simpa [decoderEvents,empty] using shape,by simp [len,Call.instructionBound,empty],timed,abi,value,
       (fun addr inside _ => by simp only [Arm64.Memory.read8,frame addr inside]),
       (fun id addr _ => by rw [allMem id]),?_⟩
     intro addr inside
@@ -85,7 +90,7 @@ theorem decode_scheduled {encoded items : Region} {off : Nat} {bytes : ByteArray
   have actualEvents : (tr++tail) = decoderEvents p.code.base s.sp encoded items off bytes := by
     rw [shape,ends.events,final.stack,chosen]
     simp only [decoderEvents,if_neg empty]; rfl
-  refine ⟨out,_,run,actualEvents,bound,?_,?_,?_,?_,?_⟩
+  refine ⟨out,_,run,actualEvents,bound,closed.linked_timing entry.2.2.2.2.loaded,?_,?_,?_,?_,?_⟩
   · change returned p s out
     rw [regs]
     exact ⟨ends.status,ends.pc.trans link,ends.stack.trans final.stack,ends.saved.trans final.saved,

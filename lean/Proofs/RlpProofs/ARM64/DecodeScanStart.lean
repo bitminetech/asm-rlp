@@ -34,7 +34,7 @@ theorem ScanPosition.prepare {w s pos stop fs a b} (h : ScanPosition w s pos sto
     have keep := HeaderPreserved.of_regs reg mem live sp v
     have nextZero : t.readReg64 .x10 = 0 := (keep.registers 10 (by decide)).trans zero
     have notNil := nested here
-    refine ⟨t,_,path,by change (2:Nat) ≤ 2; decide,by rw [pc]; rw [scanApproach_check w.addresses]; simp [checkEvents,DecodeWorld.addresses,decodeStraight,h.frame.stack,BitVec.add_assoc],mem,loc,h.header keep,?_⟩
+    refine ⟨t,_,path,by change (2:Nat) ≤ 2; decide,by rw [pc]; rw [scanApproach_world_check w]; simp [checkEvents,DecodeWorld.addresses,decodeStraight,h.frame.stack,BitVec.add_assoc],mem,loc,h.header keep,?_⟩
     cases fs <;> simp_all
 
 theorem ScanPosition.atEnd {w s pos stop fs a b} (h : ScanPosition w s pos stop fs a b)
@@ -48,7 +48,7 @@ theorem ScanPosition.atEnd {w s pos stop fs a b} (h : ScanPosition w s pos stop 
     have same : s.readReg64 .x7 = s.readReg64 .x8 := by rw [h.cursor,h.endReg,endOfList]
     rw [if_pos same] at loc
     have keep := HeaderPreserved.of_regs reg mem live sp v
-    exact ⟨t,_,path,rfl,by rw [pc]; rw [scanApproach_check w.addresses]; simp [checkEvents,DecodeWorld.addresses,decodeStraight,h.frame.stack,BitVec.add_assoc],mem,loc,h.header keep,nonzero,(keep.registers 10 (by decide)).trans zero⟩
+    exact ⟨t,_,path,rfl,by rw [pc]; rw [scanApproach_world_check w]; simp [checkEvents,DecodeWorld.addresses,decodeStraight,h.frame.stack,BitVec.add_assoc],mem,loc,h.header keep,nonzero,(keep.registers 10 (by decide)).trans zero⟩
 
 /-- Refine the closing sentinel test using the logical stack invariant and
 the real table capacity. -/

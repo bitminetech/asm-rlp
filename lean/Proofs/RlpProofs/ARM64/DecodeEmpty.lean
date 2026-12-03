@@ -1,5 +1,6 @@
 import RlpProofs.ARM64.DecodeStart
 import RlpProofs.ARM64.MeasurePath
+import RlpProofs.ARM64.RetirementProfile
 
 set_option maxRecDepth 16384
 
@@ -38,7 +39,7 @@ theorem decode_empty_scheduled_frame {encoded items : Region} {offset : Nat} {by
     (empty : bytes.size = 0) {external : Nat → Crypto.Baseline.Memory → Crypto.Baseline.Memory}
     (preserves : Crypto.Baseline.Preserves (p.footprint (.decode encoded items offset bytes)) external) :
     ∃ out trace, target.run p authority external (Call.decode encoded items offset bytes).instructionBound s =
-      some (out,trace) ∧ trace.length = 6 ∧ trace = startEvents p.code.base s.sp encoded.base ++ decodeStraight (p.code.base+0x204) s.sp 2 ∧ target.returned p s out ∧
+      some (out,trace) ∧ trace.length = 6 ∧ trace = startEvents p.code.base s.sp encoded.base ++ decodeStraight (p.code.base+0x204) s.sp 2 ∧ target.timing s trace ∧ target.returned p s out ∧
       (Call.decode encoded items offset bytes).resultAt (machineMemory out) (target.status out) ∧
       (∀ a, p.footprint (.decode encoded items offset bytes) a → out.mem.cells a = s.mem.cells a) ∧
       (external = (fun _ m => m) → out.mem = s.mem) := by
@@ -77,7 +78,7 @@ theorem decode_empty_scheduled_frame {encoded items : Region} {offset : Nat} {by
     simp [len,Call.instructionBound,empty]
   obtain ⟨out,run,cpu,cells⟩ := path.scheduled preserves 0 _ budget s rfl (fun _ _ => rfl)
   have regs := locality_state_of_CPU serial out cpu
-  refine ⟨out,trace,run,len,by simpa only [arg] using shape,?_,?_,?_,?_⟩
+  refine ⟨out,trace,run,len,by simpa only [arg] using shape,path.linked_timing native.loaded,?_,?_,?_,?_⟩
   · change returned p s out
     rw [regs]
     exact ⟨live,endPC,sp,saved,vec⟩
@@ -101,7 +102,7 @@ theorem decode_empty_scheduled {encoded items : Region} {offset : Nat} {bytes : 
       some (out,trace) ∧ trace.length = 6 ∧ target.returned p s out ∧
       (Call.decode encoded items offset bytes).resultAt (machineMemory out) (target.status out) ∧
       ∀ a, p.footprint (.decode encoded items offset bytes) a → out.mem.cells a = s.mem.cells a := by
-  obtain ⟨out,tr,run,len,_,abi,value,stable,_⟩ := decode_empty_scheduled_frame entry empty preserves
-  exact ⟨out,tr,run,len,_,abi,value,stable⟩
+  obtain ⟨out,tr,run,len,_,_,abi,value,stable,_⟩ := decode_empty_scheduled_frame entry empty preserves
+  exact ⟨out,tr,run,len,abi,value,stable⟩
 
 end Rlp.ARM64

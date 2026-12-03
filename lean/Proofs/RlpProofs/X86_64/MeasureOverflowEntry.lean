@@ -9,11 +9,11 @@ set_option maxRecDepth 12000 in
 set_option maxHeartbeats 3000000 in
 /-- When the reference root length exceeds the machine word, the linked
 measurement enters its reverse pass and returns the overflow status. -/
-theorem measure_overflow_entry
+theorem measure_overflow_core
     {items data scratch : Region} {itemOffset dataOffset : Nat}
     {records : Array Record} {bytes : ByteArray}
     {place : Rlp.Baseline.Placement} {authority : Authority} {state : Cpu}
-    (entry : Rlp.Baseline.Entry target .measure
+    (entry : MeasureCoreEntry
       (.measure items data scratch itemOffset dataOffset records bytes) place authority state)
     (enough : scratchSize records.size ≤ scratch.bytes)
     (overflow : wordLimit ≤ subtreeLength records bytes 0) :
@@ -28,7 +28,9 @@ theorem measure_overflow_entry
           records.size address → out.mem.read address = state.mem.read address) ∧
       (∃ raw, raw.map Event.public = trace ∧ TraceInitialized (entryReadable call place) (fun _ => False) raw ∧
         traceShape raw = measureCallShape place.code.base items.base data.base scratch.base (state.regs.get .rsp)
-          itemOffset dataOffset scratch.bytes records bytes) := by
+          itemOffset dataOffset scratch.bytes records bytes ∧
+        runUntilReturn place.code.base (permits authority) sequential (measureReverseBudget records records.size + 9)
+          0 0 state = some (out, raw) ∧ raw.length ≤ measureReverseBudget records records.size + 9) := by
   let call := Call.measure items data scratch itemOffset dataOffset records bytes
   let allowed := permits authority
   let work := measureReverseBudget records records.size
@@ -38,10 +40,10 @@ theorem measure_overflow_entry
     measure_body_entry_readable entry read
   have prefixReadable (address : Val) (read : address ∈ measurePrefixReads state) :
       entryReadable call place address := measure_prefix_entry_readable entry read
-  have access := measure_access_of_entry entry enough
-  obtain ⟨_, input, placed, _, native⟩ := entry
-  obtain ⟨table, dataTable, wf, sized⟩ := input
-  have readable := placed.2.2.2.2.2.2.2.1
+  have access := measure_access_of_core entry enough
+  obtain ⟨table, dataTable, wf, sized⟩ := entry.input
+  have native := entry.native
+  have readable := entry.read
   have args : state.regs.get .rdi = items.base ∧ state.regs.get .rsi = data.base ∧
       state.regs.get .rdx = scratch.base := by
     simpa [Call.argumentPointers] using native.arguments
@@ -229,7 +231,7 @@ theorem measure_overflow_entry
   · intro address outside
     rw [cutoff] at outside
     exact (exactLoopFrame address outside).trans (congrArg (fun mem : Mem => mem.read address) prefixMem)
-  · refine ⟨prelude ++ (branchTrace ++ loopTrace), rfl, ?_, ?_⟩
+  · refine ⟨prelude ++ (branchTrace ++ loopTrace), rfl, ?_, ?_, ?_, ?_⟩
     · have initialized := loopInitialized.mono_initial bodyReadable
       have startsEmpty := initialized.mono (after := fun _ => False) (by
         rintro _ ⟨i, lower, upper, _⟩
@@ -239,5 +241,35 @@ theorem measure_overflow_entry
     · rw [traceShape_append, traceShape_append, preludeShape, branchShape, loopShape,
         args.1, args.2.1, args.2.2, measureCallShape, if_neg (Nat.not_lt_of_ge enough), List.append_assoc]
       rfl
+    · exact complete
+    · rw [List.length_append, List.length_append, prefixLen, branchLen]
+      change loopTrace.length ≤ work at loopLen
+      change 7 + (2 + loopTrace.length) ≤ work + 9
+      omega
+
+theorem measure_overflow_entry
+    {items data scratch : Region} {itemOffset dataOffset : Nat}
+    {records : Array Record} {bytes : ByteArray}
+    {place : Rlp.Baseline.Placement} {authority : Authority} {state : Cpu}
+    (entry : Rlp.Baseline.Entry target .measure
+      (.measure items data scratch itemOffset dataOffset records bytes) place authority state)
+    (enough : scratchSize records.size ≤ scratch.bytes)
+    (overflow : wordLimit ≤ subtreeLength records bytes 0) :
+    let call := Call.measure items data scratch itemOffset dataOffset records bytes
+    ∃ out trace, target.run place authority (fun _ m => m) call.instructionBound state = some (out, trace) ∧
+      call.resultAt (target.memory out) (target.status out) ∧ out.rip = place.returnAddress ∧
+      out.regs.get .rsp = state.regs.get .rsp + 8 ∧ out.ms = none ∧
+      trace.length ≤ call.instructionBound ∧
+      (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) ∧
+      MeasuredSuffix out.mem scratch (lengths records bytes) (measureCallCutoff records bytes scratch.bytes) ∧
+      (∀ address, ¬ writtenSlotRange scratch.base (measureCallCutoff records bytes scratch.bytes)
+          records.size address → out.mem.read address = state.mem.read address) ∧
+      (∃ raw, raw.map Event.public = trace ∧ TraceInitialized (entryReadable call place) (fun _ => False) raw ∧
+        traceShape raw = measureCallShape place.code.base items.base data.base scratch.base (state.regs.get .rsp)
+          itemOffset dataOffset scratch.bytes records bytes) :=
+  by
+    obtain ⟨out, trace, run, result, rip, rsp, live, length, frame, suffix, precise, raw, observed, initialized,
+        shape, _, _⟩ := measure_overflow_core (MeasureCoreEntry.of_entry entry) enough overflow
+    exact ⟨out, trace, run, result, rip, rsp, live, length, frame, suffix, precise, raw, observed, initialized, shape⟩
 
 end Rlp.X86_64

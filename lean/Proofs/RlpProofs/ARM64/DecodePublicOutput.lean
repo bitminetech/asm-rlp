@@ -17,7 +17,7 @@ theorem decode_frame_field :
       target.memory out addr = target.memory s addr := by
   intro c p a s entry out trace actual addr _ outside
   obtain ⟨e,i,k,b,rfl⟩ := decode_call entry.1
-  obtain ⟨final,_,run,_,_,_,_,_,frame,_⟩ := decode_scheduled entry (external := fun _ m => m) (fun _ _ _ _ => rfl)
+  obtain ⟨final,_,run,_,_,_,_,_,_,frame,_⟩ := decode_scheduled entry (external := fun _ m => m) (fun _ _ _ _ => rfl)
   have same : out = final := congrArg Prod.fst (Option.some.inj (actual.symm.trans run))
   exact same ▸ frame rfl addr (outside i (by simp [Call.mutableRegions]))
 
@@ -35,8 +35,8 @@ theorem decode_public_status {c d : Call} {p a s u ex ey x tx y ty}
     (runY : target.run p a ey d.instructionBound u = some (y,ty)) : target.status x = target.status y := by
   obtain rfl := decode_calls_eq left.1 right.1 same
   obtain ⟨e,i,k,b,rfl⟩ := decode_call left.1
-  obtain ⟨f,_,fr,_,_,_,valueF,_,_,_⟩ := decode_scheduled left keepX
-  obtain ⟨g,_,gr,_,_,_,valueG,_,_,_⟩ := decode_scheduled right keepY
+  obtain ⟨f,_,fr,_,_,_,_,valueF,_,_,_⟩ := decode_scheduled left keepX
+  obtain ⟨g,_,gr,_,_,_,_,valueG,_,_,_⟩ := decode_scheduled right keepY
   have fx : f = x := congrArg Prod.fst (Option.some.inj (fr.symm.trans runX))
   have gy : g = y := congrArg Prod.fst (Option.some.inj (gr.symm.trans runY))
   subst f; subst g
@@ -81,8 +81,8 @@ theorem decode_public_output_field :
   obtain ⟨e,i,k,b,rfl⟩ := decode_call left.1
   have ri : region = i := by simpa [Call.mutableRegions] using borrowed
   subst region
-  obtain ⟨f,_,fr,_,_,_,_,_,_,writeF⟩ := decode_scheduled left keepX
-  obtain ⟨g,_,gr,_,_,_,_,_,_,writeG⟩ := decode_scheduled right keepY
+  obtain ⟨f,_,fr,_,_,_,_,_,_,_,writeF⟩ := decode_scheduled left keepX
+  obtain ⟨g,_,gr,_,_,_,_,_,_,_,writeG⟩ := decode_scheduled right keepY
   have fx : f = x := congrArg Prod.fst (Option.some.inj (fr.symm.trans runX))
   have gy : g = y := congrArg Prod.fst (Option.some.inj (gr.symm.trans runY))
   subst f; subst g

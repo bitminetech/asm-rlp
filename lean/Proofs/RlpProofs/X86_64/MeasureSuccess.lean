@@ -21,18 +21,17 @@ private theorem partValid (region : Region) (valid : region.Valid) (offset size 
 
 /-- The public placement and typed record/byte layouts imply every code,
 record, input-byte, scratch and saved-link permission used by the reverse pass. -/
-theorem measure_access_of_entry
+theorem measure_access_of_core
     {items data scratch : Region} {itemOffset dataOffset : Nat}
     {records : Array Record} {bytes : ByteArray}
     {place : Rlp.Baseline.Placement} {authority : Authority} {state : Cpu}
-    (entry : Rlp.Baseline.Entry target .measure
+    (entry : MeasureCoreEntry
       (.measure items data scratch itemOffset dataOffset records bytes) place authority state)
     (enough : scratchSize records.size ≤ scratch.bytes) :
     MeasureAccess (permits authority) place.code items data scratch itemOffset dataOffset
       records.size bytes.size (state.regs.get .rsp) := by
-  obtain ⟨_, layout, placeFacts, _, native⟩ := entry
+  obtain ⟨layout, codeValid, _, linkValid, linkInStack, separated, execute, read, write, native⟩ := entry
   obtain ⟨table, byteTable, _, sized⟩ := layout
-  obtain ⟨codeValid, stackValid, linkValid, _, linkInStack, separated, execute, read, write⟩ := placeFacts
   have codeSeparate : scratch.Disjoint place.code := separated.2 scratch (by simp [Call.mutableRegions])
     place.code (by simp)
   have itemSeparate : scratch.Disjoint items := separated.2 scratch (by simp [Call.mutableRegions])
@@ -114,13 +113,14 @@ theorem measure_body_entry_readable
     {items data scratch : Region} {itemOffset dataOffset : Nat}
     {records : Array Record} {bytes : ByteArray} {place : Rlp.Baseline.Placement} {authority : Authority}
     {state : Cpu}
-    (entry : Rlp.Baseline.Entry target .measure
+    (entry : MeasureCoreEntry
       (.measure items data scratch itemOffset dataOffset records bytes) place authority state)
     {addr : Val}
     (read : measureBodyReadable (items.base + BitVec.ofNat 64 itemOffset)
       (data.base + BitVec.ofNat 64 dataOffset) (state.regs.get .rsp) records.size bytes.size addr) :
     entryReadable (.measure items data scratch itemOffset dataOffset records bytes) place addr := by
-  obtain ⟨_, ⟨table, bytesAt, _, _⟩, placed, _, native⟩ := entry
+  obtain ⟨table, bytesAt, _, _⟩ := entry.input
+  have native := entry.native
   rcases read with ⟨i, before, lane, inside, rfl⟩ | ⟨i, before, rfl⟩ | caller
   · apply Or.inl
     unfold Call.inputReadable
@@ -138,17 +138,18 @@ theorem measure_body_entry_readable
     apply Or.inr
     obtain ⟨lane, inside, rfl⟩ := readAccess_lane caller
     rw [← native.linkBase]
-    exact code_address placed.2.2.1 (native.linkSize.symm ▸ inside)
+    exact code_address entry.linkValid (native.linkSize.symm ▸ inside)
 
 theorem measure_prefix_entry_readable
     {items data scratch : Region} {itemOffset dataOffset : Nat}
     {records : Array Record} {bytes : ByteArray} {place : Rlp.Baseline.Placement} {authority : Authority}
     {state : Cpu}
-    (entry : Rlp.Baseline.Entry target .measure
+    (entry : MeasureCoreEntry
       (.measure items data scratch itemOffset dataOffset records bytes) place authority state)
     {addr : Val} (read : addr ∈ measurePrefixReads state) :
     entryReadable (.measure items data scratch itemOffset dataOffset records bytes) place addr := by
-  obtain ⟨_, ⟨table, bytesAt, _, sized⟩, _, _, native⟩ := entry
+  obtain ⟨table, bytesAt, _, sized⟩ := entry.input
+  have native := entry.native
   have args : state.regs.get .rdi = items.base ∧ state.regs.get .rsi = data.base ∧
       state.regs.get .rdx = scratch.base := by simpa [Call.argumentPointers] using native.arguments
   have itemRegion : (Region.mk items.base 24).Valid := by
@@ -204,11 +205,11 @@ set_option maxHeartbeats 3000000 in
 /-- The admitted System V entry and complete fitting measure execution agree
 with the portable reference under the idle scheduler, within the published
 instruction budget and with no writes outside scratch. -/
-theorem measure_success_entry
+theorem measure_success_core
     {items data scratch : Region} {itemOffset dataOffset : Nat}
     {records : Array Record} {bytes : ByteArray}
     {place : Rlp.Baseline.Placement} {authority : Authority} {state : Cpu}
-    (entry : Rlp.Baseline.Entry target .measure
+    (entry : MeasureCoreEntry
       (.measure items data scratch itemOffset dataOffset records bytes) place authority state)
     (enough : scratchSize records.size ≤ scratch.bytes)
     (fits : subtreeLength records bytes 0 < wordLimit) :
@@ -223,7 +224,9 @@ theorem measure_success_entry
           records.size address → out.mem.read address = state.mem.read address) ∧
       (∃ raw, raw.map Event.public = trace ∧ TraceInitialized (entryReadable call place) (fun _ => False) raw ∧
         traceShape raw = measureCallShape place.code.base items.base data.base scratch.base (state.regs.get .rsp)
-          itemOffset dataOffset scratch.bytes records bytes) := by
+          itemOffset dataOffset scratch.bytes records bytes ∧
+        runUntilReturn place.code.base (permits authority) sequential (measureReverseBudget records records.size + 9)
+          0 0 state = some (out, raw) ∧ raw.length ≤ measureReverseBudget records records.size + 9) := by
   let call := Call.measure items data scratch itemOffset dataOffset records bytes
   let allowed := permits authority
   let work := measureReverseBudget records records.size
@@ -233,10 +236,10 @@ theorem measure_success_entry
     measure_body_entry_readable entry read
   have prefixReadable (address : Val) (read : address ∈ measurePrefixReads state) :
       entryReadable call place address := measure_prefix_entry_readable entry read
-  have access := measure_access_of_entry entry enough
-  obtain ⟨_, input, placed, _, native⟩ := entry
-  obtain ⟨table, dataTable, wf, sized⟩ := input
-  have readable := placed.2.2.2.2.2.2.2.1
+  have access := measure_access_of_core entry enough
+  obtain ⟨table, dataTable, wf, sized⟩ := entry.input
+  have native := entry.native
+  have readable := entry.read
   have args : state.regs.get .rdi = items.base ∧ state.regs.get .rsi = data.base ∧
       state.regs.get .rdx = scratch.base := by
     simpa [Call.argumentPointers] using native.arguments
@@ -425,7 +428,7 @@ theorem measure_success_entry
   · intro address outside
     rw [cutoff] at outside
     exact (exactLoopFrame address outside).trans (congrArg (fun mem : Mem => mem.read address) prefixMem)
-  · refine ⟨prelude ++ (branchTrace ++ loopTrace), rfl, ?_, ?_⟩
+  · refine ⟨prelude ++ (branchTrace ++ loopTrace), rfl, ?_, ?_, ?_, ?_⟩
     · have initialized := loopInitialized.mono_initial bodyReadable
       have startsEmpty := initialized.mono (after := fun _ => False) (by
         rintro _ ⟨i, lower, upper, _⟩
@@ -435,5 +438,46 @@ theorem measure_success_entry
     · rw [traceShape_append, traceShape_append, preludeShape, branchShape, loopShape,
         args.1, args.2.1, args.2.2, measureCallShape, if_neg (Nat.not_lt_of_ge enough), List.append_assoc]
       rfl
+    · exact complete
+    · rw [List.length_append, List.length_append, prefixLen, branchLen]
+      change loopTrace.length ≤ work at loopLen
+      change 7 + (2 + loopTrace.length) ≤ work + 9
+      omega
+
+theorem measure_access_of_entry
+    {items data scratch : Region} {itemOffset dataOffset : Nat}
+    {records : Array Record} {bytes : ByteArray}
+    {place : Rlp.Baseline.Placement} {authority : Authority} {state : Cpu}
+    (entry : Rlp.Baseline.Entry target .measure
+      (.measure items data scratch itemOffset dataOffset records bytes) place authority state)
+    (enough : scratchSize records.size ≤ scratch.bytes) :
+    MeasureAccess (permits authority) place.code items data scratch itemOffset dataOffset
+      records.size bytes.size (state.regs.get .rsp) :=
+  measure_access_of_core (MeasureCoreEntry.of_entry entry) enough
+
+theorem measure_success_entry
+    {items data scratch : Region} {itemOffset dataOffset : Nat}
+    {records : Array Record} {bytes : ByteArray}
+    {place : Rlp.Baseline.Placement} {authority : Authority} {state : Cpu}
+    (entry : Rlp.Baseline.Entry target .measure
+      (.measure items data scratch itemOffset dataOffset records bytes) place authority state)
+    (enough : scratchSize records.size ≤ scratch.bytes)
+    (fits : subtreeLength records bytes 0 < wordLimit) :
+    let call := Call.measure items data scratch itemOffset dataOffset records bytes
+    ∃ out trace, target.run place authority (fun _ m => m) call.instructionBound state = some (out, trace) ∧
+      call.resultAt (target.memory out) (target.status out) ∧ out.rip = place.returnAddress ∧
+      out.regs.get .rsp = state.regs.get .rsp + 8 ∧ out.ms = none ∧
+      trace.length ≤ call.instructionBound ∧
+      (∀ address, ¬ scratch.Contains address → out.mem.read address = state.mem.read address) ∧
+      MeasuredSuffix out.mem scratch (lengths records bytes) (measureCallCutoff records bytes scratch.bytes) ∧
+      (∀ address, ¬ writtenSlotRange scratch.base (measureCallCutoff records bytes scratch.bytes)
+          records.size address → out.mem.read address = state.mem.read address) ∧
+      (∃ raw, raw.map Event.public = trace ∧ TraceInitialized (entryReadable call place) (fun _ => False) raw ∧
+        traceShape raw = measureCallShape place.code.base items.base data.base scratch.base (state.regs.get .rsp)
+          itemOffset dataOffset scratch.bytes records bytes) :=
+  by
+    obtain ⟨out, trace, run, result, rip, rsp, live, length, frame, suffix, precise, raw, observed, initialized,
+        shape, _, _⟩ := measure_success_core (MeasureCoreEntry.of_entry entry) enough fits
+    exact ⟨out, trace, run, result, rip, rsp, live, length, frame, suffix, precise, raw, observed, initialized, shape⟩
 
 end Rlp.X86_64

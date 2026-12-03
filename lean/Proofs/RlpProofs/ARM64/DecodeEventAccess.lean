@@ -22,7 +22,7 @@ theorem DecodeBlock.append {base sp read write left right}
   intro e member
   exact (List.mem_append.mp member).elim (a.located e) (b.located e)
 
-@[simp] theorem decode_offset (base disp : Addr) : base+disp-base = disp := by bv_decide
+@[simp] theorem decode_offset (base disp : Addr) : base+disp-base = disp := by rw [BitVec.add_comm base,BitVec.add_sub_cancel]
 
 theorem DecodeBlock.cons {base sp read write e tail}
     (one : DecodeBlock base sp read write [e]) (rest : DecodeBlock base sp read write tail) :
@@ -50,7 +50,7 @@ theorem DecodeBlock.straight {base sp read write pc} (n : Nat) (room : (pc-base)
   induction n generalizing pc with
   | zero => exact empty _ _ _ _
   | succ n ih =>
-    have diff : pc+4-base = (pc-base)+4 := by bv_decide
+    have diff : pc+4-base = (pc-base)+4 := by simp only [BitVec.sub_eq_add_neg,BitVec.add_assoc,BitVec.add_comm (4 : Addr)]
     have off : ((pc+4)-base).toNat = (pc-base).toNat+4 := by
       rw [diff,BitVec.toNat_add]; exact Nat.mod_eq_of_lt (by change (pc-base).toNat+4 < 2^64; omega)
     exact (scalar (by omega : (pc-base).toNat+4 ≤ 0x234)).append (ih (pc := pc+4) (by rw [off]; omega))
@@ -71,6 +71,7 @@ theorem DecodeBlock.access {base sp read write allowed prior events}
 the linked word, even when the original placement wraps at the top of memory. -/
 theorem decode_site_pc {base a : Addr} : base+BitVec.ofNat 64 (a-base).toNat = a := by
   rw [BitVec.ofNat_toNat]
-  bv_decide
+  change base+(a-base) = a
+  rw [BitVec.add_comm base,BitVec.sub_add_cancel]
 
 end Rlp.ARM64

@@ -62,7 +62,7 @@ theorem ScanPosition.emit {w s pos stop fs logical physical} (h : ScanPosition w
     rw [parent]
     dsimp only [row,linkedRecord]
     split <;> simp_all [h.parent]
-  exact ⟨t,_,p.append clear,by simp; omega,by simpa only [shape,pc,sp],mem,atTest,zero,T,table,
+  exact ⟨t,_,p.append clear,by simp; omega,by simp only [shape,pc,sp,row,linkedRecord],mem,atTest,zero,T,table,
     (unchanged 6 (by decide)).trans count,(unchanged 7 (by decide)).trans e7,
     (unchanged 8 (by decide)).trans e8,(unchanged 9 (by decide)).trans e9⟩
 

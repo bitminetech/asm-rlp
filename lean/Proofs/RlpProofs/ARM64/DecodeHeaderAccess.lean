@@ -151,7 +151,7 @@ bytes of the caller's wire payload, including every long-length digit. -/
 theorem header_event_access {base sp source read write} {input : ByteArray} {pos stop : Nat}
     (here : pos < stop) (bound : stop ≤ input.size) (root : Bool)
     (wire : ∀ i, i < input.size → read (source+BitVec.ofNat 64 i)) :
-    DecodeBlock base sp read write (headerEvents base sp source input pos stop root input[pos]'(by omega) bound) := by
+    DecodeBlock base sp read write (headerEvents base sp source input pos stop root (input[pos]'(by omega)) bound) := by
   unfold headerEvents
   apply DecodeBlock.append
   · apply DecodeBlock.cons
