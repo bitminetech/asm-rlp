@@ -47,3 +47,4 @@ audit_rlp_axioms Rlp.X86_64.measurePrefix_image
   Rlp.X86_64.rlp_measure.equal
   Rlp.X86_64.rlp_encode_size.equal
   Rlp.X86_64.rlp_encode.equal
+  Rlp.X86_64.rlp_decode.equal

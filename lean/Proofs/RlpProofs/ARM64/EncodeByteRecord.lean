@@ -73,14 +73,14 @@ theorem encode_byte_record {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
   have sourceRoom : dataOffset+row.offset+row.length ≤ data.bytes := by
     have room := layout.1.2.2.2.1
     omega
-  have loan : CopyLoan P data out (dataOffset+row.offset) destOffset row.length ready :=
-    ⟨layout.1.1.1, validOut, disjoint, sourceRoom, rawRoom, word.1, payloadAddr, destination.trans outPtr,
+  have loan : CopyLoan P data out (dataOffset+row.offset) destOffset row.length ready := by
+    refine ⟨layout.1.1.1, validOut, disjoint, sourceRoom, rawRoom, word.1, payloadAddr, destination.trans outPtr,
       payloadLen, ?_, writeOut, grantData, grantOut⟩
-  intro lane h
-  have dataRegion : (Region.mk (data.base+BitVec.ofNat 64 dataOffset) bytes.size).Valid :=
-    (subregion layout.1.1.1 layout.1.2.2.2.1 (by omega)).1
-  simpa only [BitVec.ofNat_add, BitVec.add_assoc] using
-    readSource _ (caller_region_contains_offset _ dataRegion (row.offset+lane) (by omega))
+    intro lane h
+    have dataRegion : (Region.mk (data.base+BitVec.ofNat 64 dataOffset) bytes.size).Valid :=
+      (subregion layout.1.1.1 layout.1.2.2.2.1 (by omega)).1
+    simpa only [BitVec.ofNat_add, BitVec.add_assoc] using
+      readSource _ (caller_region_contains_offset _ dataRegion (row.offset+lane) (by omega))
   obtain ⟨after, body, emit, count, record, writes, reads, bodyEvents⟩ :=
     encode_byte_record_body (ret := ret) loan layout fits outFits pieceRoom atBytes loaded running code
   have kept0 : CopyKeepsLoop s checked :=

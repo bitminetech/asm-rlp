@@ -25,3 +25,4 @@ import RlpProofs.X86_64.MeasureTraceScope
 import RlpProofs.X86_64.MeasureEqual
 import RlpProofs.X86_64.EncodeSizeEqual
 import RlpProofs.X86_64.EncodeEqual
+import RlpProofs.X86_64.DecodeVerified

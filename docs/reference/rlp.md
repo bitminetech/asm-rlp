@@ -65,7 +65,8 @@ rlp_decode(encoded, items) -> status
 - Accepts exactly the encodings that v0.1.6 `decode` accepts.
 - Checks each byte of the encoding before it uses it.
 - Scans the encoding from start to end. A long-form length check may inspect its first length byte twice.
-- Writes one `Item` for each byte string and list, in pre-order.
+- On nonempty input, reads the `size` field of `items` to determine how many records fit.
+- Writes one `Item` for each byte string and list, in pre-order. When closing a nested list, reads fields it previously wrote in `items`.
 - Gives each record's `offset` as a position in the bytes of `encoded`.
 - Sets `offset` of `items` to 24 and `count` to the number of records.
 - Keeps the `size` field of `items`.
@@ -73,7 +74,7 @@ rlp_decode(encoded, items) -> status
 
 ### Function never
 
-- Reads outside the `ByteList` header and its `count` bytes.
+- Reads encoded input outside the `ByteList` header or its `count` payload bytes.
 - Writes outside `items` and its own stack.
 - Copies the bytes of a byte string.
 - Keeps a pointer after it returns.
@@ -107,6 +108,7 @@ rlp_decode(encoded, items) -> status
 ### Proofs
 
 - `equal` covers decode status and pre-order records for all wire inputs and output capacities and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). Expected statements by ISA: [x86-64](../../lean/Proofs/RlpProofs/X86_64/Expected.lean#L5), [ARM64](../../lean/Proofs/RlpProofs/ARM64/Expected.lean#L5), [RISC-V](../../lean/Proofs/RlpProofs/RISCV64/Expected.lean#L5).
+- The x86-64 proof follows the linked decoder from entry through its return, including the six saved registers. For every wire input and output capacity it checks the status, record writes, and the order of reads from the output and stack. The same proof covers the linked Linux, Windows and macOS builds. [x86-64 proof](../../lean/Proofs/RlpProofs/X86_64/DecodeVerified.lean) · [Decoder execution proof](../../lean/Proofs/RlpProofs/X86_64/DecodeRunBody.lean)
 - The ARM64 proof follows every wire input to its return. It checks that each parent-link read follows a write to that record, the trace stays inside the linked decoder, and writes on failure stay in the available record slots. The ARM64 receipt checks the linked Linux, Windows and macOS builds. [ARM64 proof](../../lean/Proofs/RlpProofs/ARM64/DecodeEqual.lean) · [Decoder memory-access proof](../../lean/Proofs/RlpProofs/ARM64/DecodeScanAccess.lean)
 - The Linux RV64 proof follows the linked decoder through Sail fetch, decode and retirement. For every admitted input and output capacity it proves the returned status, the table writes on success and failure, and the full instruction and memory-access trace under preserving schedules. [RISC-V proof](../../lean/Proofs/RlpProofs/RISCV64/DecodeEqual.lean) · [RISC-V access checks](../../lean/Proofs/RlpProofs/RISCV64/DecodeCheckedTrace.lean)
 

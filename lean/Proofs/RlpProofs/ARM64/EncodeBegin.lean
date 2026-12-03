@@ -139,7 +139,8 @@ theorem encode_entry_prefix {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     rw [afterMemory]
     exact kept
   refine ⟨_, (push.append setup).append call, by simp [size, count], finalMap, alive, destination, link, ?_⟩
-  simp only [frameEvents, callEvents, frameSP, facts.1, encodeEntryEvents, List.singleton_append,
+  have actualStack : allocated.sp = encodeStack s := facts.1
+  simp only [frameEvents, callEvents, frameSP, actualStack, encodeEntryEvents, List.singleton_append,
     List.cons_append, List.nil_append]
 
 end Rlp.ARM64

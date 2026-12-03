@@ -10,6 +10,11 @@ def EncodeAdmittedBySize (records : Array Record) (bytes : ByteArray) (scratch c
   scratchSize records.size ≤ scratch ∧ 24+subtreeLength records bytes 0 < wordLimit ∧
     24+subtreeLength records bytes 0 ≤ capacity
 
+instance (records : Array Record) (bytes : ByteArray) (scratch capacity : Nat) :
+    Decidable (EncodeAdmittedBySize records bytes scratch capacity) := by
+  unfold EncodeAdmittedBySize
+  infer_instance
+
 def encodeRefusalEvents (base sp scratch out : Addr) (records : Array Record)
     (bytes : ByteArray) (capacity : Nat) : List Rlp.Baseline.Event :=
   let root := subtreeLength records bytes 0
