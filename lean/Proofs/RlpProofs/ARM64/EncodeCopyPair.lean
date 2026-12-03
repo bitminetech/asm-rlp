@@ -108,14 +108,21 @@ theorem EncodeCopyWidth.retire_pair (kind : EncodeCopyWidth)
       simpa [ProtectedAccesses, EncodeCopyWidth.store, dataAccesses, Arm64.evalAddrMode, sameOut] using destGrant)
   refine ⟨_, .next one (by cases kind <;> rfl) (.next two (by cases kind <;> rfl) (.empty _)),
     rfl, ?_, ?_, ?_⟩
-  · unfold after EncodeCopyWidth.stored
+  · change (kind.stored loaded).pc = _
+    unfold EncodeCopyWidth.stored
     simp only [Arm64.State.setMem, Arm64.State.writeReg64, Arm64.State.advancePC, next,
       BitVec.ofNat_add, BitVec.add_assoc]
     rfl
   · exact codeLoaded_writeSized (prog := program base) (by exact mapped) kind.size
       (loaded.readReg64 .x11) (loaded.readReg64 .x5) writable
-  · simp [observation, EncodeCopyWidth.load, EncodeCopyWidth.store, dataAccesses, Arm64.evalAddrMode,
-      kind.stride, sameOut, timingInputs, measureEvent, measureByteRange, byteAddresses,
-      loaded, EncodeCopyWidth.loaded, Arm64.State.writeReg, Arm64.State.writeReg64, Arm64.State.advancePC]
+  · have firstEvent : observation kind.load s =
+        measureEvent s.pc s.sp (measureByteRange (s.readReg64 .x3) kind.size.bytes) := by
+      cases kind <;> rfl
+    have secondEvent (t : Arm64.State) : observation kind.store t =
+        { measureEvent t.pc t.sp with writes := measureByteRange (t.readReg64 .x11) kind.size.bytes } := by
+      cases kind <;> rfl
+    have loadPC : loaded.pc = s.pc + 4#64 := by cases kind <;> rfl
+    have loadSP : loaded.sp = s.sp := by cases kind <;> rfl
+    rw [firstEvent, secondEvent, loadPC, loadSP, sameOut]
 
 end Rlp.ARM64

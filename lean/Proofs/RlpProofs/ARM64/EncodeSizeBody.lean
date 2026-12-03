@@ -114,8 +114,9 @@ theorem encode_size_write_result {P : Addr → Prop} {base ret out : Addr} {size
   · simp [observation, dataAccesses, inst, Arm64.evalAddrMode, Arm64.MemWidth.bytes, pointer]
     rfl
 
-  · change encodeSizeStore state.pc state.sp (state.readReg64 .x20) = _
-    rw [pc, pointer]
+  · simp [encodeSizeStore, observation, inst, dataAccesses, Arm64.evalAddrMode,
+      Arm64.MemWidth.bytes, pointer, pc, measureEvent, timingInputs]
+    rfl
 
 set_option maxRecDepth 16384 in
 /-- The native size-overflow branch writes status seven, leaves the output

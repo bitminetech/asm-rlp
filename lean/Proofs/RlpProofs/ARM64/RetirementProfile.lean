@@ -44,13 +44,13 @@ theorem ProtectedPath.linked_timing {P : Addr → Prop} {base ret : Addr}
 
 private theorem decoded_image_extent {off : Nat} {instruction : Arm64.Instr}
     (decoded : imageInstruction off = some instruction) : off + 4 ≤ imageBytes := by
-  have codeLength : (program 0).code.length = imageBytes := by
+  have codeLength : (program 0#64).code.length = imageBytes := by
     change (imageWords.toList.flatMap Arm64.Program.wordToBytesLE).length = imageBytes
     decide +kernel
   unfold imageInstruction Arm64.Program.readWordOff at decoded
   split at decoded
   · simp at decoded
-  · cases found : (program 0).code.drop off with
+  · cases found : (program 0#64).code.drop off with
     | nil => simp [found] at decoded
     | cons first rem =>
       cases rem with

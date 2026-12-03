@@ -98,7 +98,7 @@ private theorem measure_call_access {items data scratch : Region} {itemsOffset d
       (measureSuffixByte scratch.base records 0) [] loop) :
     AccessTrace (measureAbiReadable (.measure items data scratch itemsOffset dataOffset records bytes))
       scratch.Contains [] (setup ++ loop) := by
-  obtain ⟨_, _, _, sized⟩ := layout
+  have sized := layout.2.2.2
   exact header.append (by
     simpa only [noWrites, List.nil_append] using body.mono
       (measure_input_grant_of_layout layout) (measure_slot_grant sized.1 enough))
