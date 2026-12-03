@@ -23,3 +23,4 @@ import RlpProofs.X86_64.MeasureSumOverflow
 import RlpProofs.X86_64.MeasureBaselineFields
 import RlpProofs.X86_64.MeasureTraceScope
 import RlpProofs.X86_64.MeasureEqual
+import RlpProofs.X86_64.EncodeSizeEqual
