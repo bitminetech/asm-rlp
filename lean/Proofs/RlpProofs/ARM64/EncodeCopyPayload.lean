@@ -18,8 +18,10 @@ theorem encode_copy_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
       final.pc = base + 0x4fc#64 ∧ final.status = .Running ∧
       (program base).CodeLoaded final.mem ∧ final.readReg64 .x11 = s.readReg64 .x11 + BitVec.ofNat 64 n ∧
       CopyKeepsLoop s final ∧
-      ByteDelta s.mem final.mem (s.readReg64 .x11) (bytes.extract itemOffset (itemOffset+n)) := by
-  obtain ⟨final, trace, path, length, done, live, loaded, advanced, copied, _, _, _, keeps⟩ :=
+      ByteDelta s.mem final.mem (s.readReg64 .x11) (bytes.extract itemOffset (itemOffset+n)) ∧
+      (∀ addr n, final.mem.canWrite addr n = s.mem.canWrite addr n) ∧
+      (∀ addr n, s.mem.canRead addr n = true → final.mem.canRead addr n = true) := by
+  obtain ⟨final, trace, path, length, done, live, loaded, advanced, copied, _, _, _, keeps, writePerms, readPerms⟩ :=
     encode_copy_loop (ret := ret) loan pc mapped running code
   have delta : CopyRange s.mem final.mem
       (src.base + BitVec.ofNat 64 (dataOffset + itemOffset)) (dst.base + BitVec.ofNat 64 destOffset) n := by
@@ -27,7 +29,7 @@ theorem encode_copy_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     rw [loan.sourceArg, loan.destArg] at physical
     exact physical
   have payload := delta.payload layout.2 fits
-  refine ⟨final, trace, path, length, done, live, loaded, ?_, keeps, ⟨?_, ?_⟩⟩
+  refine ⟨final, trace, path, length, done, live, loaded, ?_, keeps, ⟨?_, ?_⟩, writePerms, readPerms⟩
   · rw [advanced.destArg, loan.destArg, BitVec.ofNat_add, BitVec.add_assoc]
   · intro i
     have value := payload i

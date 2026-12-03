@@ -23,14 +23,16 @@ theorem encode_short_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.St
     ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length ≤ 5*n+6 ∧
       after.pc = base + 0x4fc#64 ∧ after.status = .Running ∧
       (program base).CodeLoaded after.mem ∧ after.readReg64 .x11 = s.readReg64 .x11 + BitVec.ofNat 64 (1+n) ∧
-      ByteDelta s.mem after.mem (s.readReg64 .x11) expected := by
+      ByteDelta s.mem after.mem (s.readReg64 .x11) expected ∧ CopyKeepsLoop s after ∧
+      (∀ addr n, after.mem.canWrite addr n = s.mem.canWrite addr n) ∧
+      (∀ addr n, s.mem.canRead addr n = true → after.mem.canRead addr n = true) := by
   let addr := s.readReg64 .x11
   let header := UInt8.ofNat (n+0x80)
   have dest : dst.Contains addr := by
     change dst.Contains (s.readReg64 .x11)
     rw [loan.destArg]
     exact caller_region_contains_offset dst loan.validDestination _ (by omega)
-  obtain ⟨started, first, head, count, atCopy, startCode, active, keepLen, keepSource, cursor, byteWrite⟩ :=
+  obtain ⟨started, first, head, count, atCopy, startCode, active, keepLen, keepSource, cursor, byteWrite, startKeeps⟩ :=
     encode_short_bytes_enter_copy (ret := ret) short loan.counter pc mapped running code
       (loan.writable _ dest) (loan.destLoan _ dest)
   have follow : CopyLoan P src dst (dataOffset+itemOffset) (destOffset+1) n started := by
@@ -54,7 +56,7 @@ theorem encode_short_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.St
     change src.Contains (s.readReg64 .x11)
     rw [← eq]
     exact inside
-  obtain ⟨after, rest, copy, copied, done, live, loaded, finalCursor, _, body⟩ :=
+  obtain ⟨after, rest, copy, copied, done, live, loaded, finalCursor, copyKeeps, body, canWrite, canRead⟩ :=
     encode_copy_payload (ret := ret) follow (layout.transport unchanged) fits atCopy startCode active code
   have firstByte : ByteDelta s.mem started.mem addr ⟨#[header]⟩ := by
     rw [byteWrite]
@@ -65,7 +67,7 @@ theorem encode_short_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.St
     rw [ByteArray.size_extract, Nat.min_eq_left fits]
     omega
   have written := firstByte.append copiedBytes (by rw [size]; change 1+n < 2^64; omega)
-  refine ⟨after, _, head.append copy, ?_, done, live, loaded, ?_, ?_⟩
+  refine ⟨after, _, head.append copy, ?_, done, live, loaded, ?_, ?_, startKeeps.trans copyKeeps, ?_, ?_⟩
   · simp only [List.length_append, count]
     omega
   · rw [finalCursor, cursor, BitVec.ofNat_add, BitVec.add_assoc]
@@ -75,5 +77,11 @@ theorem encode_short_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.St
         bind, Except.bind, pure, Except.pure]
     rw [wire]
     exact written
+  · intro a n
+    rw [canWrite, byteWrite, canWrite_write8]
+  · intro a n read
+    apply canRead
+    rw [byteWrite]
+    exact canRead_write8 _ _ _ _ _ read
 
 end Rlp.ARM64

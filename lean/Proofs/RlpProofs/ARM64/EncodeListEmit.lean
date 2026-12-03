@@ -65,7 +65,6 @@ theorem encode_list_emit {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     · rw [encode_short_list_prefix_spec small]
       simpa only [mem, keepsCursor] using effect
     · rw [cursor, keepsCursor, prefixSize, if_pos small]
-      rfl
     · intro a n
       rw [writePerm, mem]
     · intro a n readable

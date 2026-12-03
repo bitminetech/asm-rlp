@@ -17,7 +17,8 @@ theorem encode_short_bytes_enter_copy {P : Addr → Prop} {base ret : Addr} {s :
       after.pc = base + 0x474#64 ∧ (program base).CodeLoaded after.mem ∧ after.status = .Running ∧
       after.readReg64 .x4 = s.readReg64 .x4 ∧ after.readReg64 .x3 = s.readReg64 .x3 ∧
       after.readReg64 .x11 = s.readReg64 .x11 + 1#64 ∧
-      after.mem = s.mem.write8 (s.readReg64 .x11) (UInt8.ofNat (len+0x80)).toBitVec := by
+      after.mem = s.mem.write8 (s.readReg64 .x11) (UInt8.ofNat (len+0x80)).toBitVec ∧
+      CopyKeepsLoop s after := by
   let raw := s.readReg64 .x4 + 0x80#64
   let byte := raw.truncate 8
   let formed := (s.writeReg64 .x5 raw).advancePC
@@ -57,7 +58,13 @@ theorem encode_short_bytes_enter_copy {P : Addr → Prop} {base ret : Addr} {s :
     have eq : after.mem = stored.mem := by
       exact memory
     exact eq.symm ▸ kept
+  have keep1 : CopyKeepsLoop s formed :=
+    (copy_loop_write_kept s 5 _ (by decide)).trans (copy_loop_advance_kept _)
+  have keep2 : CopyKeepsLoop formed stored :=
+    ((copy_loop_mem_kept _ _).trans (copy_loop_write_kept _ 11 _ (by decide))).trans
+      (copy_loop_advance_kept _)
   exact ⟨after, _, head.append tail, rfl, rfl, savedCode, live.trans running, oldLength.trans retainLen,
-    oldSource.trans retainSource, newCursor, memory.trans (by rw [correctPrefix])⟩
+    oldSource.trans retainSource, newCursor, memory.trans (by rw [correctPrefix]),
+    (keep1.trans keep2).trans (copy_loop_pc_kept _ _)⟩
 
 end Rlp.ARM64

@@ -24,6 +24,7 @@ private theorem saved_word_other (m : Arm64.Memory) (base : Addr) (read write : 
     Nat.mod_eq_of_lt (show write+j.val < 2^64 by omega)] at same
   omega
 
+set_option maxHeartbeats 1000000 in
 /-- All six architectural nonvolatile slots retain their exact entry words
 through the prologue stores. -/
 theorem encode_saved_words (m : Arm64.Memory) (base x29 x30 x19 x20 x21 x22 : Addr) :

@@ -27,7 +27,8 @@ private theorem encode_frame_outside (m : Arm64.Memory) (sp x29 x30 x19 x20 x21 
     rw [BitVec.add_assoc, ← BitVec.ofNat_add]
     exact outside _ (by have := lane.isLt; omega)
   unfold encodeFrameMemory writePair
-  simp only [BitVec.add_assoc, ← BitVec.ofNat_add]
+  simp only [BitVec.add_assoc, show 32#64 + (8 : Addr) = 40#64 from rfl,
+    show 16#64 + (8 : Addr) = 24#64 from rfl]
   rw [read8_write64_outside_ne _ _ _ _ (absent 40 (by decide)),
     read8_write64_outside_ne _ _ _ _ (absent 32 (by decide)),
     read8_write64_outside_ne _ _ _ _ (absent 24 (by decide)),
@@ -125,10 +126,10 @@ theorem encode_linked_call_of_entry
     (fun a read => by rw [frameMem]; exact encode_frame_readable _ _ _ _ _ _ _ _ _ _ read)
     (fun a write => by rw [frameMem, encode_frame_writable]; exact write)
   refine ⟨trace, path, count, nested, ?_, ?_, ?_, ?_, lowered.trans stack, ?_⟩
-  · exact a19.trans (native.arguments ⟨0, by decide⟩)
-  · exact a20.trans (native.arguments ⟨1, by decide⟩)
-  · exact a21.trans (native.arguments ⟨2, by decide⟩)
-  · exact a22.trans (native.arguments ⟨3, by decide⟩)
+  · exact a19.trans (native.arguments ⟨0, by change 0 < 4; decide⟩)
+  · exact a20.trans (native.arguments ⟨1, by change 1 < 4; decide⟩)
+  · exact a21.trans (native.arguments ⟨2, by change 2 < 4; decide⟩)
+  · exact a22.trans (native.arguments ⟨3, by change 3 < 4; decide⟩)
   · exact agree output ((List.pairwise_cons.mp pairwise).1 output (by simp))
 
 end Rlp.ARM64

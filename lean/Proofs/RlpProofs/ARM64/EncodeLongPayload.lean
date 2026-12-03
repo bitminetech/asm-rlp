@@ -24,12 +24,14 @@ theorem encode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
       after.pc = base + 0x4fc#64 ∧ after.status = .Running ∧
       (program base).CodeLoaded after.mem ∧
       after.readReg64 .x11 = s.readReg64 .x11 + BitVec.ofNat 64 (prefixSize n+n) ∧
-      ByteDelta s.mem after.mem (s.readReg64 .x11) expected := by
+      ByteDelta s.mem after.mem (s.readReg64 .x11) expected ∧ CopyKeepsLoop s after ∧
+      (∀ addr n, after.mem.canWrite addr n = s.mem.canWrite addr n) ∧
+      (∀ addr n, s.mem.canRead addr n = true → after.mem.canRead addr n = true) := by
   let addr := s.readReg64 .x11
   let width := byteLength n
   have count : (s.readReg64 .x4).toNat = n := by
     rw [loan.counter, BitVec.toNat_ofNat, Nat.mod_eq_of_lt loan.countFits]
-  obtain ⟨lead, computeWidth, prelude, ready, live, same, emittedWidth, x3, x4, x11⟩ :=
+  obtain ⟨lead, computeWidth, prelude, ready, live, same, emittedWidth, x3, x4, x11, computedKeeps⟩ :=
     encode_byte_width (ret := ret) pc mapped running code (by rw [count]; exact long)
   let prepared := executeFragment (program base) s encodeByteWidthInstructions
   have countWidth : prepared.readReg64 .x5 = BitVec.ofNat 64 width := by rw [emittedWidth, count]
@@ -40,7 +42,7 @@ theorem encode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     rw [x11, loan.destArg, BitVec.add_assoc, ← BitVec.ofNat_add]
     exact caller_region_contains_offset dst loan.validDestination _ (by omega)
   obtain ⟨atCopy, headerTrace, emit, instructions, bodyPC, active, startCode, prefixCursor, header,
-    keepSource, keepCount, writePerms, readPerms, _⟩ :=
+    keepSource, keepCount, writePerms, readPerms, headerKeeps⟩ :=
     EncodeLengthSite.bytes.long_prefix (s := prepared) (ret := ret) long loan.countFits countWidth
       (x4.trans loan.counter) ready (same.symm ▸ mapped) live code
       (fun i hi => by rw [same]; exact loan.writable _ (location i hi))
@@ -75,7 +77,7 @@ theorem encode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     have small : lane < 1+width := by rwa [length] at hi
     rw [x11] at location
     exact location lane small
-  obtain ⟨after, wire, copy, copied, done, liveDone, loadedDone, finalCursor, _, bytesCopied⟩ :=
+  obtain ⟨after, wire, copy, copied, done, liveDone, loadedDone, finalCursor, copyKeeps, bytesCopied, canWrite, canRead⟩ :=
     encode_copy_payload (ret := ret) readyLoan (layout.transport sourceAgreement) fits bodyPC startCode active code
   have payloadDelta : ByteDelta atCopy.mem after.mem (addr+BitVec.ofNat 64 headerBytes.size)
       (bytes.extract itemOffset (itemOffset+n)) := by
@@ -88,10 +90,11 @@ theorem encode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     unfold wordLimit at outputFits
     omega)
   have widthBound : width ≤ 8 := byteLength_le_of_lt (show n < 256^8 from loan.countFits)
-  refine ⟨after, _, (computeWidth.append emit).append copy, ?_, done, liveDone, loadedDone, ?_, ?_⟩
+  refine ⟨after, _, (computeWidth.append emit).append copy, ?_, done, liveDone, loadedDone, ?_, ?_, (computedKeeps.trans headerKeeps).trans copyKeeps, ?_, ?_⟩
   · simp only [List.length_append, prelude, instructions]
     omega
-  · rw [finalCursor, prefixCursor, x11, prefix_long long, BitVec.ofNat_add, BitVec.add_assoc]
+  · rw [finalCursor, prefixCursor, x11, prefix_long long]
+    simp only [BitVec.ofNat_add, BitVec.add_assoc]
   · have notLiteral : isSingleLowByte (bytes.extract itemOffset (itemOffset+n)) = false := by
       unfold isSingleLowByte
       rw [dif_neg (by rw [payloadSize]; omega)]
@@ -101,5 +104,11 @@ theorem encode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
         headerBytes, width, PayloadKind.offset, bind, Except.bind, pure, Except.pure]
     rw [wireEq]
     exact encoded
+  · intro a n
+    rw [canWrite, writePerms, same]
+  · intro a n read
+    apply canRead
+    apply readPerms
+    rwa [same]
 
 end Rlp.ARM64

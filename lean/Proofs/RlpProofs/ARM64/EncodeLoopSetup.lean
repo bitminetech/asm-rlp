@@ -68,7 +68,9 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     have actual := scalar_imm (ret := ret) false 11 22 24#12
       (by rw [imageBytes_eq]; decide) (by decide +kernel) pc mapped live code
     have raw : s.readReg64 (.gpr 22) = out.base := outPtr
-    simpa [writeNext, raw] using actual
+    change ProtectedPrefix _ _ _ _ _ (writeNext s 11 (s.readReg64 (.gpr (22#5))+24#64)) at actual
+    rw [raw] at actual
+    exact actual
   obtain ⟨m1, l1, pc1⟩ := writeNext_facts s 11 (out.base+24#64)
   have at1 : s1.pc = base+0x3dc#64 := by rw [show s1.pc = _ from pc1, pc, BitVec.add_assoc]; rfl
   have i1 : s1.readReg64 (.gpr 19) = items.base :=
@@ -78,11 +80,11 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     exact read_word_at table.1.2.2.2.2.1
   have itemHeader (off : Nat) (fits : off+8 ≤ 24) :
       s.mem.canRead (items.base+BitVec.ofNat 64 off) 8 = true :=
-    caller_region_read _ items table.1.1.1 readItems off 8 (by have := table.1.2.1; omega)
+    caller_region_read _ items table.1.1.1 readItems off 8 (by have := table.1.2.1; have := table.1.2.2.2.1; omega)
   have itemGrant (off k : Nat) (fits : off+8 ≤ 24) (small : k < 8) :
       P (items.base+BitVec.ofNat 64 off+BitVec.ofNat 64 k) := by
     rw [BitVec.add_assoc, ← BitVec.ofNat_add]
-    exact ownItems _ (caller_region_contains_offset items table.1.1.1 _ (by have := table.1.2.1; omega))
+    exact ownItems _ (caller_region_contains_offset items table.1.1.1 _ (by have := table.1.2.1; have := table.1.2.2.2.1; omega))
   let s2 := writeNext s1 12 (BitVec.ofNat 64 itemsOffset)
   have p2 := load_known (s := s1) (ret := ret) 12 19 8#64 (BitVec.ofNat 64 itemsOffset)
     (by rw [imageBytes_eq]; decide) (by decide +kernel) at1 (m1.symm ▸ mapped) (l1.trans live)
@@ -99,7 +101,10 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   have p3 : ProtectedPrefix P base ret s2 [measureEvent s2.pc s2.sp] s3 := by
     have actual := scalar_add (s := s2) (ret := ret) 12 19 12
       (by rw [imageBytes_eq]; decide) (by decide +kernel) at2 (m2.symm ▸ mapped) l2 code
-    simpa [addWordResult, writeNext, i2, off2] using actual
+    change ProtectedPrefix _ _ _ _ _ (writeNext s2 12
+      (s2.readReg64 (.gpr (19#5)) + s2.readReg64 (.gpr (12#5)))) at actual
+    rw [i2,off2] at actual
+    exact actual
   obtain ⟨m3', l3', pc3⟩ := writeNext_facts s2 12 (items.base+BitVec.ofNat 64 itemsOffset)
   have m3 : s3.mem = s.mem := m3'.trans m2
   have l3 : s3.status = .Running := l3'.trans l2
@@ -130,11 +135,11 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     (by rw [imageBytes_eq]; decide) (by decide +kernel) at4 (m4.symm ▸ mapped) l4 code dataWord
     (by
       rw [d4,m4]
-      exact caller_region_read _ data payload.1.1.1 readData 8 8 (by have := payload.1.2.1; omega))
+      exact caller_region_read _ data payload.1.1.1 readData 8 8 (by have := payload.1.2.1; have := payload.1.2.2.2.1; omega))
     (by
       intro i small
       rw [d4, BitVec.add_assoc, ← BitVec.ofNat_add]
-      exact ownData _ (caller_region_contains_offset data payload.1.1.1 _ (by have := payload.1.2.1; omega)))
+      exact ownData _ (caller_region_contains_offset data payload.1.1.1 _ (by have := payload.1.2.1; have := payload.1.2.2.2.1; omega)))
   obtain ⟨m5', l5', pc5⟩ := writeNext_facts s4 14 (BitVec.ofNat 64 dataOffset)
   have m5 : s5.mem = s.mem := m5'.trans m4
   have l5 : s5.status = .Running := l5'.trans l4
@@ -145,7 +150,10 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   have p6 : ProtectedPrefix P base ret s5 [measureEvent s5.pc s5.sp] s6 := by
     have actual := scalar_add (s := s5) (ret := ret) 14 20 14
       (by rw [imageBytes_eq]; decide) (by decide +kernel) at5 (m5.symm ▸ mapped) l5 code
-    simpa [addWordResult, writeNext, d5, off5] using actual
+    change ProtectedPrefix _ _ _ _ _ (writeNext s5 14
+      (s5.readReg64 (.gpr (20#5)) + s5.readReg64 (.gpr (14#5)))) at actual
+    rw [d5,off5] at actual
+    exact actual
   obtain ⟨m6', l6', pc6⟩ := writeNext_facts s5 14 (data.base+BitVec.ofNat 64 dataOffset)
   have m6 : s6.mem = s.mem := m6'.trans m5
   have l6 : s6.status = .Running := l6'.trans l5
@@ -156,7 +164,9 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   have p7 : ProtectedPrefix P base ret s6 [measureEvent s6.pc s6.sp] s7 := by
     have actual := scalar_imm (s := s6) (ret := ret) false 15 21 8#12
       (by rw [imageBytes_eq]; decide) (by decide +kernel) at6 (m6.symm ▸ mapped) l6 code
-    simpa [writeNext,scratch6] using actual
+    change ProtectedPrefix _ _ _ _ _ (writeNext s6 15 (s6.readReg64 (.gpr (21#5))+8#64)) at actual
+    rw [scratch6] at actual
+    exact actual
   obtain ⟨m7', l7', pc7⟩ := writeNext_facts s6 15 (scratch.base+8#64)
   have m7 : s7.mem = s.mem := m7'.trans m6
   have l7 : s7.status = .Running := l7'.trans l6
