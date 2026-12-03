@@ -65,7 +65,6 @@ theorem encode_traverse {P : Addr → Prop} {base ret : Addr} {items data scratc
       simp only [List.map_cons, List.sum_cons, Nat.succ_eq_add_one]
       omega
     · rw [headEvents, tailEvents, count, List.range'_succ, List.flatMap_cons, List.append_assoc]
-      rfl
   · have stop : i = records.size := by have := cursor.outputBytes.inside; omega
     subst i
     have actual := encode_record_check (ret := ret) cursor.pc cursor.codeLoaded cursor.live code

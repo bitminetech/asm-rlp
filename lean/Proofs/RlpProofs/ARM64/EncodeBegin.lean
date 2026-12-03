@@ -8,6 +8,7 @@ open Crypto.ARM64.Imported
 private def installEncodeFrame : Arm64.Instr := .addSubImm .W64 .ADD .x29 .sp 0 false
 
 set_option maxRecDepth 16384 in
+set_option maxHeartbeats 1800000 in
 /-- MOV X29, SP installs the actual allocated frame address. -/
 theorem encode_install_fp {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     (pc : s.pc = base + 0x394#64) (loaded : (program base).CodeLoaded s.mem)
@@ -42,6 +43,7 @@ private theorem frame_save_writable (save : EncodeFrameSave) (s : Arm64.State) (
   simp only [EncodeFrameSave.memory, writePair, canWrite_write64]
 
 set_option maxRecDepth 16384 in
+set_option maxHeartbeats 1800000 in
 /-- The three prologue instructions after allocation establish X29, save
 the argument registers, and leave the actual cursor at the argument moves. -/
 theorem encode_save_frame {P : Addr → Prop} {base ret : Addr} {allocated : Arm64.State}
@@ -90,14 +92,14 @@ theorem encode_save_frame {P : Addr → Prop} {base ret : Addr} {allocated : Arm
   · rw [installEvents]
     have fpSP : fp.sp = allocated.sp := rfl
     have argsSP : args.sp = allocated.sp := rfl
-    simp [observation, EncodeFrameSave.instr, EncodeFrameSave.shift, EncodeFrameSave.first,
-      EncodeFrameSave.second, dataAccesses, Arm64.evalAddrMode, Arm64.MemWidth.bytes,
-      encodeSizeSavePair, measureEvent, atArgs, atExtra, fpSP, argsSP] <;> rfl
+    rw [EncodeFrameSave.event, EncodeFrameSave.event, atArgs, atExtra, fpSP, argsSP]
+    rfl
 
 def encodeEntryState (base : Addr) (s : Arm64.State) : Arm64.State :=
   encodeLinkedState base (encodeEstablishedFrame (encodeFramePushed s))
 
 set_option maxRecDepth 16384 in
+set_option maxHeartbeats 1800000 in
 /-- All nine native entry retirements establish the stack frame and the
 actual linked measurement continuation. -/
 theorem encode_entry_prefix {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
@@ -136,7 +138,7 @@ theorem encode_entry_prefix {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     have afterMemory : (encodeEntryState base s).mem = (encodeEstablishedFrame allocated).mem := memory
     rw [afterMemory]
     exact kept
-  exact ⟨_, (push.append setup).append call, by simp [size, count], finalMap, alive, destination, link, ?_⟩
+  refine ⟨_, (push.append setup).append call, by simp [size, count], finalMap, alive, destination, link, ?_⟩
   simp only [frameEvents, callEvents, frameSP, facts.1, encodeEntryEvents, List.singleton_append,
     List.cons_append, List.nil_append]
 

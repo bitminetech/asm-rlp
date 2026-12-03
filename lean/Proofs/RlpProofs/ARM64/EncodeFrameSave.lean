@@ -3,6 +3,13 @@ import RlpProofs.ARM64.EncodeFramePush
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
 
+theorem EncodeFrameSave.event (site : EncodeFrameSave) (s : Arm64.State) :
+    observation site.instr s = encodeSizeSavePair s.pc s.sp (s.sp+site.shift) := by
+  cases site <;>
+    simp [observation, EncodeFrameSave.instr, EncodeFrameSave.shift, EncodeFrameSave.first,
+      EncodeFrameSave.second, dataAccesses, Arm64.evalAddrMode, Arm64.MemWidth.bytes,
+      encodeSizeSavePair, measureEvent, timingInputs] <;> repeat' first | apply And.intro | rfl
+
 /-- The two offset stack stores in the native encoder's prologue. -/
 inductive EncodeFrameSave where | args | scratchOutput
 

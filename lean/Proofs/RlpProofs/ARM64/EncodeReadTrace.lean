@@ -1,3 +1,4 @@
+import RlpProofs.ARM64.EncodeRefusal
 import RlpProofs.ARM64.EncodeWriteTrace
 
 namespace Rlp.ARM64
@@ -126,5 +127,100 @@ theorem encode_record_read_bound {records : Array Record} {bytes : ByteArray}
         · rw [if_neg literal] at copied
           obtain ⟨k, bound, rfl⟩ := List.mem_map.mp copied
           exact takes k (List.mem_range.mp bound)
+
+private theorem admissionReads (base sp scratch out : Addr) :
+    (encodeAdmissionEvents base sp scratch out).flatMap (·.reads) =
+      measureByteRange (scratch+8#64) 8 ++ measureByteRange out 8 := by
+  simp only [encodeAdmissionEvents, encodeRootEvents, encodeCapacityEvents, encodeHeaderEvents,
+    pairStoreEvent, measureEvent, List.flatMap_append, List.flatMap_cons, List.flatMap_nil,
+    List.nil_append, List.append_nil]
+
+private theorem setupReads (base sp items data : Addr) :
+    (encodeSetupEvents base sp items data).flatMap (·.reads) =
+      (measureByteRange (items+8#64) 8 ++ measureByteRange (items+16#64) 8) ++
+        measureByteRange (data+8#64) 8 := by
+  simp only [encodeSetupEvents, measureEvent, List.flatMap_cons, List.flatMap_nil,
+    List.nil_append, List.append_nil, List.append_assoc]
+
+private theorem headerLane {r : Region} {a : Addr} {off len : Nat} (valid : r.Valid)
+    (span : len ≤ r.bytes) (positive : 0 < len) (fits : off+8 ≤ len)
+    (membership : a ∈ measureByteRange (r.base + BitVec.ofNat 64 off) 8) :
+    (Region.mk r.base len).Contains a := by
+  obtain ⟨lane, wide, equal⟩ := measure_range_member membership
+  have header : (Region.mk r.base len).Valid := by
+    have h := (subregion (start := 0) (len := len) valid (by simpa using span) positive).1
+    simpa using h
+  rw [equal]
+  exact caller_region_contains_offset _ header _ (by omega)
+
+theorem encode_success_read_bound {records : Array Record} {bytes : ByteArray}
+    {items data scratch out : Region} {itemsOffset dataOffset : Nat} {base sp : Addr}
+    {m : Crypto.Baseline.Memory}
+    (valid : (Call.encode items data scratch out itemsOffset dataOffset records bytes).valid m)
+    (previous : List Addr)
+    (initialized : ∀ i < records.size, ∀ a ∈ measureByteRange (scratch.base+BitVec.ofNat 64 (8+8*i)) 8,
+      a ∈ previous) :
+    ReadsFrom (encodeSuccessEvents base sp items data scratch out itemsOffset dataOffset records bytes)
+      (fun a => (Call.encode items data scratch out itemsOffset dataOffset records bytes).inputReadable a ∨
+        (Call.encode items data scratch out itemsOffset dataOffset records bytes).headerReadable a ∨ a ∈ previous) := by
+  obtain ⟨⟨itemLayout, dataLayout, wf, _⟩, outputAt⟩ := valid
+  have itemLower := itemLayout.1.2.1
+  have dataLower := dataLayout.1.2.1
+  have itemExtent := itemLayout.1.2.2.2.1
+  have dataExtent := dataLayout.1.2.2.2.1
+  apply ReadsFrom.of_flatMap rfl
+  intro a member
+  simp only [encodeSuccessEvents, encodeForwardEvents, List.flatMap_append, admissionReads, setupReads,
+    EncodeExitGate.events, EncodeExitGate.offset, measureEvent, List.flatMap_cons, List.flatMap_nil,
+    List.nil_append, List.append_nil, List.mem_append, or_assoc] at member
+  rcases member with root | capacity | itemOff | itemCount | dataOff | each
+  · exact .inr (.inr (initialized 0 wf.nonempty a (by simpa using root)))
+  · exact .inr (.inl (.inr (headerLane (off := 0) outputAt.1 outputAt.2.2.1 (by decide) (by decide)
+      (by simpa using capacity))))
+  · exact .inl (.inl (.inl (headerLane (off := 8) itemLayout.1.1.1 (by omega) (by decide) (by decide) itemOff)))
+  · exact .inl (.inl (.inl (headerLane (off := 16) itemLayout.1.1.1 (by omega) (by decide) (by decide) itemCount)))
+  · exact .inl (.inr (.inl (headerLane (off := 8) dataLayout.1.1.1 (by omega) (by decide) (by decide) dataOff)))
+  · obtain ⟨event, inRows, read⟩ := List.mem_flatMap.mp each
+    obtain ⟨i, position, inRecord⟩ := List.mem_flatMap.mp inRows
+    have hi : i < records.size := by
+      have loc := List.mem_range'.mp position
+      omega
+    have got := encode_record_read_bound wf hi itemLower itemExtent itemLayout.1.1.1 dataExtent dataLayout.1.1.1
+      a (List.mem_flatMap.mpr ⟨event,inRecord,read⟩)
+    exact got.elim Or.inl (fun h => .inr (.inr (initialized i hi a h)))
+
+theorem encode_refusal_no_stores (base sp : Addr) (items data scratch out : Region) (records : Array Record) (bytes : ByteArray) :
+    (encodeRefusalEvents base sp scratch.base out.base records bytes scratch.bytes).flatMap (·.writes) = [] := by
+  unfold encodeRefusalEvents
+  dsimp only
+  split
+  · rfl
+  · split <;> rfl
+
+theorem encode_refusal_read_bound {records : Array Record} {bytes : ByteArray}
+    {items data scratch out : Region} {itemsOffset dataOffset : Nat} {base sp : Addr}
+    {m : Crypto.Baseline.Memory}
+    (sized : Sized m out) (previous : List Addr)
+    (initialized : ¬(scratch.bytes < scratchSize records.size ∨ wordLimit ≤ subtreeLength records bytes 0) →
+      ∀ a ∈ measureByteRange (scratch.base+8#64) 8, a ∈ previous) :
+    ReadsFrom (encodeRefusalEvents base sp scratch.base out.base records bytes scratch.bytes)
+      (fun a => (Call.encode items data scratch out itemsOffset dataOffset records bytes).inputReadable a ∨
+        (Call.encode items data scratch out itemsOffset dataOffset records bytes).headerReadable a ∨ a ∈ previous) := by
+  apply ReadsFrom.of_flatMap rfl
+  intro a member
+  unfold encodeRefusalEvents at member
+  dsimp only at member
+  split at member
+  · simp only [measureEvent, List.append_nil, List.flatMap_cons, List.flatMap_nil, List.nil_append, List.not_mem_nil] at member
+  next reached =>
+    split at member
+    · simp only [encodeRootEvents, EncodeExitGate.events, EncodeExitGate.offset, measureEvent, List.flatMap_append,
+        List.flatMap_cons, List.flatMap_nil, List.nil_append, List.append_nil] at member
+      exact .inr (.inr (initialized reached a member))
+    · simp only [encodeRootEvents, encodeCapacityEvents, EncodeExitGate.events, EncodeExitGate.offset,
+        measureEvent, List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.nil_append,
+        List.append_nil, List.mem_append] at member
+      exact member.elim (fun h => .inr (.inr (initialized reached a h))) (fun h =>
+        .inr (.inl (.inr (headerLane (off:=0) sized.1 sized.2.2.1 (by decide) (by decide) (by simpa using h)))))
 
 end Rlp.ARM64

@@ -121,6 +121,5 @@ theorem encode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     have finalSP : atCopy.sp = s.sp := headerKeeps.stack.trans computedKeeps.stack
     rw [finalSP]
     rw [keepSource, x3, prefixCursor, x11]
-    rfl
 
 end Rlp.ARM64
