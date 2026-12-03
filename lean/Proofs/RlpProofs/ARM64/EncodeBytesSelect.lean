@@ -15,6 +15,16 @@ def EncodeByteRoute.offset : EncodeByteRoute → Nat
 def encodeByteRoute (n : Nat) (byte : UInt8) : EncodeByteRoute :=
   if n = 1 ∧ byte < 0x80 then .literal else if n < 56 then .short else .long
 
+def encodeByteSelectionEvents (base sp source : Addr) (n : Nat) (byte : UInt8) :
+    List Rlp.Baseline.Event :=
+  [measureEvent (base+0x418#64) sp, measureEvent (base+0x41c#64) sp] ++
+    (if n = 1 then
+      [measureEvent (base+0x420#64) sp [source], measureEvent (base+0x424#64) sp,
+        measureEvent (base+0x428#64) sp]
+     else []) ++
+    (if n = 1 ∧ byte < 0x80 then [] else
+      [measureEvent (base+0x434#64) sp, measureEvent (base+0x438#64) sp])
+
 private theorem cmp_fields (s : Arm64.State) (r : BitVec 5) (rhs : CompareOperand) (target : Addr) :
     let t := (comparedState s r rhs).setPC target
     t.mem = s.mem ∧ t.status = s.status ∧
@@ -62,7 +72,8 @@ theorem encode_bytes_select {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
       after.pc = base + BitVec.ofNat 64 route.offset ∧ after.status = .Running ∧
       after.mem = s.mem ∧ after.readReg64 .x3 = s.readReg64 .x3 ∧
       after.readReg64 .x4 = s.readReg64 .x4 ∧ after.readReg64 .x11 = s.readReg64 .x11 ∧
-      (route = .literal → (after.readReg64 .x5).truncate 8 = byte.toBitVec) ∧ CopyKeepsLoop s after := by
+      (route = .literal → (after.readReg64 .x5).truncate 8 = byte.toBitVec) ∧ CopyKeepsLoop s after ∧
+      trace = encodeByteSelectionEvents base s.sp (s.readReg64 .x3) n byte := by
   have atByte := EncodeDispatch.single.retire (ret := ret) pc loaded running code
   have unitEq : (s.readReg64 (.gpr (4#5)) = 1#64) ↔ n = 1 := by
     rw [show s.readReg64 (.gpr (4#5)) = BitVec.ofNat 64 n from extent,
@@ -122,11 +133,12 @@ theorem encode_bytes_select {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
       have sampledMem : sampled.mem = s.mem := m
       have sampledLive : sampled.status = s.status := active
       refine ⟨after, _, (first.append load).append branch, by simp, ?_, al.trans (sampledLive.trans running),
-        am.trans sampledMem, (ar 3).trans source, (ar 4).trans length, (ar 11).trans cursor, ?_, sampleKeeps.trans ak⟩
+        am.trans sampledMem, (ar 3).trans source, (ar 4).trans length, (ar 11).trans cursor, ?_, sampleKeeps.trans ak, ?_⟩
       · simp [encodeByteRoute, unit, low, EncodeByteRoute.offset, after, Arm64.State.setPC]
       · intro _
         rw [show after.readReg64 .x5 = sampled.readReg64 .x5 from ar 5, sample]
         simp
+      · simp only [encodeByteSelectionEvents, pc, atSource, samplePC, unit, low, and_self, if_true, List.append_nil] <;> rfl
     · rw [if_neg low] at branch
       let ready := (comparedState sampled 5 (.imm 128)).setPC (base+0x434#64)
       obtain ⟨rm, rl, rr, rk⟩ := cmp_fields sampled 5 (.imm 128) (base+0x434#64)
@@ -140,9 +152,10 @@ theorem encode_bytes_select {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
       obtain ⟨am, al, ar, ak⟩ := cmp_fields ready 4 (.imm 56) (base+0x43c#64)
       refine ⟨after, _, ((first.append load).append branch).append pre, by simp, ?_, al.trans readyLive,
         am.trans readyMem, (ar 3).trans ((rr 3).trans source), (ar 4).trans ((rr 4).trans length),
-        (ar 11).trans ((rr 11).trans cursor), ?_, (sampleKeeps.trans rk).trans ak⟩
+        (ar 11).trans ((rr 11).trans cursor), ?_, (sampleKeeps.trans rk).trans ak, ?_⟩
       · simp [encodeByteRoute, unit, low, small, EncodeByteRoute.offset, after, Arm64.State.setPC]
       · simp [encodeByteRoute, unit, low, small]
+      · simp only [encodeByteSelectionEvents, pc, atSource, samplePC, unit, low, and_false, if_true, if_false] <;> rfl
   · rw [if_neg unit] at first
     let ready := (comparedState s 4 (.imm 1)).setPC (base+0x434#64)
     obtain ⟨rm, rl, rr, rk⟩ := cmp_fields s 4 (.imm 1) (base+0x434#64)
@@ -152,8 +165,9 @@ theorem encode_bytes_select {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     let after := (comparedState ready 4 (.imm 56)).setPC dest
     obtain ⟨am, al, ar, ak⟩ := cmp_fields ready 4 (.imm 56) dest
     refine ⟨after, _, first.append pre, by simp, ?_, al.trans (rl.trans running),
-      am.trans rm, (ar 3).trans (rr 3), (ar 4).trans (rr 4), (ar 11).trans (rr 11), ?_, rk.trans ak⟩
+      am.trans rm, (ar 3).trans (rr 3), (ar 4).trans (rr 4), (ar 11).trans (rr 11), ?_, rk.trans ak, ?_⟩
     · by_cases short : n < 56 <;> simp [after, dest, Arm64.State.setPC, encodeByteRoute, unit, short, EncodeByteRoute.offset]
     · by_cases short : n < 56 <;> simp [encodeByteRoute, unit, short]
+    · simp only [encodeByteSelectionEvents, pc, unit, false_and, if_false, List.append_nil] <;> rfl
 
 end Rlp.ARM64

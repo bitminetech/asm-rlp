@@ -21,7 +21,7 @@ theorem encode_copy_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
       ByteDelta s.mem final.mem (s.readReg64 .x11) (bytes.extract itemOffset (itemOffset+n)) ∧
       (∀ addr n, final.mem.canWrite addr n = s.mem.canWrite addr n) ∧
       (∀ addr n, s.mem.canRead addr n = true → final.mem.canRead addr n = true) := by
-  obtain ⟨final, trace, path, length, done, live, loaded, advanced, copied, _, _, _, keeps, writePerms, readPerms⟩ :=
+  obtain ⟨final, trace, path, length, done, live, loaded, advanced, copied, _, _, _, keeps, writePerms, readPerms, _⟩ :=
     encode_copy_loop (ret := ret) loan pc mapped running code
   have delta : CopyRange s.mem final.mem
       (src.base + BitVec.ofNat 64 (dataOffset + itemOffset)) (dst.base + BitVec.ofNat 64 destOffset) n := by

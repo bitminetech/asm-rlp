@@ -20,7 +20,7 @@ private theorem singleton_slice {bytes : ByteArray} {start : Nat} (valid : start
     have zero : i = 0 := by change i < 1 at h1; omega
     subst i
     change (bytes.extract start (start+1))[0]'h0 = bytes[start]
-    rw [ByteArray.getElem_extract, Nat.add_zero]
+    simp only [ByteArray.getElem_extract, Nat.add_zero]
 
 set_option maxRecDepth 16384 in
 set_option maxHeartbeats 1600000 in
@@ -43,6 +43,7 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
   let payload := bytes.extract itemOffset (itemOffset+n)
   let byte := bytes[itemOffset]!
   let piece := (encodeBytes payload).toOption.getD ByteArray.empty
+  change outputOffset+piece.size ≤ out.bytes at outputRoom
   have payloadSize : payload.size = n := by
     rw [ByteArray.size_extract, Nat.min_eq_left fits]
     omega
@@ -55,7 +56,7 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
   have permitted (unit : n = 1) : source.Contains (s.readReg64 .x3) := by
     rw [loan.sourceArg]
     exact caller_region_contains_offset source loan.validSource _ (by have := loan.sourceRoom; omega)
-  obtain ⟨ready, select, selected, selectLen, readyPC, active, memory, sourceArg, lengthArg, outputArg, literal, kept⟩ :=
+  obtain ⟨ready, select, selected, selectLen, readyPC, active, memory, sourceArg, lengthArg, outputArg, literal, kept, _⟩ :=
     encode_bytes_select (ret := ret) byte pc mapped running code loan.counter loan.countFits firstByte
       (fun unit => by rw [loan.sourceArg]; simpa only [Nat.add_zero] using loan.readable 0 (by omega)) (fun unit => loan.sourceLoan _ (permitted unit))
   have readyLoan : CopyLoan P source out (dataOffset+itemOffset) outputOffset n ready := by
@@ -87,7 +88,7 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
       have one : (⟨#[byte]⟩ : ByteArray).size = 1 := rfl
       rw [isSingleLowByte, dif_pos one]
       exact decide_eq_true low.2
-    have encoded : piece = payload := by simp [piece, encodeBytes, isLiteral]
+    have encoded : piece = payload := by simp [piece, encodeBytes, isLiteral] <;> rfl
     have pieceSize : piece.size = 1 := by rw [encoded, payloadSize, low.1]
     have outputOwn : out.Contains (ready.readReg64 .x11) := by
       rw [readyLoan.destArg]
@@ -97,8 +98,8 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
         (readyLoan.writable _ outputOwn) (readyLoan.destLoan _ outputOwn)
     refine ⟨_, _, selected.append stored, by simp only [List.length_append, List.length_cons, List.length_nil]; omega,
       ⟨rfl, mappedAfter, live, ?_, ?_, ?_, ?_, ?_, ?_, ?_, kept.trans keep⟩, ?_, ?_⟩
-    · rw [pieceSize, outputArg]
-      exact cursor
+    · change _ = s.readReg64 .x11 + BitVec.ofNat 64 piece.size
+      exact cursor.trans (by rw [pieceSize, outputArg])
     · exact (kept.trans keep) 12 (by decide) (by decide)
     · exact (kept.trans keep) 13 (by decide) (by decide)
     · exact (kept.trans keep) 14 (by decide) (by decide)
@@ -122,12 +123,25 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
       · rw [isSingleLowByte, dif_neg (by rwa [payloadSize])]
     have pieceSize : piece.size = prefixSize n+n := by
       by_cases short : n < 56
-      · simp [piece,encodeBytes,notLiteral,payloadSize,encode_short_bytes_prefix_spec short,
-          prefixSize, short, bind, Except.bind, pure, Except.pure, ByteArray.size]
+      · let header : ByteArray := ⟨#[UInt8.ofNat (n+0x80)]⟩
+        have wire : encodeBytes payload = .ok (header ++ payload) := by
+          simp [encodeBytes, notLiteral, payloadSize, encode_short_bytes_prefix_spec short, header,
+            bind, Except.bind, pure, Except.pure]
+        change ((encodeBytes payload).toOption.getD ByteArray.empty).size = _
+        rw [wire]
+        change (header ++ payload).size = _
+        rw [ByteArray.size_append, payloadSize, prefixSize, if_pos short]
+        rfl
       · have big : 56 ≤ n := by omega
-        simp [piece,encodeBytes,notLiteral,payloadSize,encode_long_prefix_spec .bytes big loan.countFits,
-          prefix_long big, bigEndian, bind, Except.bind, pure, Except.pure, ByteArray.size,
-          Nat.add_assoc]
+        let header : ByteArray := ⟨#[UInt8.ofNat (PayloadKind.bytes.offset + 55 + byteLength n)]⟩ ++ bigEndian n
+        have wire : encodeBytes payload = .ok (header ++ payload) := by
+          simp [encodeBytes, notLiteral, payloadSize, encode_long_prefix_spec .bytes big loan.countFits,
+            header, bind, Except.bind, pure, Except.pure]
+        change ((encodeBytes payload).toOption.getD ByteArray.empty).size = _
+        rw [wire]
+        change (header ++ payload).size = _
+        rw [ByteArray.size_append, payloadSize, prefix_long big]
+        simp [header, ByteArray.size_append, ByteArray.size, bigEndian]
     by_cases short : n < 56
     · have route : encodeByteRoute n byte = .short := by simp [encodeByteRoute, low, short]
       rw [route] at readyPC
@@ -139,8 +153,8 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
       refine ⟨after, _, selected.append copy, ?_,
         ⟨done,mappedAfter,live,?_,?_,?_,?_,?_,?_,?_,kept.trans keeps⟩, ?_, ?_⟩
       · simp only [List.length_append]; omega
-      · rw [pieceSize,prefixSize,if_pos short,outputArg] at advanced ⊢
-        exact advanced
+      · change _ = s.readReg64 .x11 + BitVec.ofNat 64 piece.size
+        exact advanced.trans (by rw [pieceSize, prefixSize, if_pos short, outputArg])
       · exact (kept.trans keeps) 12 (by decide) (by decide)
       · exact (kept.trans keeps) 13 (by decide) (by decide)
       · exact (kept.trans keeps) 14 (by decide) (by decide)
@@ -153,13 +167,15 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
         exact reads a length (by rwa [memory])
     · have route : encodeByteRoute n byte = .long := by simp [encodeByteRoute, low, short]
       rw [route] at readyPC
+      have room : outputOffset+prefixSize n+n ≤ out.bytes := by rw [pieceSize] at outputRoom; omega
       obtain ⟨after, body, copy, steps, done, live, mappedAfter, advanced, delta, keeps, permits, reads⟩ :=
-        encode_long_payload (ret := ret) readyLoan view fits (pieceSize ▸ outputRoom) outputFits (by omega)
+        encode_long_payload (ret := ret) readyLoan view fits room outputFits (by omega)
           readyPC selectedCode active code
       refine ⟨after, _, selected.append copy, ?_,
         ⟨done,mappedAfter,live,?_,?_,?_,?_,?_,?_,?_,kept.trans keeps⟩, ?_, ?_⟩
       · simp only [List.length_append]; omega
-      · simpa only [pieceSize, outputArg] using advanced
+      · change _ = s.readReg64 .x11 + BitVec.ofNat 64 piece.size
+        exact advanced.trans (by rw [pieceSize, outputArg])
       · exact (kept.trans keeps) 12 (by decide) (by decide)
       · exact (kept.trans keeps) 13 (by decide) (by decide)
       · exact (kept.trans keeps) 14 (by decide) (by decide)

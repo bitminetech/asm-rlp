@@ -151,7 +151,7 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
       have valid := (subregion (start := 0) (len := 24) payload.1.1.1
         (by have := payload.1.2.1; have := payload.1.2.2.2.1; omega) (by decide)).1
       have hdr : (Region.mk data.base 24).Valid := by simpa using valid
-      exact caller_region_read _ _ hdr readDataHeader 8 8 (by decide))
+      exact caller_region_read _ _ hdr readDataHeader 8 8 (by change 8+8 ≤ 24; decide))
     (by
       intro i small
       rw [d4, BitVec.add_assoc, ← BitVec.ofNat_add]

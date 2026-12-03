@@ -43,7 +43,8 @@ theorem encode_copy_byte_loop {P : Addr → Prop} {base ret : Addr} {s : Arm64.S
       CopyRange s.mem final.mem (s.readReg64 .x3) (s.readReg64 .x11) n ∧
       nonvolatile final = nonvolatile s ∧ final.sp = s.sp ∧ final.vregs = s.vregs ∧ CopyKeepsLoop s final ∧
       (∀ addr n, final.mem.canWrite addr n = s.mem.canWrite addr n) ∧
-      (∀ addr n, s.mem.canRead addr n = true → final.mem.canRead addr n = true) := by
+      (∀ addr n, s.mem.canRead addr n = true → final.mem.canRead addr n = true) ∧
+      trace = encodeCopyTailEvents base s.sp (s.readReg64 .x3) (s.readReg64 .x11) n := by
   induction n generalizing s i j with
   | zero =>
     let final := s.setPC (base + 0x4fc#64)
@@ -51,7 +52,7 @@ theorem encode_copy_byte_loop {P : Addr → Prop} {base ret : Addr} {s : Arm64.S
     have path := encode_copy_tail_check (ret := ret) pc loaded running code
     rw [if_pos yes] at path
     exact ⟨final, _, path, by simp, rfl, running, loaded, by simpa using loan.pc (base + 0x4fc#64),
-      CopyRange.empty _ _ _, by cases s; rfl, rfl, rfl, copy_loop_setpc s _, (fun _ _ => rfl), (fun _ _ read => read)⟩
+      CopyRange.empty _ _ _, by cases s; rfl, rfl, rfl, copy_loop_setpc s _, (fun _ _ => rfl), (fun _ _ read => read), by simp only [encodeCopyTailEvents, pc]⟩
   | succ n ih =>
     let first := s.setPC (base + 0x490#64)
     have nz : s.readReg64 .x4 ≠ 0#64 := by
@@ -63,18 +64,18 @@ theorem encode_copy_byte_loop {P : Addr → Prop} {base ret : Addr} {s : Arm64.S
     have path := encode_copy_tail_check (ret := ret) pc loaded running code
     rw [if_neg nz] at path
     have ready : CopyLoan P src dst i j (n+1) first := loan.pc (base + 0x490#64)
-    obtain ⟨after, pair, processing, count, next, alive, mapped, remaining, copied, regs, sp, vectors, bodyKeeps, bodyWrite, bodyRead⟩ :=
+    obtain ⟨after, pair, processing, count, next, alive, mapped, remaining, copied, regs, sp, vectors, bodyKeeps, bodyWrite, bodyRead, bodyEvents⟩ :=
       EncodeCopyWidth.byte.copy_iteration (ret := ret) ready (by change 1 ≤ n+1; omega)
         (by rfl) loaded running code
     have again : CopyLoan P src dst (i+1) (j+1) n after := by
       simpa [EncodeCopyWidth.size, Arm64.MemWidth.bytes] using remaining
-    obtain ⟨final, tail, more, steps, done, live, finalLoaded, cursor, result, saved, stack, simd, tailKeeps, tailWrite, tailRead⟩ :=
+    obtain ⟨final, tail, more, steps, done, live, finalLoaded, cursor, result, saved, stack, simd, tailKeeps, tailWrite, tailRead, tailEvents⟩ :=
       ih again next mapped alive
+    have source : after.readReg64 .x3 = s.readReg64 .x3 + 1#64 := by
+      rw [again.sourceArg, loan.sourceArg, BitVec.ofNat_add, BitVec.add_assoc]
+    have destination : after.readReg64 .x11 = s.readReg64 .x11 + 1#64 := by
+      rw [again.destArg, loan.destArg, BitVec.ofNat_add, BitVec.add_assoc]
     have shifted : CopyRange after.mem final.mem (s.readReg64 .x3 + 1#64) (s.readReg64 .x11 + 1#64) n := by
-      have source : after.readReg64 .x3 = s.readReg64 .x3 + 1#64 := by
-        rw [again.sourceArg, loan.sourceArg, BitVec.ofNat_add, BitVec.add_assoc]
-      have destination : after.readReg64 .x11 = s.readReg64 .x11 + 1#64 := by
-        rw [again.destArg, loan.destArg, BitVec.ofNat_add, BitVec.add_assoc]
       rw [source, destination] at result
       exact result
     have physical : CopyRange s.mem final.mem (s.readReg64 .x3) (s.readReg64 .x11) (1+n) :=
@@ -86,9 +87,11 @@ theorem encode_copy_byte_loop {P : Addr → Prop} {base ret : Addr} {s : Arm64.S
       by simpa only [Nat.add_comm] using physical, saved.trans (regs.trans (by cases s; rfl)),
       stack.trans sp, simd.trans vectors, ((copy_loop_setpc s _).trans bodyKeeps).trans tailKeeps,
       (fun a n => (tailWrite a n).trans (bodyWrite a n)),
-      (fun a n r => tailRead a n (bodyRead a n r))⟩
-    simp only [List.length_append, List.length_singleton, count]
-    omega
+      (fun a n r => tailRead a n (bodyRead a n r)), ?_⟩
+    · simp only [List.length_append, List.length_singleton, count]
+      omega
+    · rw [bodyEvents, tailEvents, source, destination, pc, sp, encodeCopyTailEvents]
+      rfl
 
 private theorem CopyLoan.compare {P : Addr → Prop} {src dst : Region} {i j n : Nat} {s : Arm64.State}
     (loan : CopyLoan P src dst i j n s) (new : Addr) :
@@ -111,7 +114,8 @@ theorem encode_copy_loop {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
       CopyRange s.mem final.mem (s.readReg64 .x3) (s.readReg64 .x11) n ∧
       nonvolatile final = nonvolatile s ∧ final.sp = s.sp ∧ final.vregs = s.vregs ∧ CopyKeepsLoop s final ∧
       (∀ addr n, final.mem.canWrite addr n = s.mem.canWrite addr n) ∧
-      (∀ addr n, s.mem.canRead addr n = true → final.mem.canRead addr n = true) := by
+      (∀ addr n, s.mem.canRead addr n = true → final.mem.canRead addr n = true) ∧
+      trace = encodeCopyEvents base s.sp (s.readReg64 .x3) (s.readReg64 .x11) n := by
   induction n using Nat.strong_induction_on generalizing s i j with
   | h n ih =>
     have length : (s.readReg64 .x4).toNat = n := by
@@ -121,25 +125,27 @@ theorem encode_copy_loop {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     by_cases tail : n < 8
     · rw [if_pos tail] at path
       let next := (comparedState s 4 (.imm 8)).setPC (base + 0x48c#64)
-      obtain ⟨final, later, copies, steps, done, live, finalCode, cursor, result, saved, stack, simd, tailKeeps, tailWrite, tailRead⟩ :=
+      obtain ⟨final, later, copies, steps, done, live, finalCode, cursor, result, saved, stack, simd, tailKeeps, tailWrite, tailRead, tailEvents⟩ :=
         encode_copy_byte_loop (s := next) (loan.compare _)
           (by rfl) loaded running code
-      exact ⟨final, _, path.append copies, by simp; omega, done, live, finalCode, cursor, result,
-        saved.trans (by cases s; rfl), stack, simd, (copy_loop_compare s _).trans tailKeeps, tailWrite, tailRead⟩
+      refine ⟨final, _, path.append copies, by simp; omega, done, live, finalCode, cursor, result,
+        saved.trans (by cases s; rfl), stack, simd, (copy_loop_compare s _).trans tailKeeps, tailWrite, tailRead, ?_⟩
+      rw [tailEvents, pc, encodeCopyEvents, if_pos tail]
+      rfl
     · rw [if_neg tail] at path
       let next := (comparedState s 4 (.imm 8)).setPC (base + 0x47c#64)
-      obtain ⟨after, body, first, steps, pcAfter, live, mapped, remaining, copied, regs, sp, vectors, bodyKeeps, bodyWrite, bodyRead⟩ :=
+      obtain ⟨after, body, first, steps, pcAfter, live, mapped, remaining, copied, regs, sp, vectors, bodyKeeps, bodyWrite, bodyRead, bodyEvents⟩ :=
         EncodeCopyWidth.word.copy_iteration (s := next) (loan.compare _)
           (by change 8 ≤ n; omega) (by rfl) loaded running code
       have again : CopyLoan P src dst (i+8) (j+8) (n-8) after := by
         simpa [EncodeCopyWidth.size, Arm64.MemWidth.bytes] using remaining
-      obtain ⟨final, later, more, count, done, finalLive, finalCode, cursor, result, saved, stack, simd, tailKeeps, tailWrite, tailRead⟩ :=
+      obtain ⟨final, later, more, count, done, finalLive, finalCode, cursor, result, saved, stack, simd, tailKeeps, tailWrite, tailRead, tailEvents⟩ :=
         ih (n-8) (by omega) again pcAfter mapped live
+      have source : after.readReg64 .x3 = s.readReg64 .x3 + 8#64 := by
+        rw [again.sourceArg, loan.sourceArg, BitVec.ofNat_add, BitVec.add_assoc]
+      have destination : after.readReg64 .x11 = s.readReg64 .x11 + 8#64 := by
+        rw [again.destArg, loan.destArg, BitVec.ofNat_add, BitVec.add_assoc]
       have shifted : CopyRange after.mem final.mem (s.readReg64 .x3 + 8#64) (s.readReg64 .x11 + 8#64) (n-8) := by
-        have source : after.readReg64 .x3 = s.readReg64 .x3 + 8#64 := by
-          rw [again.sourceArg, loan.sourceArg, BitVec.ofNat_add, BitVec.add_assoc]
-        have destination : after.readReg64 .x11 = s.readReg64 .x11 + 8#64 := by
-          rw [again.destArg, loan.destArg, BitVec.ofNat_add, BitVec.add_assoc]
         rw [source, destination] at result
         exact result
       have physical : CopyRange s.mem final.mem (s.readReg64 .x3) (s.readReg64 .x11) (8+(n-8)) :=
@@ -151,8 +157,10 @@ theorem encode_copy_loop {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
         by simpa only [show 8+(n-8) = n by omega] using physical,
         saved.trans (regs.trans (by cases s; rfl)), stack.trans sp, simd.trans vectors, ((copy_loop_compare s _).trans bodyKeeps).trans tailKeeps,
         (fun a n => (tailWrite a n).trans (bodyWrite a n)),
-        (fun a n r => tailRead a n (bodyRead a n r))⟩
-      simp only [List.length_append, List.length_cons, List.length_nil, steps]
-      omega
+        (fun a n r => tailRead a n (bodyRead a n r)), ?_⟩
+      · simp only [List.length_append, List.length_cons, List.length_nil, steps]
+        omega
+      · rw [bodyEvents, tailEvents, source, destination, pc, sp, encodeCopyEvents, if_neg tail, List.append_assoc]
+        rfl
 
 end Rlp.ARM64

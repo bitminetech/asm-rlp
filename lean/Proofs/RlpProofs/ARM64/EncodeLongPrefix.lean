@@ -104,7 +104,7 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
   have positive : 0 < count := byteLength_pos (by omega)
   have bounded : count ≤ 8 := byteLength_le_of_lt (show payload < 256^8 from fits)
   obtain ⟨after, trail, digits, digitSize, atEnd, liveEnd, mapEnd, endCursor, endValue, endStack,
-    endSIMD, endRegs, exactDigit, untouched, sourceAfter, countAfter, writableAfter, readableAfter, preservesLoop⟩ :=
+    endSIMD, endRegs, exactDigit, untouched, sourceAfter, countAfter, writableAfter, readableAfter, preservesLoop, _⟩ :=
     site.emit_digits (s := initialized) (ret := ret) positive bounded countSet digitPC prefixMapped
       (active.trans running) code canDigit ownDigit
   have byte : raw.truncate 8 = headerByte.toBitVec := by
