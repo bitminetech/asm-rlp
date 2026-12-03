@@ -148,7 +148,7 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
       have room : outputOffset+1+n ≤ out.bytes := by
         rw [pieceSize, prefixSize, if_pos short] at outputRoom
         omega
-      obtain ⟨after, body, copy, steps, done, live, mappedAfter, advanced, delta, keeps, permits, reads⟩ :=
+      obtain ⟨after, body, copy, steps, done, live, mappedAfter, advanced, delta, keeps, permits, reads, _⟩ :=
         encode_short_payload (ret := ret) readyLoan view fits room short notLiteral readyPC selectedCode active code
       refine ⟨after, _, selected.append copy, ?_,
         ⟨done,mappedAfter,live,?_,?_,?_,?_,?_,?_,?_,kept.trans keeps⟩, ?_, ?_⟩
@@ -168,7 +168,7 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
     · have route : encodeByteRoute n byte = .long := by simp [encodeByteRoute, low, short]
       rw [route] at readyPC
       have room : outputOffset+prefixSize n+n ≤ out.bytes := by rw [pieceSize] at outputRoom; omega
-      obtain ⟨after, body, copy, steps, done, live, mappedAfter, advanced, delta, keeps, permits, reads⟩ :=
+      obtain ⟨after, body, copy, steps, done, live, mappedAfter, advanced, delta, keeps, permits, reads, _⟩ :=
         encode_long_payload (ret := ret) readyLoan view fits room outputFits (by omega)
           readyPC selectedCode active code
       refine ⟨after, _, selected.append copy, ?_,

@@ -98,7 +98,7 @@ theorem encode_success_body {P : Addr → Prop} {base ret : Addr} {items data sc
   have headerWrite (offset : Nat) (inside : offset+8 ≤ 24) :
       s.mem.canWrite (out.base+BitVec.ofNat 64 offset) 8 = true :=
     caller_region_write s.mem out outSized.1 writeOut offset 8 (by omega)
-  obtain ⟨published, first, head, headCount, initPC, active, mapped, retained, headers, offset, length, originalStack, originalVectors⟩ :=
+  obtain ⟨published, first, head, headCount, initPC, active, mapped, retained, headers, offset, length, originalStack, originalVectors, _⟩ :=
     encode_admitted_prefix (ret := ret) pc loaded live code ok scratchPtr outPtr word (by omega) (by omega)
       outSized rootRead capRead (headerWrite 8 (by decide)) (headerWrite 16 (by decide)) rootOwn ownHeader
       (fun i _ h => ownOut _ (caller_region_contains_offset out outSized.1 i (by omega)))
@@ -146,8 +146,21 @@ theorem encode_success_body {P : Addr → Prop} {base ret : Addr} {items data sc
   obtain ⟨after, body, emitted, count, done, returned, retainedCode, status, result, sp, vectors, regs, retainedOutside, readable⟩ :=
     encode_emit_all (ret := ret) cursor wf room fits enough newSized offset length scratchValid code
       apartItems apartData apartScratch ownItems ownData ownScratch ownOut
-  refine ⟨after, _, (head.append setup).append emitted, ?_, done, returned, retainedCode, status, result, sp, vectors, regs, retainedOutside, readable⟩
-  simp only [List.length_append, headCount, initCount]
-  omega
+  refine ⟨after, _, (head.append setup).append emitted, ?_, done, returned, retainedCode, status,
+    result, sp.trans originalStack, vectors.trans originalVectors, regs.trans retained, ?_, ?_⟩
+  · simp only [List.length_append, headCount, initCount]
+    omega
+  · intro a outside
+    rw [retainedOutside a outside, headers]
+    apply header_pair_outside
+    intro i _ small eq
+    apply outside
+    rw [eq]
+    exact caller_region_contains_offset out outSized.1 i (by omega)
+  · intro a n allowed
+    apply readable
+    rw [setupMem, headers]
+    unfold writePair
+    exact canRead_write64 _ _ _ _ _ (canRead_write64 _ _ _ _ _ allowed)
 
 end Rlp.ARM64

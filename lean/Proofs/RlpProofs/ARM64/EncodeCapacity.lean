@@ -6,6 +6,10 @@ open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
 open Crypto.Baseline (Region)
 
 set_option maxRecDepth 4096 in
+def encodeCapacityEvents (base sp out : Addr) : List Rlp.Baseline.Event :=
+  [measureEvent (base+0x3c4#64) sp (measureByteRange out 8),
+    measureEvent (base+0x3c8#64) sp, measureEvent (base+0x3cc#64) sp]
+
 /-- The actual output capacity comes from the declared u64 byte-list header.
 The comparison reaches either the capacity error route or the first store. -/
 theorem encode_capacity_branch {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
@@ -21,8 +25,7 @@ theorem encode_capacity_branch {P : Addr → Prop} {base ret : Addr} {s : Arm64.
       after.pc = (if out.bytes < required then base + 0x50c#64 else base + 0x3d0#64) ∧
       after.status = .Running ∧ after.mem = s.mem ∧ after.sp = s.sp ∧
       nonvolatile after = nonvolatile s ∧ after.vregs = s.vregs ∧ after.readReg64 .x9 = s.readReg64 .x9 ∧
-      trace = [measureEvent (base + 0x3c4#64) s.sp (measureByteRange out.base 8),
-        measureEvent (base + 0x3c8#64) s.sp, measureEvent (base + 0x3cc#64) s.sp] := by
+      trace = encodeCapacityEvents base s.sp out.base := by
   let inst : Arm64.Instr := .ldr .W64 .X64 false .x11 (.Offset .x22 0)
   have site : imageInstruction 0x3c4 = some inst := by decide +kernel
   let found := readWordResult s 11 22 0

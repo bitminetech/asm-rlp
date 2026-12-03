@@ -162,7 +162,9 @@ theorem encode_copy_loop {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
         (fun a n r => tailRead a n (bodyRead a n r)), ?_⟩
       · simp only [List.length_append, List.length_cons, List.length_nil, steps]
         omega
-      · rw [bodyEvents, tailEvents, source, destination, pc, sp, encodeCopyEvents, if_neg tail, List.append_assoc]
+      · rw [bodyEvents, tailEvents, source, destination, pc, sp]
+        conv_rhs => rw [encodeCopyEvents]
+        rw [if_neg tail, List.append_assoc]
         simp only [BitVec.add_assoc] <;> rfl
 
 end Rlp.ARM64

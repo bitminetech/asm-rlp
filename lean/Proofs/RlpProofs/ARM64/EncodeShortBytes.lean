@@ -6,6 +6,10 @@ namespace Rlp.ARM64
 open Crypto.ARM64.Imported
 
 set_option maxRecDepth 16384 in
+def encodeShortBytesHeaderEvents (base sp out : Addr) : List Rlp.Baseline.Event :=
+  [measureEvent (base+0x43c#64) sp, encodeByteEvent (base+0x440#64) sp out,
+    measureEvent (base+0x444#64) sp]
+
 /-- A classified short byte string emits its exact 0x80-biased prefix
 before entering the real copy loop with source and length untouched. -/
 theorem encode_short_bytes_enter_copy {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
@@ -18,7 +22,7 @@ theorem encode_short_bytes_enter_copy {P : Addr → Prop} {base ret : Addr} {s :
       after.readReg64 .x4 = s.readReg64 .x4 ∧ after.readReg64 .x3 = s.readReg64 .x3 ∧
       after.readReg64 .x11 = s.readReg64 .x11 + 1#64 ∧
       after.mem = s.mem.write8 (s.readReg64 .x11) (UInt8.ofNat (len+0x80)).toBitVec ∧
-      CopyKeepsLoop s after := by
+      CopyKeepsLoop s after ∧ trace = encodeShortBytesHeaderEvents base s.sp (s.readReg64 .x11) := by
   let raw := s.readReg64 .x4 + 0x80#64
   let byte := raw.truncate 8
   let formed := (s.writeReg64 .x5 raw).advancePC
@@ -63,8 +67,10 @@ theorem encode_short_bytes_enter_copy {P : Addr → Prop} {base ret : Addr} {s :
   have keep2 : CopyKeepsLoop formed stored :=
     ((copy_loop_mem_kept _ _).trans (copy_loop_write_kept _ 11 _ (by decide))).trans
       (copy_loop_advance_kept _)
-  exact ⟨after, _, head.append tail, rfl, rfl, savedCode, live.trans running, oldLength.trans retainLen,
+  refine ⟨after, _, head.append tail, rfl, rfl, savedCode, live.trans running, oldLength.trans retainLen,
     oldSource.trans retainSource, newCursor, memory.trans (by rw [correctPrefix]),
-    (keep1.trans keep2).trans (copy_loop_pc_kept _ _)⟩
+    (keep1.trans keep2).trans (copy_loop_pc_kept _ _), ?_⟩
+  have deep : stored.sp = s.sp := rfl
+  simp only [encodeShortBytesHeaderEvents, pc, atJump, deep, BitVec.add_assoc] <;> rfl
 
 end Rlp.ARM64

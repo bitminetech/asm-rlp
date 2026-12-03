@@ -14,6 +14,12 @@ def EncodeLengthSite.kind : EncodeLengthSite → PayloadKind
   | .bytes => .bytes
   | .list => .list
 
+def EncodeLengthSite.longPrefixEvents (site : EncodeLengthSite) (base sp out : Addr) (payload : Nat) :
+    List Rlp.Baseline.Event :=
+  let pc := base+BitVec.ofNat 64 site.prefixSite.offset
+  [measureEvent pc sp, encodeByteEvent (pc+4#64) sp out, measureEvent (pc+8#64) sp] ++
+    site.digitEvents base sp (out+1#64) (BitVec.ofNat 64 payload) (byteLength payload)
+
 set_option maxRecDepth 16384 in
 /-- Both native long-header routes emit the canonical prefix and each
 big-endian length digit. The bytes route reaches the payload copy loop,
@@ -38,7 +44,8 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
       after.readReg64 .x3 = s.readReg64 .x3 ∧ after.readReg64 .x4 = s.readReg64 .x4 ∧
       (∀ a n, after.mem.canWrite a n = s.mem.canWrite a n) ∧
       (∀ a n, s.mem.canRead a n = true → after.mem.canRead a n = true) ∧
-      CopyKeepsLoop s after := by
+      CopyKeepsLoop s after ∧
+      trace = site.longPrefixEvents base s.sp (s.readReg64 .x11) payload := by
   let count := byteLength payload
   let headerByte := UInt8.ofNat (site.kind.offset + 55 + count)
   let addr := s.readReg64 .x11
@@ -104,7 +111,7 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
   have positive : 0 < count := byteLength_pos (by omega)
   have bounded : count ≤ 8 := byteLength_le_of_lt (show payload < 256^8 from fits)
   obtain ⟨after, trail, digits, digitSize, atEnd, liveEnd, mapEnd, endCursor, endValue, endStack,
-    endSIMD, endRegs, exactDigit, untouched, sourceAfter, countAfter, writableAfter, readableAfter, preservesLoop, _⟩ :=
+    endSIMD, endRegs, exactDigit, untouched, sourceAfter, countAfter, writableAfter, readableAfter, preservesLoop, observations⟩ :=
     site.emit_digits (s := initialized) (ret := ret) positive bounded countSet digitPC prefixMapped
       (active.trans running) code canDigit ownDigit
   have byte : raw.truncate 8 = headerByte.toBitVec := by
@@ -156,7 +163,7 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
     have unchanged : initialized.mem = stored.mem := rfl
     exact unchanged.trans changed
   refine ⟨after, _, (lead.append init).append digits, by simp [digitSize]; omega,
-    atEnd, liveEnd, mapEnd, ?_, result, sourceAfter.trans initialSource, countAfter.trans initialCount, ?_, ?_, ?_⟩
+    atEnd, liveEnd, mapEnd, ?_, result, sourceAfter.trans initialSource, countAfter.trans initialCount, ?_, ?_, ?_, ?_⟩
   · rw [endCursor, startDigits, BitVec.ofNat_add, BitVec.add_assoc]
   · intro a n
     rw [writableAfter, initialMemory]
@@ -175,5 +182,9 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
       (copy_loop_write_kept stored site.counter _ (by cases site <;> decide)).trans
         (copy_loop_advance_kept _)
     exact ((r1.trans r2).trans r3).trans preservesLoop
+  · have beforeInit : stored.sp = s.sp := by cases site <;> rfl
+    have beforeDigits : initialized.sp = s.sp := by cases site <;> rfl
+    rw [observations, beforeDigits, startDigits, digitValue, beforeInit, initPC, pc]
+    cases site <;> simp [EncodeLengthSite.longPrefixEvents, BitVec.add_assoc] <;> rfl
 
 end Rlp.ARM64

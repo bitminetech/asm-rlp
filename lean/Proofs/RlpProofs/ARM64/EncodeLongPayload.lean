@@ -8,6 +8,11 @@ open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
 open Crypto.Baseline (Region)
 open EthLib.Base.ByteOrder EthLib.Serialization.Rlp
 
+def encodeLongBytesEvents (base sp source out : Addr) (n : Nat) : List Rlp.Baseline.Event :=
+  encodeByteWidthEvents base sp (BitVec.ofNat 64 n) ++
+    EncodeLengthSite.bytes.longPrefixEvents base sp out n ++
+    encodeCopyEvents base sp source (out+BitVec.ofNat 64 (1+byteLength n)) n
+
 set_option maxRecDepth 16384 in
 /-- A long byte-string record emits the canonical complete header and
 copies its full payload through the actual two native copy phases. -/
@@ -26,12 +31,13 @@ theorem encode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
       after.readReg64 .x11 = s.readReg64 .x11 + BitVec.ofNat 64 (prefixSize n+n) ∧
       ByteDelta s.mem after.mem (s.readReg64 .x11) expected ∧ CopyKeepsLoop s after ∧
       (∀ addr n, after.mem.canWrite addr n = s.mem.canWrite addr n) ∧
-      (∀ addr n, s.mem.canRead addr n = true → after.mem.canRead addr n = true) := by
+      (∀ addr n, s.mem.canRead addr n = true → after.mem.canRead addr n = true) ∧
+      trace = encodeLongBytesEvents base s.sp (s.readReg64 .x3) (s.readReg64 .x11) n := by
   let addr := s.readReg64 .x11
   let width := byteLength n
   have count : (s.readReg64 .x4).toNat = n := by
     rw [loan.counter, BitVec.toNat_ofNat, Nat.mod_eq_of_lt loan.countFits]
-  obtain ⟨lead, computeWidth, prelude, ready, live, same, emittedWidth, x3, x4, x11, computedKeeps⟩ :=
+  obtain ⟨lead, computeWidth, prelude, ready, live, same, emittedWidth, x3, x4, x11, computedKeeps, widthEvents⟩ :=
     encode_byte_width (ret := ret) pc mapped running code (by rw [count]; exact long)
   let prepared := executeFragment (program base) s encodeByteWidthInstructions
   have countWidth : prepared.readReg64 .x5 = BitVec.ofNat 64 width := by rw [emittedWidth, count]
@@ -42,7 +48,7 @@ theorem encode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     rw [x11, loan.destArg, BitVec.add_assoc, ← BitVec.ofNat_add]
     exact caller_region_contains_offset dst loan.validDestination _ (by omega)
   obtain ⟨atCopy, headerTrace, emit, instructions, bodyPC, active, startCode, prefixCursor, header,
-    keepSource, keepCount, writePerms, readPerms, headerKeeps⟩ :=
+    keepSource, keepCount, writePerms, readPerms, headerKeeps, headerEvents⟩ :=
     EncodeLengthSite.bytes.long_prefix (s := prepared) (ret := ret) long loan.countFits countWidth
       (x4.trans loan.counter) ready (same.symm ▸ mapped) live code
       (fun i hi => by rw [same]; exact loan.writable _ (location i hi))
@@ -77,7 +83,7 @@ theorem encode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     have small : lane < 1+width := by rwa [length] at hi
     rw [x11] at location
     exact location lane small
-  obtain ⟨after, wire, copy, copied, done, liveDone, loadedDone, finalCursor, copyKeeps, bytesCopied, canWrite, canRead⟩ :=
+  obtain ⟨after, wire, copy, copied, done, liveDone, loadedDone, finalCursor, copyKeeps, bytesCopied, canWrite, canRead, copyEvents⟩ :=
     encode_copy_payload (ret := ret) readyLoan (layout.transport sourceAgreement) fits bodyPC startCode active code
   have payloadDelta : ByteDelta atCopy.mem after.mem (addr+BitVec.ofNat 64 headerBytes.size)
       (bytes.extract itemOffset (itemOffset+n)) := by
@@ -90,7 +96,7 @@ theorem encode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     unfold wordLimit at outputFits
     omega)
   have widthBound : width ≤ 8 := byteLength_le_of_lt (show n < 256^8 from loan.countFits)
-  refine ⟨after, _, (computeWidth.append emit).append copy, ?_, done, liveDone, loadedDone, ?_, ?_, (computedKeeps.trans headerKeeps).trans copyKeeps, ?_, ?_⟩
+  refine ⟨after, _, (computeWidth.append emit).append copy, ?_, done, liveDone, loadedDone, ?_, ?_, (computedKeeps.trans headerKeeps).trans copyKeeps, ?_, ?_, ?_⟩
   · simp only [List.length_append, prelude, instructions]
     omega
   · rw [finalCursor, prefixCursor, x11, prefix_long long]
@@ -110,5 +116,11 @@ theorem encode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     apply canRead
     apply readPerms
     rwa [same]
+  · rw [widthEvents, headerEvents, copyEvents, computedKeeps.stack, loan.counter]
+    simp only [encodeLongBytesEvents, BitVec.add_assoc, List.append_assoc]
+    have finalSP : atCopy.sp = s.sp := headerKeeps.stack.trans computedKeeps.stack
+    rw [finalSP]
+    rw [keepSource, x3, prefixCursor, x11]
+    rfl
 
 end Rlp.ARM64

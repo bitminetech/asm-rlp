@@ -3,6 +3,9 @@ import RlpProofs.ARM64.DecodePair
 namespace Rlp.ARM64
 open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
 
+def encodeHeaderEvents (base sp out : Addr) : List Rlp.Baseline.Event :=
+  [measureEvent (base+0x3d0#64) sp, pairStoreEvent (base+0x3d4#64) sp (out+8#64)]
+
 /-- Once capacity is admitted, the real two-word store records the canonical
 payload offset and the measured payload length in the output byte list. -/
 theorem encode_output_header_store {P : Addr → Prop} {base ret out : Addr} {s : Arm64.State}
@@ -20,7 +23,7 @@ theorem encode_output_header_store {P : Addr → Prop} {base ret out : Addr} {s 
       after.pc = base + 0x3d8#64 ∧ after.status = .Running ∧ after.mem = mem ∧
       (program base).CodeLoaded after.mem ∧
       WordAt (machineMemory after) out 8 24 ∧ WordAt (machineMemory after) out 16 length ∧
-        nonvolatile after = nonvolatile s ∧ after.sp = s.sp ∧ after.vregs = s.vregs := by
+        nonvolatile after = nonvolatile s ∧ after.sp = s.sp ∧ after.vregs = s.vregs ∧ trace = encodeHeaderEvents base s.sp out := by
   let move := Arm64.Instr.moveWide .W64 .MOVZ .x10 24 0
   let ready := (s.writeReg64 .x10 24#64).advancePC
   have moveDecoded : imageInstruction 0x3d0 = some move := by decide +kernel
@@ -84,7 +87,7 @@ theorem encode_output_header_store {P : Addr → Prop} {base ret out : Addr} {s 
       have := lane.isLt
       omega
   refine ⟨after, _, first.append store, rfl, by simp [after, ready, Arm64.State.setMem, pc, BitVec.add_assoc],
-    live, rfl, mapped, headerOff, by simpa [after, mem, writePair, machineMemory, BitVec.add_assoc] using headerLen, ?_, ?_, ?_⟩
+    live, rfl, mapped, headerOff, by simpa [after, mem, writePair, machineMemory, BitVec.add_assoc] using headerLen, ?_, ?_, ?_, ?_⟩
   · have frame (q : Arm64.State) (m : Arm64.Memory) : nonvolatile (q.setMem m).advancePC = nonvolatile q := by
       cases q
       rfl
@@ -93,5 +96,7 @@ theorem encode_output_header_store {P : Addr → Prop} {base ret out : Addr} {s 
     exact frame ready mem
   · have frame (q : Arm64.State) (m : Arm64.Memory) : (q.setMem m).advancePC.vregs = q.vregs := rfl
     exact frame ready mem
+  · have readySP : ready.sp = s.sp := rfl
+    simp only [encodeHeaderEvents, pc, atStore, readySP, List.singleton_append]
 
 end Rlp.ARM64

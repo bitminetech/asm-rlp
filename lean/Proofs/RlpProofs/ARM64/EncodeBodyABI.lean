@@ -63,7 +63,7 @@ theorem encode_body_of_measurement
   have rScratch : ∀ a, scratch.Contains a → s.mem.canRead a 1 = true :=
     fun a h => readability a 1 (nested.scratchRead a h)
   have outGrant : ∀ a, output.Contains a → P a := fun a h =>
-    ⟨output, by simp [P, call, Placement.footprint, Call.mutableRegions], h⟩
+    ⟨output, by simp [P, call, Placement.footprint, Call.inputs, Call.mutableRegions], h⟩
   have outCells (a : Addr) (h : output.Contains a) :
       s.mem.cells a = callee.mem.cells a :=
     cells a (fun x => scratchOut a ⟨x,h⟩)
@@ -127,7 +127,7 @@ theorem encode_body_of_measurement
         omega))
     have rCap : s.mem.canRead output.base 8 = true := by
       simpa using caller_region_read s.mem _ outputHeaderValid rOut 0 8 (by decide)
-    obtain ⟨after, trace, error, path, cost, atExit, live, code, kept, mem, sp, vectors, status, failed⟩ :=
+    obtain ⟨after, trace, error, path, cost, atExit, live, code, kept, mem, sp, vectors, status, failed, _⟩ :=
       encode_refusal wf.nonempty admitSize measured returnPC mapped running nested.code scratchPtr outPtr
         layoutOut rSlot rCap ownSlot (fun i h =>
           outGrant _ (caller_region_contains_offset _ outputAt.1 _ (by have := outputAt.2.2.1; omega)))

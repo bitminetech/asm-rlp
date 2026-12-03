@@ -37,7 +37,7 @@ theorem encode_entry_access (call : Call) (base sp : Addr) (stack : Region)
     have region {i : Nat} (room : i+8 ≤ 48)
         (inside : a ∈ measureByteRange (stack.base + BitVec.ofNat 64 i) 8) : stack.Contains a := by
       obtain ⟨lane, fits, address⟩ := measure_range_member inside
-      rw [address, BitVec.add_assoc, ← BitVec.ofNat_add]
+      rw [address]
       exact caller_region_contains_offset _ valid _ (by omega)
     apply Or.inl
     simp only [List.mem_append, or_assoc] at member
@@ -91,6 +91,8 @@ theorem encode_frame_stack {stack : Region} {middle : List Event} {base sp : Add
   simp only [encodeEntryEvents, List.cons_append, List.nil_append, StackTrace]
   refine ⟨?_, atFrame rfl, atFrame rfl, atFrame rfl, atFrame rfl, atFrame rfl, atFrame rfl,
     atFrame rfl, atFrame rfl, middleStack frame exitStack⟩
-  simp [StackAccess, encodeSizeSavePair, measureEvent, top, size, topOffset]
+  have bottom : (stack.base-stack.base).toNat = 0 := by simp
+  simp only [StackAccess, encodeSizeSavePair, measureEvent, top, topOffset, size, List.head?_cons,
+    Option.map_some, Option.getD_some, bottom, Nat.min_zero, Nat.le_refl, Nat.zero_le, implies_true, and_self]
 
 end Rlp.ARM64

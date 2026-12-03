@@ -39,7 +39,7 @@ theorem encode_emit_all {P : Addr → Prop} {base ret : Addr} {items data scratc
       encode_one_record wf inRange cursor code header.1 header.2.2.2.1 validScratch enoughScratch room
         itemsApart dataApart scratchApart itemsGrant dataGrant scratchGrant outGrant)
   obtain ⟨wire, result, whole⟩ := output.completed wf enoughScratch rootFits enoughOutput header offset length
-  obtain ⟨tail, publish, tailCount, status, memory, active, epilogue⟩ :=
+  obtain ⟨tail, publish, tailCount, status, memory, active, epilogue, _⟩ :=
     EncodeExitGate.success.retire (ret := ret) done loaded live code
   let after := (endLoop.writeReg64 .x0 (BitVec.ofNat 64 Status.ok.code)).setPC (base+0x518#64)
   have mapped : (program base).CodeLoaded after.mem := memory.symm ▸ loaded

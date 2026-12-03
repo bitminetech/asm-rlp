@@ -5,6 +5,10 @@ namespace Rlp.ARM64
 open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
 open Crypto.Baseline (Region)
 
+def encodeAdmissionEvents (base sp scratch out : Addr) : List Rlp.Baseline.Event :=
+  [measureEvent (base+0x3b4#64) sp] ++ encodeRootEvents base sp scratch ++
+    encodeCapacityEvents base sp out ++ encodeHeaderEvents base sp out
+
 set_option maxRecDepth 16384 in
 /-- After a successful measured root, the linked guards check carry and
 capacity before publishing the two canonical byte-list header words. -/
@@ -29,12 +33,12 @@ theorem encode_admitted_prefix {P : Addr → Prop} {base ret : Addr} {s : Arm64.
       (program base).CodeLoaded ready.mem ∧ nonvolatile ready = nonvolatile s ∧
       ready.mem = writePair s.mem (out.base+8#64) 24#64 (BitVec.ofNat 64 root) ∧
       WordAt (machineMemory ready) out.base 8 24 ∧ WordAt (machineMemory ready) out.base 16 root ∧
-      ready.sp = s.sp ∧ ready.vregs = s.vregs := by
+      ready.sp = s.sp ∧ ready.vregs = s.vregs ∧ trace = encodeAdmissionEvents base s.sp scratch.base out.base := by
   let checked := s.setPC (base+0x3b8#64)
   have choose := encode_measure_status (ret := ret) pc mapped active code
   rw [if_pos status] at choose
-  obtain ⟨event, statusPath, _⟩ := choose
-  obtain ⟨checkedRoot, headTrace, head, count, rootPC, rootLive, rootMem, rootSP, rootRequired, length, outReg, rootRegs, rootVectors, _⟩ :=
+  obtain ⟨event, statusPath, statusEvents⟩ := choose
+  obtain ⟨checkedRoot, headTrace, head, count, rootPC, rootLive, rootMem, rootSP, rootRequired, length, outReg, rootRegs, rootVectors, rootEvents⟩ :=
     encode_root_check (s := checked) (ret := ret) rfl mapped active code scratchPtr rootWord readRoot scratchLoan
   have atCapacity : checkedRoot.pc = base + 0x3c4#64 := by
     rw [rootPC, if_neg (by omega : ¬wordLimit ≤ root+24)]
@@ -42,7 +46,7 @@ theorem encode_admitted_prefix {P : Addr → Prop} {base ret : Addr} {s : Arm64.
   have checkedSized : Sized (machineMemory checkedRoot) out := by
     rw [show machineMemory checkedRoot = machineMemory s from congrArg Arm64.Memory.read8 rootMem]
     exact sized
-  obtain ⟨enough, checkTrace, gate, compareCount, next, live, untouched, bufferSP, regs, bufferVectors, actualRoot, _⟩ :=
+  obtain ⟨enough, checkTrace, gate, compareCount, next, live, untouched, bufferSP, regs, bufferVectors, actualRoot, capacityEvents⟩ :=
     encode_capacity_branch (ret := ret) atCapacity (rootMem.symm ▸ mapped) rootLive code keptOut
       rootRequired fits checkedSized (rootMem.symm ▸ readCapacity) outLoan
   have atHeaders : enough.pc = base + 0x3d0#64 := by
@@ -51,13 +55,15 @@ theorem encode_admitted_prefix {P : Addr → Prop} {base ret : Addr} {s : Arm64.
     (congrFun regs ⟨4, by decide⟩).trans keptOut
   have stillRoot : enough.readReg64 .x9 = BitVec.ofNat 64 root := actualRoot.trans length
   have initial : enough.mem = s.mem := untouched.trans rootMem
-  obtain ⟨ready, tail, store, tailCount, done, readyStatus, changed, codeLoaded, offset, len, earlier, stack, vectors⟩ :=
+  obtain ⟨ready, tail, store, tailCount, done, readyStatus, changed, codeLoaded, offset, len, earlier, stack, vectors, headerEvents⟩ :=
     encode_output_header_store (ret := ret) atHeaders (initial.symm ▸ mapped) live code
       stillBuffer stillRoot (by omega) (initial.symm ▸ writeOffset) (initial.symm ▸ writeLength) headers
   refine ⟨ready, _, (((statusPath.append head).append gate).append store), ?_, done, readyStatus, codeLoaded,
     earlier.trans (regs.trans rootRegs), ?_, offset, len,
-    stack.trans (bufferSP.trans rootSP), vectors.trans (bufferVectors.trans rootVectors)⟩
+    stack.trans (bufferSP.trans rootSP), vectors.trans (bufferVectors.trans rootVectors), ?_⟩
   · simp only [List.length_append, List.length_singleton, count, compareCount, tailCount]
   · exact changed.trans (congrArg (fun m => writePair m (out.base+8#64) 24#64 (BitVec.ofNat 64 root)) initial)
+  · rw [statusEvents, rootEvents, capacityEvents, headerEvents, bufferSP, rootSP, pc]
+    rfl
 
 end Rlp.ARM64

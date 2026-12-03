@@ -74,6 +74,7 @@ theorem encode_read_root {P : Addr → Prop} {base ret scratch : Addr} {root : N
     rw [pointer]
     rfl
   · simp [observation, inst, dataAccesses, Arm64.evalAddrMode, Arm64.MemWidth.bytes,
-      measureEvent, Arm64.Reg.x21, pointer] <;> rfl
+      measureEvent, timingInputs, Arm64.Reg.x21, pointer]
+    exact ⟨rfl, rfl⟩
 
 end Rlp.ARM64

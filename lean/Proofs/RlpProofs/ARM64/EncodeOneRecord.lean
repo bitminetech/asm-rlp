@@ -17,16 +17,23 @@ private theorem subWord {m : Crypto.Baseline.Memory} {addr : Addr} {offset value
 
 private theorem payload_size_le_encoded (bytes : ByteArray) (fits : bytes.size < 2^64) :
     bytes.size ≤ ((encodeBytes bytes).toOption.getD ByteArray.empty).size := by
-  unfold encodeBytes
   by_cases literal : isSingleLowByte bytes = true
-  · simp only [literal, if_true, Except.toOption, Option.getD_some, Nat.le_refl]
-  · have notLiteral : isSingleLowByte bytes = false := Bool.eq_false_of_not_eq_true literal
+  · have exactBytes : encodeBytes bytes = .ok bytes := by simp [encodeBytes, literal]
+    rw [exactBytes]
+    exact Nat.le_refl _
+  · have nonliteral := Bool.eq_false_of_not_eq_true literal
+    have emitted {head : ByteArray}
+        (header : lengthPrefix .bytes bytes.size = .ok head) :
+        bytes.size ≤ ((encodeBytes bytes).toOption.getD ByteArray.empty).size := by
+      have encoded : encodeBytes bytes = .ok (head ++ bytes) := by
+        simp [encodeBytes, nonliteral, header, bind, Except.bind, pure, Except.pure]
+      rw [encoded]
+      change bytes.size ≤ (head ++ bytes).size
+      rw [ByteArray.size_append]
+      omega
     by_cases short : bytes.size < 56
-    · rw [if_neg (by simpa using literal)]
-      simp [encode_short_bytes_prefix_spec short, bind, Except.bind, pure, Except.pure, ByteArray.size]
-    · rw [if_neg (by simpa using literal)]
-      simp [encode_long_prefix_spec .bytes (by omega) fits, bind, Except.bind,
-        pure, Except.pure, ByteArray.size_append]
+    · exact emitted (encode_short_bytes_prefix_spec short)
+    · exact emitted (encode_long_prefix_spec .bytes (by omega) fits)
 
 private theorem transport_commit {base : Addr} {before selected after : Arm64.State} {piece : ByteArray}
     (memory : selected.mem = before.mem)
@@ -132,7 +139,7 @@ theorem encode_one_record {P : Addr → Prop} {base ret : Addr} {items data scra
     have offs : picked.readReg64 .x3 = BitVec.ofNat 64 row.offset := by rw [off,rowEq]
     have readySource : picked.readReg64 .x14 = data.base + BitVec.ofNat 64 dataOffset :=
       (kept 14 (by decide) (by decide)).trans cursor.payload
-    have prefix : picked.readReg64 .x11 = out.base + BitVec.ofNat 64 offset := ptr.trans cursor.cursor
+    have outputCursor : picked.readReg64 .x11 = out.base + BitVec.ofNat 64 offset := ptr.trans cursor.cursor
     have word : WordAt (machineMemory picked) (items.base+BitVec.ofNat 64 (itemsOffset+32*i)) 16 row.length := by
       have exactWord := entryRow.2.2.1
       change WordAt (machineMemory s) items.base (itemsOffset+32*i+16) records[i].length at exactWord
@@ -164,7 +171,7 @@ theorem encode_one_record {P : Addr → Prop} {base ret : Addr} {items data scra
       rw [show machineMemory picked = machineMemory s from congrArg Arm64.Memory.read8 same]
       exact cursor.sourcePayload
     obtain ⟨after, body, raw, cost, wrote, writes, reads⟩ := encode_byte_record (ret := ret)
-      row atKind address offs readySource prefix word readRow headerOwn borrowed dataFits outValid outFits apartData
+      row atKind address offs readySource outputCursor word readRow headerOwn borrowed dataFits outValid outFits apartData
       rawRoom (by rwa [← pieceEq]) selectPC image live code
       (fun a h => by rw [same]; exact cursor.readable a (.inr (.inl h))) allowWrite dataGrant outGrant
     rw [← pieceEq] at wrote

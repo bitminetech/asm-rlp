@@ -82,8 +82,8 @@ theorem encode_push_frame {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     (s.readReg64 .x30) (by simpa only [canWrite_writeSized] using write8)
   have event : observation encodePush s = encodeSizeSavePair (base+0x390#64) s.sp (encodeStack s) := by
     simp [observation, encodePush, encodeSizeSavePair, measureEvent, dataAccesses,
-      Arm64.evalAddrMode, Arm64.MemWidth.bytes, pc, encodeStack]
-    <;> rfl
+      Arm64.evalAddrMode, Arm64.MemWidth.bytes, pc, encodeStack, timingInputs]
+    exact ⟨rfl, rfl⟩
   refine ⟨?_, ?_⟩
   · rw [← event]
     exact .next retirement rfl (.empty _)

@@ -8,6 +8,9 @@ open Rlp.Layout Crypto.ARM64.Imported
 open Crypto.Baseline (Region)
 open EthLib.Serialization.Rlp
 
+def encodeShortBytesEvents (base sp source out : Addr) (n : Nat) : List Rlp.Baseline.Event :=
+  encodeShortBytesHeaderEvents base sp out ++ encodeCopyEvents base sp source (out+1#64) n
+
 set_option maxRecDepth 16384 in
 /-- The prefixed short-byte route writes its one-byte header then copies
 the full bounded payload through the observed word and byte loops. -/
@@ -25,14 +28,15 @@ theorem encode_short_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.St
       (program base).CodeLoaded after.mem ∧ after.readReg64 .x11 = s.readReg64 .x11 + BitVec.ofNat 64 (1+n) ∧
       ByteDelta s.mem after.mem (s.readReg64 .x11) expected ∧ CopyKeepsLoop s after ∧
       (∀ addr n, after.mem.canWrite addr n = s.mem.canWrite addr n) ∧
-      (∀ addr n, s.mem.canRead addr n = true → after.mem.canRead addr n = true) := by
+      (∀ addr n, s.mem.canRead addr n = true → after.mem.canRead addr n = true) ∧
+      trace = encodeShortBytesEvents base s.sp (s.readReg64 .x3) (s.readReg64 .x11) n := by
   let addr := s.readReg64 .x11
   let header := UInt8.ofNat (n+0x80)
   have dest : dst.Contains addr := by
     change dst.Contains (s.readReg64 .x11)
     rw [loan.destArg]
     exact caller_region_contains_offset dst loan.validDestination _ (by omega)
-  obtain ⟨started, first, head, count, atCopy, startCode, active, keepLen, keepSource, cursor, byteWrite, startKeeps⟩ :=
+  obtain ⟨started, first, head, count, atCopy, startCode, active, keepLen, keepSource, cursor, byteWrite, startKeeps, headerEvents⟩ :=
     encode_short_bytes_enter_copy (ret := ret) short loan.counter pc mapped running code
       (loan.writable _ dest) (loan.destLoan _ dest)
   have follow : CopyLoan P src dst (dataOffset+itemOffset) (destOffset+1) n started := by
@@ -56,7 +60,7 @@ theorem encode_short_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.St
     change src.Contains (s.readReg64 .x11)
     rw [← eq]
     exact inside
-  obtain ⟨after, rest, copy, copied, done, live, loaded, finalCursor, copyKeeps, body, canWrite, canRead⟩ :=
+  obtain ⟨after, rest, copy, copied, done, live, loaded, finalCursor, copyKeeps, body, canWrite, canRead, copyEvents⟩ :=
     encode_copy_payload (ret := ret) follow (layout.transport unchanged) fits atCopy startCode active code
   have firstByte : ByteDelta s.mem started.mem addr ⟨#[header]⟩ := by
     rw [byteWrite]
@@ -67,7 +71,7 @@ theorem encode_short_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.St
     rw [ByteArray.size_extract, Nat.min_eq_left fits]
     omega
   have written := firstByte.append copiedBytes (by rw [size]; change 1+n < 2^64; omega)
-  refine ⟨after, _, head.append copy, ?_, done, live, loaded, ?_, ?_, startKeeps.trans copyKeeps, ?_, ?_⟩
+  refine ⟨after, _, head.append copy, ?_, done, live, loaded, ?_, ?_, startKeeps.trans copyKeeps, ?_, ?_, ?_⟩
   · simp only [List.length_append, count]
     omega
   · rw [finalCursor, cursor, BitVec.ofNat_add, BitVec.add_assoc]
@@ -83,5 +87,7 @@ theorem encode_short_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.St
     apply canRead
     rw [byteWrite]
     exact canRead_write8 _ _ _ _ _ read
+  · rw [headerEvents, copyEvents, startKeeps.stack, keepSource, cursor]
+    rfl
 
 end Rlp.ARM64

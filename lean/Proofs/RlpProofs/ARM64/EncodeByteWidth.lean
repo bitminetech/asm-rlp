@@ -6,6 +6,10 @@ import EthLib.Base.Proofs.ByteOrder
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
 
+def encodeByteWidthEvents (base sp extent : Addr) : List Rlp.Baseline.Event :=
+  [{ measureEvent (base+0x448#64) sp with timingInputs := [extent] },
+    measureEvent (base+0x44c#64) sp, measureEvent (base+0x450#64) sp, measureEvent (base+0x454#64) sp]
+
 def encodeByteWidthInstructions : List Arm64.Instr :=
   [.dataProc1 .W64 .CLZ .x5 .x4,
    .addSubShift .W64 .SUB .x5 .xzr .x5 .LSL 0,
@@ -58,16 +62,16 @@ theorem encode_byte_width {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
       after.pc = base + 0x458#64 ∧ after.status = .Running ∧ after.mem = s.mem ∧
       after.readReg64 .x5 = BitVec.ofNat 64 (EthLib.Base.ByteOrder.byteLength (s.readReg64 .x4).toNat) ∧
       after.readReg64 .x3 = s.readReg64 .x3 ∧ after.readReg64 .x4 = s.readReg64 .x4 ∧
-      after.readReg64 .x11 = s.readReg64 .x11 ∧ CopyKeepsLoop s after := by
+      after.readReg64 .x11 = s.readReg64 .x11 ∧ CopyKeepsLoop s after ∧ trace = encodeByteWidthEvents base s.sp (s.readReg64 .x4) := by
   have allowed : ∀ inst ∈ encodeByteWidthInstructions, instructionClass inst = true ∧
       (∀ s, dataAccesses inst s = []) ∧ (∀ s, returnsTo inst s ret = false) := by
     intro inst member
     simp only [encodeByteWidthInstructions, List.mem_cons, List.not_mem_nil, or_false] at member
     rcases member with rfl | rfl | rfl | rfl <;> exact ⟨rfl, fun _ => rfl, fun _ => rfl⟩
-  obtain ⟨trace, path, count, _, _⟩ := encodeByteWidthInstructions_checked.trace
+  obtain ⟨trace, path, count, _, observations⟩ := encodeByteWidthInstructions_checked.trace
     (ret := ret) (by rw [imageBytes_eq]; decide) allowed pc mapped live code
   obtain ⟨_, memory, active, endPC⟩ := encodeByteWidthInstructions_checked.executes pc mapped live
-  refine ⟨trace, path, by simpa [encodeByteWidthInstructions] using count, endPC, active, memory, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨trace, path, by simpa [encodeByteWidthInstructions] using count, endPC, active, memory, ?_, ?_, ?_, ?_, ?_, ?_⟩
   have shiftRight3 (dst source : BitVec 64) :
       Arm64.evalBitfield .W64 .UBFM dst source 3 63 = source >>> 3 := by
     simp (config := {decide := true}) [Arm64.evalBitfield]
@@ -90,6 +94,11 @@ theorem encode_byte_width {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
       simp (config := {decide := true}) [executeFragment, encodeByteWidthInstructions, Arm64.Program.evalInst,
       Arm64.execInstWithSvc, Arm64.evalAddSub, Arm64.shiftVal, Arm64.shift64, Arm64.State.readReg,
       Arm64.State.writeReg, Arm64.Reg.x3, Arm64.Reg.x4, Arm64.Reg.x5, Arm64.Reg.x11, five, zero] <;> rfl
+  case refine_6 =>
+    rw [observations]
+    simp [encodeByteWidthEvents, fragmentObservations, encodeByteWidthInstructions, observation,
+      dataAccesses, timingInputs, measureEvent, Arm64.Program.evalInst, Arm64.execInstWithSvc,
+      Arm64.State.writeReg, Arm64.State.writeReg64, Arm64.State.advancePC, pc, BitVec.add_assoc] <;> rfl
   all_goals
     simp (config := {decide := true}) [executeFragment, encodeByteWidthInstructions, Arm64.Program.evalInst,
       Arm64.execInstWithSvc, Arm64.evalAddSub, Arm64.shiftVal, Arm64.shift64, Arm64.State.readReg,
