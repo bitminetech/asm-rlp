@@ -45,12 +45,15 @@ theorem encode_list_infer {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     rfl
   by_cases full : guess = 8
   · have accepted := encode_list_candidate_exact long payloadFit within (.inl (by omega))
-    have pcTerminal : checked.pc = base + 0x4e0#64 := by rw [atNext, next, if_pos (atLimit.mpr full)]
+    have pcTerminal : checked.pc = base + 0x4e0#64 := by
+      rw [atNext]
+      exact if_pos (atLimit.mpr full)
     exact ⟨checked, checkTrace, checks, by omega, pcTerminal, sameMem, running,
       accepted.1 ▸ checkedGuess, accepted.2 ▸ candidateNat⟩
   · have notFull : guess < 8 := by omega
     have atCheckFit : checked.pc = base + 0x4cc#64 := by
-      rw [atNext, next, if_neg (fun h => full (atLimit.mp h))]
+      rw [atNext]
+      exact if_neg (fun h => full (atLimit.mp h))
     have fit := encode_list_fits (s := checked) (ret := ret) notFull checkedGuess atCheckFit
       loaded running code
     let shifted := (checked.writeReg64 .x7 (BitVec.ofNat 64 (8*guess))).advancePC
@@ -94,7 +97,6 @@ theorem encode_list_infer {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
       have nextGuess : again.readReg64 .x5 = BitVec.ofNat 64 (guess+1) := by
         change again.readReg64 .x5 = _
         rw [wider, unchangedGuess, BitVec.ofNat_add]
-        rfl
       have nextTotal : again.readReg64 .x4 = BitVec.ofNat 64 length :=
         stillTotal.trans (unchangedTotal _)
       obtain ⟨finished, tail, remainder, steps, done, same, finalLive, width, rawPayload⟩ :=

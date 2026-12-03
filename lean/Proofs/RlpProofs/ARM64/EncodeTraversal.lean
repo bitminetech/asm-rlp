@@ -57,8 +57,14 @@ theorem encode_traverse {P : Addr → Prop} {base ret : Addr} {items data scratc
     have actual := encode_record_check (ret := ret) cursor.pc cursor.codeLoaded cursor.live code
     rw [cursor.index, cursor.count, if_pos (Nat.le_refl _)] at actual
     let final := (comparedState state 16 (.reg 13)).setPC (base + 0x504#64)
-    have unchanged : machineMemory final = machineMemory state := by rfl
-    refine ⟨final, _, actual, by simp, rfl, cursor.live, cursor.codeLoaded, ?_⟩
+    have props (q : Arm64.State) (flags : Arm64.PState) (next : Addr) :
+        ((q.setPState flags).setPC next).mem = q.mem ∧
+        ((q.setPState flags).setPC next).status = q.status := ⟨rfl, rfl⟩
+    have fields : final.mem = state.mem ∧ final.status = state.status := props state _ _
+    have active : final.status = .Running := fields.2.trans cursor.live
+    have retained : (program base).CodeLoaded final.mem := fields.1.symm ▸ cursor.codeLoaded
+    have unchanged : machineMemory final = machineMemory state := congrArg Arm64.Memory.read8 fields.1
+    refine ⟨final, _, actual, by simp, rfl, active, retained, ?_⟩
     rw [unchanged]
     exact cursor.outputBytes
 termination_by records.size - i

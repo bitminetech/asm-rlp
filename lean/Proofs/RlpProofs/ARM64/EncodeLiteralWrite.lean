@@ -36,7 +36,18 @@ theorem encode_literal_write {P : Addr → Prop} {base ret : Addr} {s : Arm64.St
   have cursor : stored.readReg64 .x11 = dst + 1#64 := by
     change ((s.setMem (s.mem.write8 dst value)).writeReg64 .x11 (dst + 1#64)).readReg64 .x11 = _
     simp [Arm64.Reg.x11]
-  refine ⟨head.append tail, kept, running, wrote, cursor, ?_⟩
+  let after := stored.setPC (base + 0x4fc#64)
+  have fields (q : Arm64.State) (next : Addr) :
+      (q.setPC next).mem = q.mem ∧ (q.setPC next).status = q.status ∧
+        (q.setPC next).readReg64 .x11 = q.readReg64 .x11 := ⟨rfl, rfl, rfl⟩
+  have finalFields : after.mem = stored.mem ∧ after.status = stored.status ∧
+      after.readReg64 .x11 = stored.readReg64 .x11 := fields stored _
+  have loadedAfter : (program base).CodeLoaded after.mem := finalFields.1.symm ▸ kept
+  have savedByte : after.mem.read8 dst = value := by
+    rw [finalFields.1]
+    exact wrote
+  refine ⟨head.append tail, loadedAfter, finalFields.2.1.trans (by exact running), savedByte,
+    finalFields.2.2.trans cursor, ?_⟩
   intro addr outside
   change (s.mem.write8 dst value).read8 addr = _
   rw [read8_write8, if_neg outside]

@@ -123,7 +123,9 @@ theorem encode_entry_prefix {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
   obtain ⟨callTrace, call, count, destination, link, alive, memory⟩ :=
     encode_measure_link (ret := ret) readyPC kept active code
   have finalMap : (program base).CodeLoaded (encodeEntryState base s).mem := by
-    simpa only [encodeEntryState, encodeLinkedState, memory] using kept
+    have afterMemory : (encodeEntryState base s).mem = (encodeEstablishedFrame allocated).mem := memory
+    rw [afterMemory]
+    exact kept
   exact ⟨_, (push.append setup).append call, by simp [size, count], finalMap, alive, destination, link⟩
 
 end Rlp.ARM64
