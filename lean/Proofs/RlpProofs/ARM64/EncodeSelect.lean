@@ -82,6 +82,8 @@ theorem encode_select_record {P : Addr → Prop} {base ret : Addr} {items data s
   · simp [atLoad, BitVec.add_assoc]
   · simpa [Arm64.Reg.x17, Arm64.Reg.x2, Arm64.Reg.x3] using addr
   · simp [Arm64.Reg.x2, Arm64.Reg.x3]
+    rfl
   · simp [Arm64.Reg.x2, Arm64.Reg.x3]
+    rfl
 
 end Rlp.ARM64

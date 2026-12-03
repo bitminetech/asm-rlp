@@ -1,0 +1,134 @@
+import RlpProofs.ARM64.EncodeLengthInit
+import RlpProofs.ARM64.EncodeLengthLoop
+import RlpProofs.ARM64.EncodeByteDelta
+
+namespace Rlp.ARM64
+open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
+open EthLib.Serialization.Rlp EthLib.Base.ByteOrder
+
+def EncodeLengthSite.prefixSite : EncodeLengthSite → EncodePrefixSite
+  | .bytes => .longBytes
+  | .list => .longList
+
+def EncodeLengthSite.kind : EncodeLengthSite → PayloadKind
+  | .bytes => .bytes
+  | .list => .list
+
+set_option maxRecDepth 16384 in
+/-- Both native long-header routes emit the canonical prefix and each
+big-endian length digit. The bytes route reaches the payload copy loop,
+while the list route reaches the next-record increment. -/
+theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
+    {P : Addr → Prop} {base ret : Addr} {s : Arm64.State} {payload : Nat}
+    (long : 56 ≤ payload) (fits : payload < wordLimit)
+    (width : s.readReg64 .x5 = BitVec.ofNat 64 (byteLength payload))
+    (value : s.readReg64 (.gpr site.value) = BitVec.ofNat 64 payload)
+    (pc : s.pc = base + BitVec.ofNat 64 site.prefixSite.offset)
+    (mapped : (program base).CodeLoaded s.mem) (running : s.status = .Running) (code : CodeProtected P base)
+    (write : ∀ i, i < 1 + byteLength payload → s.mem.canWrite (s.readReg64 .x11 + BitVec.ofNat 64 i) 1 = true)
+    (owned : ∀ i, i < 1 + byteLength payload → P (s.readReg64 .x11 + BitVec.ofNat 64 i)) :
+    let count := byteLength payload
+    let prefix := UInt8.ofNat (site.kind.offset + 55 + count)
+    let expected : ByteArray := ⟨#[prefix]⟩ ++ bigEndian payload
+    ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length = 3 + 4*count ∧
+      after.pc = base + BitVec.ofNat 64 (site.head + 16) ∧
+      after.status = .Running ∧ (program base).CodeLoaded after.mem ∧
+      after.readReg64 .x11 = s.readReg64 .x11 + BitVec.ofNat 64 (1+count) ∧
+      ByteDelta s.mem after.mem (s.readReg64 .x11) expected := by
+  let count := byteLength payload
+  let prefix := UInt8.ofNat (site.kind.offset + 55 + count)
+  let addr := s.readReg64 .x11
+  let raw := s.readReg64 (.gpr site.prefixSite.source) + site.prefixSite.bias.zeroExtend 64
+  let formed := (s.writeReg64 (.gpr site.prefixSite.dest) raw).advancePC
+  let stored := ((formed.setMem (s.mem.write8 addr (raw.truncate 8))).writeReg64 .x11 (addr + 1#64)).advancePC
+  let initialized := (stored.writeReg64 (.gpr site.counter) (BitVec.ofNat 64 (8*count))).advancePC
+  have allowed : s.mem.canWrite addr 1 = true := by
+    simpa only [show BitVec.ofNat 64 0 = 0#64 from rfl, BitVec.add_zero] using write 0 (by omega)
+  have grant : P addr := by
+    simpa only [show BitVec.ofNat 64 0 = 0#64 from rfl, BitVec.add_zero] using owned 0 (by omega)
+  obtain ⟨lead, prefixMapped, _⟩ := site.prefixSite.retire (ret := ret) pc mapped running code allowed grant
+  have initPC : stored.pc = base + BitVec.ofNat 64 (site.head - 4) := by
+    cases site <;>
+      simp [stored, formed, Arm64.State.setMem, pc, EncodeLengthSite.prefixSite,
+        EncodePrefixSite.offset, EncodeLengthSite.head, BitVec.add_assoc] <;> rfl
+  have storedFacts (q : Arm64.State) (mem : Arm64.Memory) (cursor : Addr) :
+      let t := ((q.setMem mem).writeReg64 .x11 cursor).advancePC
+      t.mem = mem ∧ t.status = q.status ∧ t.readReg64 .x11 = cursor ∧
+      (∀ i : BitVec 5, i ≠ 11#5 → t.readReg64 (.gpr i) = q.readReg64 (.gpr i)) := by
+    refine ⟨rfl, rfl, ?_, ?_⟩
+    · change ((q.setMem mem).writeReg64 .x11 cursor).readReg64 .x11 = _
+      simp [Arm64.Reg.x11]
+    · intro i h
+      change ((q.setMem mem).writeReg64 .x11 cursor).readReg64 (.gpr i) = _
+      cases q
+      by_cases z : i = 31#5
+      · subst i
+        rfl
+      · simp [Arm64.Reg.x11, h, z]
+  obtain ⟨changed, active, cursor, kept⟩ := storedFacts formed (s.mem.write8 addr (raw.truncate 8)) (addr + 1#64)
+  have formedWidth : formed.readReg64 (.gpr 5) = s.readReg64 .x5 := by
+    cases site <;> simp [formed, EncodeLengthSite.prefixSite, EncodePrefixSite.dest, Arm64.Reg.x5]
+  have keptWidth : stored.readReg64 .x5 = BitVec.ofNat 64 count :=
+    (kept 5 (by decide)).trans (formedWidth.trans width)
+  have formedValue : formed.readReg64 (.gpr site.value) = s.readReg64 (.gpr site.value) := by
+    cases site <;> simp [formed, EncodeLengthSite.prefixSite, EncodePrefixSite.dest, EncodeLengthSite.value]
+  have keptValue : stored.readReg64 (.gpr site.value) = BitVec.ofNat 64 payload :=
+    (kept site.value (by cases site <;> decide)).trans (formedValue.trans value)
+  obtain ⟨init, digitPC, countSet⟩ := site.init_counter (ret := ret) initPC prefixMapped
+    (active.trans running) code keptWidth
+  have digitValue : initialized.readReg64 (.gpr site.value) = BitVec.ofNat 64 payload := by
+    cases site <;> simpa [initialized, EncodeLengthSite.counter, EncodeLengthSite.value] using keptValue
+  have startDigits : initialized.readReg64 .x11 = addr + 1#64 := by
+    cases site <;> simpa [initialized, EncodeLengthSite.counter, Arm64.Reg.x11] using cursor
+  have canDigit (i : Nat) (hi : i < count) :
+      initialized.mem.canWrite (initialized.readReg64 .x11 + BitVec.ofNat 64 i) 1 = true := by
+    have mem : initialized.mem = stored.mem := rfl
+    rw [startDigits, mem, changed]
+    change (s.mem.writeSized .B8 addr raw).canWrite _ 1 = true
+    rw [canWrite_writeSized, BitVec.add_assoc,
+      show (1#64 + BitVec.ofNat 64 i) = BitVec.ofNat 64 (1+i) by rw [BitVec.ofNat_add]; rfl]
+    exact write (1+i) (by omega)
+  have ownDigit (i : Nat) (hi : i < count) :
+      P (initialized.readReg64 .x11 + BitVec.ofNat 64 i) := by
+    rw [startDigits, BitVec.add_assoc,
+      show (1#64 + BitVec.ofNat 64 i) = BitVec.ofNat 64 (1+i) by rw [BitVec.ofNat_add]; rfl]
+    exact owned (1+i) (by omega)
+  have positive : 0 < count := byteLength_pos (by omega)
+  have bounded : count ≤ 8 := byteLength_le_of_lt (show payload < 256^8 from fits)
+  obtain ⟨after, trail, digits, digitSize, atEnd, liveEnd, mapEnd, endCursor, endValue, endStack,
+    endSIMD, endRegs, exactDigit, untouched⟩ :=
+    site.emit_digits (s := initialized) (ret := ret) positive bounded countSet digitPC prefixMapped
+      (active.trans running) code canDigit ownDigit
+  have byte : raw.truncate 8 = prefix.toBitVec := by
+    have widthReg : s.readReg64 (.gpr site.prefixSite.source) = BitVec.ofNat 64 count := by
+      cases site <;> exact width
+    cases site <;> apply BitVec.eq_of_toNat_eq <;>
+      simp [raw, prefix, widthReg, EncodeLengthSite.prefixSite, EncodePrefixSite.bias, EncodeLengthSite.kind,
+        PayloadKind.offset, BitVec.toNat_add, Nat.mod_eq_of_lt (show count < 2^64 by omega),
+        Nat.mod_eq_of_lt (show count + 183 < 2^64 by omega),
+        Nat.mod_eq_of_lt (show count + 247 < 2^64 by omega), BitVec.truncate_eq_setWidth,
+        UInt8.toBitVec, UInt8.ofNat, Nat.add_comm]
+  have firstByte : ByteDelta s.mem initialized.mem addr ⟨#[prefix]⟩ := by
+    have same : initialized.mem = stored.mem := rfl
+    rw [same, changed, byte]
+    exact ByteDelta.byte _ _ _
+  have suffixBytes : ByteDelta initialized.mem after.mem (addr + 1#64) (bigEndian payload) := by
+    constructor
+    · intro i
+      have bound : i.val < count := i.isLt
+      have exact := exactDigit ⟨i.val, bound⟩
+      have payloadNat : (initialized.readReg64 (.gpr site.value)).toNat = payload := by
+        rw [digitValue, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (show payload < 2^64 from fits)]
+      rw [startDigits, payloadNat] at exact
+      simpa only [Nat.zero_add] using exact
+    · intro a excluded
+      apply untouched a
+      rw [startDigits]
+      exact excluded
+  have result := firstByte.append suffixBytes (by change 1+count < 2^64; omega)
+  refine ⟨after, _, (lead.append init).append digits, by simp [digitSize]; omega,
+    atEnd, liveEnd, mapEnd, ?_, result⟩
+  rw [endCursor, startDigits, BitVec.ofNat_add, BitVec.add_assoc]
+  rfl
+
+end Rlp.ARM64

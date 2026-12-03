@@ -18,9 +18,10 @@ theorem ByteDelta.byte (memory : Arm64.Memory) (dest : Addr) (byte : UInt8) :
       omega
     change (memory.write8 dest byte.toBitVec).read8 (dest + BitVec.ofNat 64 (0 + index.val)) = _
     simp [h]
+    rfl
   · intro a outside
     rw [read8_write8, if_neg]
-    simpa only [show BitVec.ofNat 64 0 = 0#64 from rfl, BitVec.add_zero] using outside 0 (by decide)
+    simpa only [show BitVec.ofNat 64 0 = 0#64 from rfl, BitVec.add_zero] using outside 0 (by change 0 < 1; decide)
 
 private theorem distinct_lanes (dest : Addr) {i j : Nat} (hi : i < 2^64) (hj : j < 2^64)
     (diff : i ≠ j) : dest + BitVec.ofNat 64 i ≠ dest + BitVec.ofNat 64 j := by
@@ -39,19 +40,19 @@ theorem ByteDelta.append {initial mid final : Arm64.Memory} {dest : Addr} {pre p
   · intro index
     obtain ⟨i, bound⟩ := index
     have inside : i < pre.size + post.size := by simpa only [ByteArray.size_append] using bound
-    change final.read8 (dest + BitVec.ofNat 64 i) = _
+    simp only [Nat.zero_add, Fin.val_mk]
     by_cases early : i < pre.size
     · have kept := tail.frame (dest + BitVec.ofNat 64 i) (by
         intro other suffix
         rw [BitVec.add_assoc, ← BitVec.ofNat_add]
         exact distinct_lanes dest (by omega) (by omega) (by omega))
       rw [kept, ByteArray.getElem_append_left early]
-      exact lead.bytes ⟨i, early⟩
+      simpa only [Nat.zero_add, Fin.val_mk] using lead.bytes ⟨i, early⟩
     · let j := i - pre.size
       have remaining : j < post.size := by dsimp [j]; omega
       have sum : pre.size + j = i := by dsimp [j]; omega
       have lane := tail.bytes ⟨j, remaining⟩
-      change final.read8 (dest + BitVec.ofNat 64 pre.size + BitVec.ofNat 64 j) = _ at lane
+      simp only [Nat.zero_add, Fin.val_mk] at lane
       rw [BitVec.add_assoc, ← BitVec.ofNat_add, sum] at lane
       rw [ByteArray.getElem_append_right (by omega : pre.size ≤ i)]
       exact lane
