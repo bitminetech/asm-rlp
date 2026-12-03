@@ -1,3 +1,4 @@
+import RlpProofs.ARM64.EncodeFrameEvents
 import RlpProofs.ARM64.EncodeGuard
 
 namespace Rlp.ARM64
@@ -31,7 +32,7 @@ theorem encode_epilogue {P : Addr → Prop} {base : Addr} {s : Arm64.State}
       final.readReg64 .x21 = parent21 ∧ final.readReg64 .x22 = parent22 ∧
       final.readReg64 .x29 = parent29 ∧ final.readReg64 .x30 = link ∧
       (∀ i : BitVec 5, i ≠ 19#5 → i ≠ 20#5 → i ≠ 21#5 → i ≠ 22#5 → i ≠ 29#5 → i ≠ 30#5 →
-        final.readReg64 (.gpr i) = s.readReg64 (.gpr i)) := by
+        final.readReg64 (.gpr i) = s.readReg64 (.gpr i)) ∧ trace = encodeExitEvents base s.sp := by
   let zero := ((s.writeReg64 .x21 parent21).writeReg64 .x22 parent22).advancePC
   let one := ((zero.writeReg64 .x19 parent19).writeReg64 .x20 parent20).advancePC
   let restoredSP := one.writeReg64 .sp (s.sp + 48#64)
@@ -111,12 +112,19 @@ theorem encode_epilogue {P : Addr → Prop} {base : Addr} {s : Arm64.State}
   have c3 := ProtectedRetirement.of_step (by decide) third pc2 (by exact loaded) (by exact running) (by exact running) step3 rfl
     (fetch_protected code (by decide) pc2) (by simp [ProtectedAccesses, dataAccesses])
   refine ⟨final, _, .more c0 rfl (.more c1 rfl (.more c2 rfl (.finish c3 (by simp [returnsTo, final])))),
-    rfl, rfl, running, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, l2, ?_⟩
+    rfl, rfl, running, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, l2, ?_, ?_⟩
   case refine_7 =>
     intro i keep19 keep20 keep21 keep22 keep29 keep30
     change two.readReg64 (.gpr i) = s.readReg64 (.gpr i)
     simp [two, restoredFP, restoredSP, one, zero, Arm64.State.advancePC, Arm64.State.readReg64,
       Arm64.State.writeReg64, Arm64.RegFile.read, Arm64.RegFile.write, keep19, keep20, keep21, keep22, keep29, keep30]
+  case refine_8 =>
+    have sq : zero.sp = s.sp := rfl
+    have so : one.sp = s.sp := rfl
+    have st : two.sp = s.sp+48#64 := rfl
+    simp [encodeExitEvents, encodeSizeRestorePair, observation, timingInputs, measureEvent, restoreScratchOut,
+      restoreArguments, restoreFrame, dataAccesses, Arm64.evalAddrMode, Arm64.MemWidth.bytes, pc, pc0, pc1, pc2,
+      sq, so, st] <;> rfl
   all_goals
     first
     | change two.readReg64 .x0 = s.readReg64 .x0

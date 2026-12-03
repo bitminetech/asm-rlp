@@ -58,6 +58,7 @@ private theorem select_prefixed {P : Addr → Prop} {base ret : Addr} {s : Arm64
       UnsignedTest.test, actualNat, pc, BitVec.add_assoc, short, other] using actual
 
 set_option maxRecDepth 16384 in
+set_option maxHeartbeats 1500000 in
 /-- The real singleton test reads the input octet only for one-byte rows.
 The native branches select the literal, short-prefix or long-prefix route. -/
 theorem encode_bytes_select {P : Addr → Prop} {base ret : Addr} {s : Arm64.State} {n : Nat}
@@ -138,7 +139,7 @@ theorem encode_bytes_select {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
       · intro _
         rw [show after.readReg64 .x5 = sampled.readReg64 .x5 from ar 5, sample]
         simp
-      · simp only [encodeByteSelectionEvents, pc, atSource, samplePC, unit, low, and_self, if_true, List.append_nil] <;> rfl
+      · simp only [encodeByteSelectionEvents, pc, atSource, samplePC, unit, low, and_self, if_true, List.append_nil, BitVec.add_assoc] <;> rfl
     · rw [if_neg low] at branch
       let ready := (comparedState sampled 5 (.imm 128)).setPC (base+0x434#64)
       obtain ⟨rm, rl, rr, rk⟩ := cmp_fields sampled 5 (.imm 128) (base+0x434#64)
@@ -155,7 +156,7 @@ theorem encode_bytes_select {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
         (ar 11).trans ((rr 11).trans cursor), ?_, (sampleKeeps.trans rk).trans ak, ?_⟩
       · simp [encodeByteRoute, unit, low, small, EncodeByteRoute.offset, after, Arm64.State.setPC]
       · simp [encodeByteRoute, unit, low, small]
-      · simp only [encodeByteSelectionEvents, pc, atSource, samplePC, unit, low, and_false, if_true, if_false] <;> rfl
+      · simp only [encodeByteSelectionEvents, pc, atSource, samplePC, unit, low, and_false, if_true, if_false, BitVec.add_assoc] <;> rfl
   · rw [if_neg unit] at first
     let ready := (comparedState s 4 (.imm 1)).setPC (base+0x434#64)
     obtain ⟨rm, rl, rr, rk⟩ := cmp_fields s 4 (.imm 1) (base+0x434#64)
@@ -168,6 +169,6 @@ theorem encode_bytes_select {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
       am.trans rm, (ar 3).trans (rr 3), (ar 4).trans (rr 4), (ar 11).trans (rr 11), ?_, rk.trans ak, ?_⟩
     · by_cases short : n < 56 <;> simp [after, dest, Arm64.State.setPC, encodeByteRoute, unit, short, EncodeByteRoute.offset]
     · by_cases short : n < 56 <;> simp [encodeByteRoute, unit, short]
-    · simp only [encodeByteSelectionEvents, pc, unit, false_and, if_false, List.append_nil] <;> rfl
+    · simp only [encodeByteSelectionEvents, pc, unit, false_and, if_false, List.append_nil, BitVec.add_assoc] <;> rfl
 
 end Rlp.ARM64

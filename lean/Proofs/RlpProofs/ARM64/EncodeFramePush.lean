@@ -1,3 +1,4 @@
+import RlpProofs.ARM64.EncodeFrameEvents
 import RlpProofs.ARM64.DecodePair
 import Proofs.ARM64.ImportedFetchMemory
 import Proofs.ARM64.ImportedZeroPad
@@ -50,7 +51,7 @@ theorem encode_push_frame {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     (write0 : s.mem.canWrite (encodeStack s) 8 = true)
     (write8 : s.mem.canWrite (encodeStack s + 8#64) 8 = true)
     (owns : ∀ i, i < 16 → P (encodeStack s + BitVec.ofNat 64 i)) :
-    ProtectedPrefix P base ret s [observation encodePush s] (encodeFramePushed s) ∧
+    ProtectedPrefix P base ret s [encodeSizeSavePair (base+0x390#64) s.sp (encodeStack s)] (encodeFramePushed s) ∧
       (program base).CodeLoaded (encodeFramePushed s).mem := by
   have decoded : imageInstruction 0x390 = some encodePush := by decide +kernel
   have actual := step_loaded (by decide) decoded pc mapped live
@@ -79,11 +80,17 @@ theorem encode_push_frame {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   have keep0 := codeLoaded_writeSized (prog := program base) mapped .X64 (encodeStack s) (s.readReg64 .x29) write0
   have keep8 := codeLoaded_writeSized (prog := program base) keep0 .X64 (encodeStack s + 8#64)
     (s.readReg64 .x30) (by simpa only [canWrite_writeSized] using write8)
-  refine ⟨.next retirement rfl (.empty _), ?_⟩
-  rw [(encodeFramePushed_facts s).2.2.1]
-  change (program base).CodeLoaded
-    ((s.mem.writeSized .X64 (encodeStack s) (s.readReg64 .x29)).writeSized .X64
-      (encodeStack s + 8#64) (s.readReg64 .x30))
-  exact keep8
+  have event : observation encodePush s = encodeSizeSavePair (base+0x390#64) s.sp (encodeStack s) := by
+    simp [observation, encodePush, encodeSizeSavePair, measureEvent, dataAccesses,
+      Arm64.evalAddrMode, Arm64.MemWidth.bytes, pc, encodeStack]
+    <;> rfl
+  refine ⟨?_, ?_⟩
+  · rw [← event]
+    exact .next retirement rfl (.empty _)
+  · rw [(encodeFramePushed_facts s).2.2.1]
+    change (program base).CodeLoaded
+      ((s.mem.writeSized .X64 (encodeStack s) (s.readReg64 .x29)).writeSized .X64
+        (encodeStack s + 8#64) (s.readReg64 .x30))
+    exact keep8
 
 end Rlp.ARM64

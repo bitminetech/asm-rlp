@@ -30,6 +30,7 @@ private theorem copy_loop_compare (s : Arm64.State) (pc : Addr) :
   (copy_loop_flags_kept s _).trans (copy_loop_pc_kept _ _)
 
 set_option maxRecDepth 4096 in
+set_option maxHeartbeats 1300000 in
 /-- Each byte-tail visit copies one byte and decreases the machine counter,
 or goes directly to the next record if the counter is zero. -/
 theorem encode_copy_byte_loop {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
@@ -101,6 +102,7 @@ private theorem CopyLoan.compare {P : Addr → Prop} {src dst : Region} {i j n :
     loan.destLoan⟩
 
 set_option maxRecDepth 4096 in
+set_option maxHeartbeats 1300000 in
 /-- The word phase copies full words and passes the last fewer than eight
 bytes to the actual byte-tail loop. -/
 theorem encode_copy_loop {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
@@ -131,7 +133,7 @@ theorem encode_copy_loop {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
       refine ⟨final, _, path.append copies, by simp; omega, done, live, finalCode, cursor, result,
         saved.trans (by cases s; rfl), stack, simd, (copy_loop_compare s _).trans tailKeeps, tailWrite, tailRead, ?_⟩
       rw [tailEvents, pc, encodeCopyEvents, if_pos tail]
-      rfl
+      simp only [BitVec.add_assoc] <;> rfl
     · rw [if_neg tail] at path
       let next := (comparedState s 4 (.imm 8)).setPC (base + 0x47c#64)
       obtain ⟨after, body, first, steps, pcAfter, live, mapped, remaining, copied, regs, sp, vectors, bodyKeeps, bodyWrite, bodyRead, bodyEvents⟩ :=
@@ -161,6 +163,6 @@ theorem encode_copy_loop {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
       · simp only [List.length_append, List.length_cons, List.length_nil, steps]
         omega
       · rw [bodyEvents, tailEvents, source, destination, pc, sp, encodeCopyEvents, if_neg tail, List.append_assoc]
-        rfl
+        simp only [BitVec.add_assoc] <;> rfl
 
 end Rlp.ARM64

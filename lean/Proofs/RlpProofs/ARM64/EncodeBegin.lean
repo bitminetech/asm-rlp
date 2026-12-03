@@ -54,9 +54,12 @@ theorem encode_save_frame {P : Addr → Prop} {base ret : Addr} {allocated : Arm
     let final := encodeEstablishedFrame allocated
     ∃ trace, ProtectedPrefix P base ret allocated trace final ∧ trace.length = 3 ∧
       (program base).CodeLoaded final.mem ∧ final.status = .Running ∧
-      final.pc = base + 0x3a0#64 ∧ final.sp = allocated.sp := by
+      final.pc = base + 0x3a0#64 ∧ final.sp = allocated.sp ∧
+      trace = [measureEvent (base+0x394#64) allocated.sp,
+        encodeSizeSavePair (base+0x398#64) allocated.sp (allocated.sp+16#64),
+        encodeSizeSavePair (base+0x39c#64) allocated.sp (allocated.sp+32#64)] := by
   let fp := (allocated.writeReg64 .x29 allocated.sp).advancePC
-  obtain ⟨first, install, installCount, toSave, _⟩ :=
+  obtain ⟨first, install, installCount, toSave, installEvents⟩ :=
     encode_install_fp (ret := ret) pc mapped live code
   have atArgs : fp.pc = base + 0x398#64 := toSave
   have access (offset : Nat) (width : offset + 16 ≤ 48) (lane : Nat) (fits : lane < 16) :
@@ -81,9 +84,15 @@ theorem encode_save_frame {P : Addr → Prop} {base ret : Addr} {allocated : Arm
     exact writes _ (by simp)
   obtain ⟨outPath, finalMap⟩ := EncodeFrameSave.scratchOutput.retire (ret := ret) atExtra
     argMap (by exact live) code (by exact aligned) args32 args40 (access 32 (by decide))
-  refine ⟨_, (install.append argPath).append outPath, by simp [installCount], finalMap, live, ?_, rfl⟩
-  change ((args.setMem (EncodeFrameSave.scratchOutput.memory args)).advancePC).pc = _
-  simp [Arm64.State.setMem, atExtra, BitVec.add_assoc]
+  refine ⟨_, (install.append argPath).append outPath, by simp [installCount], finalMap, live, ?_, rfl, ?_⟩
+  · change ((args.setMem (EncodeFrameSave.scratchOutput.memory args)).advancePC).pc = _
+    simp [Arm64.State.setMem, atExtra, BitVec.add_assoc] 
+  · rw [installEvents]
+    have fpSP : fp.sp = allocated.sp := rfl
+    have argsSP : args.sp = allocated.sp := rfl
+    simp [observation, EncodeFrameSave.instr, EncodeFrameSave.shift, EncodeFrameSave.first,
+      EncodeFrameSave.second, dataAccesses, Arm64.evalAddrMode, Arm64.MemWidth.bytes,
+      encodeSizeSavePair, measureEvent, atArgs, atExtra, fpSP, argsSP] <;> rfl
 
 def encodeEntryState (base : Addr) (s : Arm64.State) : Arm64.State :=
   encodeLinkedState base (encodeEstablishedFrame (encodeFramePushed s))
@@ -101,7 +110,8 @@ theorem encode_entry_prefix {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     let final := encodeEntryState base s
     ∃ trace, ProtectedPrefix P base ret s trace final ∧ trace.length = 9 ∧
       (program base).CodeLoaded final.mem ∧ final.status = .Running ∧
-      final.pc = base + 0x240#64 ∧ final.readReg64 .x30 = base + 0x3b4#64 := by
+      final.pc = base + 0x240#64 ∧ final.readReg64 .x30 = base + 0x3b4#64 ∧
+      trace = encodeEntryEvents base s.sp (encodeStack s) := by
   let allocated := encodeFramePushed s
   have w0 : s.mem.canWrite (encodeStack s) 8 = true := by simpa using writes 0#64 (by simp)
   obtain ⟨push, keep⟩ := encode_push_frame (ret := ret) pc mapped live code aligned w0
@@ -118,14 +128,16 @@ theorem encode_entry_prefix {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
   have setupOwn (lane : Nat) (fits : lane < 48) : P (allocated.sp + BitVec.ofNat 64 lane) := by
     rw [facts.1]
     exact owns lane fits
-  obtain ⟨frameTrace, setup, size, kept, active, readyPC, _⟩ :=
+  obtain ⟨frameTrace, setup, size, kept, active, readyPC, frameSP, frameEvents⟩ :=
     encode_save_frame (ret := ret) atSetup keep (facts.2.2.2.trans live) code frameAligned setupWrite setupOwn
-  obtain ⟨callTrace, call, count, destination, link, alive, memory⟩ :=
+  obtain ⟨callTrace, call, count, destination, link, alive, memory, callEvents⟩ :=
     encode_measure_link (ret := ret) readyPC kept active code
   have finalMap : (program base).CodeLoaded (encodeEntryState base s).mem := by
     have afterMemory : (encodeEntryState base s).mem = (encodeEstablishedFrame allocated).mem := memory
     rw [afterMemory]
     exact kept
-  exact ⟨_, (push.append setup).append call, by simp [size, count], finalMap, alive, destination, link⟩
+  exact ⟨_, (push.append setup).append call, by simp [size, count], finalMap, alive, destination, link, ?_⟩
+  simp only [frameEvents, callEvents, frameSP, facts.1, encodeEntryEvents, List.singleton_append,
+    List.cons_append, List.nil_append]
 
 end Rlp.ARM64

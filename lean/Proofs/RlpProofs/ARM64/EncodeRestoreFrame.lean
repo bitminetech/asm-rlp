@@ -22,7 +22,7 @@ theorem encode_restore_frame {P : Addr → Prop} {base : Addr} {entry s : Arm64.
     ∃ final trace, ProtectedPath P base (entry.readReg64 .x30) s trace final ∧ trace.length = 4 ∧
       final.pc = entry.readReg64 .x30 ∧ final.status = .Running ∧
       final.sp = entry.sp ∧ final.mem = s.mem ∧ final.vregs = s.vregs ∧
-      final.readReg64 .x0 = s.readReg64 .x0 ∧ nonvolatile final = nonvolatile entry := by
+      final.readReg64 .x0 = s.readReg64 .x0 ∧ nonvolatile final = nonvolatile entry ∧ trace = encodeExitEvents base s.sp := by
   have saved := encode_saved_words entry.mem (encodeStack entry)
     (entry.readReg64 .x29) (entry.readReg64 .x30) (entry.readReg64 .x19)
     (entry.readReg64 .x20) (entry.readReg64 .x21) (entry.readReg64 .x22)
@@ -48,11 +48,11 @@ theorem encode_restore_frame {P : Addr → Prop} {base : Addr} {entry s : Arm64.
   have w20 : s.mem.read64 (s.sp+24#64) = entry.readReg64 .x20 := (fromSaved 24 (by decide)).trans saved.2.2.2.1
   have w21 : s.mem.read64 (s.sp+32#64) = entry.readReg64 .x21 := (fromSaved 32 (by decide)).trans saved.2.2.2.2.1
   have w22 : s.mem.read64 (s.sp+40#64) = entry.readReg64 .x22 := (fromSaved 40 (by decide)).trans saved.2.2.2.2.2
-  obtain ⟨final, trace, path, cost, endPC, live, sp, mem, vectors, x0, x19, x20, x21, x22, x29, x30, others⟩ :=
+  obtain ⟨final, trace, path, cost, endPC, live, sp, mem, vectors, x0, x19, x20, x21, x22, x29, x30, others, observations⟩ :=
     encode_epilogue _ _ _ _ _ _ pc loaded running code aligned readable frame w19 w20 w21 w22 w29 w30
   have returnedSP : final.sp = entry.sp := by
     rw [sp, stack, encodeStack, BitVec.add_assoc, show -48#64+48#64 = 0#64 from rfl, BitVec.add_zero]
-  refine ⟨final, trace, path, cost, endPC, live, returnedSP, mem, vectors, x0, ?_⟩
+  refine ⟨final, trace, path, cost, endPC, live, returnedSP, mem, vectors, x0, ?_, observations⟩
   funext i
   let r := BitVec.ofNat 5 (18+i.val)
   change final.readReg64 (.gpr r) = entry.readReg64 (.gpr r)

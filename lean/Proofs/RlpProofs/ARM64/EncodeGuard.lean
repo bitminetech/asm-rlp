@@ -49,7 +49,8 @@ theorem encode_read_root {P : Addr → Prop} {base ret scratch : Addr} {root : N
       after.pc = base + 0x3bc ∧ after.readReg64 .x9 = BitVec.ofNat 64 root ∧
       after.mem = state.mem ∧ after.sp = state.sp ∧ after.status = .Running ∧
       event.reads = measureByteRange (scratch + 8) 8 ∧ event.writes = [] ∧
-      after = readWordResult state 9 21 8 := by
+      after = readWordResult state 9 21 8 ∧
+      event = measureEvent state.pc state.sp (measureByteRange (scratch+8#64) 8) := by
   let inst : Arm64.Instr := .ldr .W64 .X64 false .x9 (.Offset .x21 8)
   have decoded : imageInstruction 0x3b8 = some inst := by decide +kernel
   let after := readWordResult state 9 21 8
@@ -63,7 +64,7 @@ theorem encode_read_root {P : Addr → Prop} {base ret scratch : Addr} {root : N
     exact slot lane fits
   have step := ProtectedRetirement.of_step (by decide) decoded pc loaded running (by exact running)
     physical (by rfl) (fetch_protected code (by decide) pc) access
-  refine ⟨after, observation inst state, .next step rfl (.empty _), ?_, ?_, rfl, rfl, running, ?_, rfl, rfl⟩
+  refine ⟨after, observation inst state, .next step rfl (.empty _), ?_, ?_, rfl, rfl, running, ?_, rfl, rfl, ?_⟩
   · simp [after, readWordResult, pc, BitVec.add_assoc]
   · have look : state.mem.read64 (state.readReg64 .x21 + 8#64) = BitVec.ofNat 64 root := by
       rw [pointer]
@@ -72,6 +73,7 @@ theorem encode_read_root {P : Addr → Prop} {base ret scratch : Addr} {root : N
   · change measureByteRange (state.readReg64 .x21 + 8#64) 8 = _
     rw [pointer]
     rfl
-
+  · simp [observation, inst, dataAccesses, Arm64.evalAddrMode, Arm64.MemWidth.bytes,
+      measureEvent, Arm64.Reg.x21, pointer] <;> rfl
 
 end Rlp.ARM64

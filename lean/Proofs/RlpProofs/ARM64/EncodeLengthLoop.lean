@@ -73,19 +73,31 @@ theorem EncodeLengthSite.emit_digits (site : EncodeLengthSite)
         after.mem.read8 cursor = (EthLib.Base.ByteOrder.toBE (n+1) value.toNat)[0].toBitVec := by
       rw [stored]
       exact encode_length_iteration_be value (width := n+1) (index := 0) (by omega)
+    let shifted := (s.writeReg64 (.gpr site.counter) (BitVec.ofNat 64 (8*n))).advancePC
+    let computed := (shifted.writeReg64 (.gpr site.digit) (value >>> (8*n))).advancePC
+    let stored := ((computed.setMem (s.mem.write8 cursor ((value >>> (8*n)).truncate 8))).writeReg64 .x11
+      (cursor+1#64)).advancePC
+    have storePC : shifted.pc+4#64 = s.pc+8#64 := by
+      change s.pc+4#64+4#64 = s.pc+8#64
+      rw [BitVec.add_assoc]
+      rfl
+    have branchPC : stored.pc = s.pc+12#64 := by
+      change s.pc+4#64+4#64+4#64 = s.pc+12#64
+      simp only [BitVec.add_assoc] <;> rfl
     have turn :
         [measureEvent s.pc s.sp,
           observation (.dataProc2 .W64 .LSRV (.gpr site.digit) (.gpr site.value) (.gpr site.counter))
-            ((s.writeReg64 (.gpr site.counter) (BitVec.ofNat 64 (8*n))).advancePC),
-          encodeByteEvent (s.pc+8#64) s.sp cursor, measureEvent (s.pc+12#64) s.sp] =
+            shifted,
+          encodeByteEvent (shifted.pc+4#64) s.sp cursor, measureEvent stored.pc s.sp] =
         [measureEvent (base+BitVec.ofNat 64 site.head) s.sp,
           { measureEvent (base+BitVec.ofNat 64 site.head+4#64) s.sp with
             timingInputs := [value, BitVec.ofNat 64 (8*n)] },
           encodeByteEvent (base+BitVec.ofNat 64 site.head+8#64) s.sp cursor,
           measureEvent (base+BitVec.ofNat 64 site.head+12#64) s.sp] := by
+      rw [storePC, branchPC]
       cases site <;>
-        simp [pc, observation, timingInputs, Arm64.State.readReg, EncodeLengthSite.counter,
-          EncodeLengthSite.value, EncodeLengthSite.digit, value, dataAccesses, BitVec.add_assoc] <;> rfl
+        simp [shifted, pc, observation, timingInputs, Arm64.State.readReg, EncodeLengthSite.counter,
+          EncodeLengthSite.value, EncodeLengthSite.digit, value, dataAccesses, measureEvent, BitVec.add_assoc] <;> rfl
     by_cases done : n = 0
     · subst n
       refine ⟨after, _, step, rfl, pcAfter, activeAfter, mappedAfter, cursorAfter, valueAfter, stack,

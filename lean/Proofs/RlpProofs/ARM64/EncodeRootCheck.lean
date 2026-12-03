@@ -4,6 +4,10 @@ import RlpProofs.ARM64.EncodeCapacity
 namespace Rlp.ARM64
 open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
 
+def encodeRootEvents (base sp scratch : Addr) : List Rlp.Baseline.Event :=
+  [measureEvent (base+0x3b8#64) sp (measureByteRange (scratch+8#64) 8),
+    measureEvent (base+0x3bc#64) sp, measureEvent (base+0x3c0#64) sp]
+
 set_option maxRecDepth 16384 in
 /-- The actual root word is loaded before the carry guard. The native
 success path computes a representable total and reaches the output-capacity test. -/
@@ -19,12 +23,12 @@ theorem encode_root_check {P : Addr → Prop} {base ret scratch : Addr} {s : Arm
       after.status = .Running ∧ after.mem = s.mem ∧ after.sp = s.sp ∧
       after.readReg64 .x10 = BitVec.ofNat 64 (root+24) ∧
       after.readReg64 .x9 = BitVec.ofNat 64 root ∧
-      after.readReg64 .x22 = s.readReg64 .x22 ∧ nonvolatile after = nonvolatile s ∧ after.vregs = s.vregs := by
-  obtain ⟨loaded, event, load, atCarry, rootWord, sameMem, sameSP, active, _, _, equal⟩ :=
+      after.readReg64 .x22 = s.readReg64 .x22 ∧ nonvolatile after = nonvolatile s ∧ after.vregs = s.vregs ∧ trace = encodeRootEvents base s.sp scratch := by
+  obtain ⟨loaded, event, load, atCarry, rootWord, sameMem, sameSP, active, _, _, equal, loadEvents⟩ :=
     encode_read_root (ret := ret) pc mapped live code slotArg word read own
   obtain ⟨result, _, mem, running, stack, vectors, regs, next, scalar⟩ :=
     CarrySite.encodeBuffer.step_with_vectors atCarry (sameMem.symm ▸ mapped) active
-  obtain ⟨guards, path, count, _, _⟩ := scalar (ret := ret) code
+  obtain ⟨guards, path, count, _, carryEvents⟩ := scalar (ret := ret) code
   have rootNat : (loaded.readReg64 .x9).toNat = root := by
     rw [rootWord, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (show root < 2^64 from word.1)]
   have pc' : result.pc = (if wordLimit ≤ root+24 then base+0x514#64 else base+0x3c4#64) := by
@@ -59,8 +63,10 @@ theorem encode_root_check {P : Addr → Prop} {base ret scratch : Addr} {s : Arm
         rw [nv_advance]
         exact nv_write_gpr _ 9 _ (by decide)
   refine ⟨result, _, load.append path, by simp [count], pc', running, mem.trans sameMem,
-    stack.trans sameSP, size, keepRoot, keepBuffer, preserve, ?_⟩
-  have unchanged : loaded.vregs = s.vregs := by rw [equal]; rfl
-  exact vectors.trans unchanged
+    stack.trans sameSP, size, keepRoot, keepBuffer, preserve, ?_, ?_⟩
+  · have unchanged : loaded.vregs = s.vregs := by rw [equal]; rfl
+    exact vectors.trans unchanged
+  · rw [loadEvents, carryEvents, sameSP, pc]
+    rfl
 
 end Rlp.ARM64

@@ -77,7 +77,7 @@ theorem encode_refusal {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
       rw [if_pos ok.1] at branch
       obtain ⟨event, lead, _⟩ := branch
       let start := s.setPC (base+0x3b8#64)
-      obtain ⟨checked, head, checkedRoot, headCount, rootPC, rootLive, rootMem, rootSP, rootTotal, _, keptOut, rootKept, rootVectors⟩ :=
+      obtain ⟨checked, head, checkedRoot, headCount, rootPC, rootLive, rootMem, rootSP, rootTotal, _, keptOut, rootKept, rootVectors, _⟩ :=
         encode_root_check (s := start) (ret := ret) rfl mapped active code scratchPtr word (readRoot enough) (scratchLoan enough)
       by_cases carry : wordLimit ≤ root+24
       · have atGate : checked.pc = base+0x514#64 := by rw [rootPC, if_pos carry]

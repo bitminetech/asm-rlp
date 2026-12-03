@@ -31,7 +31,7 @@ theorem encode_serial
   have allSep : (p.stack :: scratch :: [output]).Pairwise Region.Disjoint := separation.1
   have stackScratch := (List.pairwise_cons.mp allSep).1 scratch (by simp)
   have stackOut := (List.pairwise_cons.mp allSep).1 output (by simp)
-  obtain ⟨prologue, began, prologueCost, nested, _, _, _, _, stackBase, outAgree⟩ :=
+  obtain ⟨prologue, began, prologueCost, nested, _, _, _, _, stackBase, outAgree, _⟩ :=
     encode_linked_call_of_entry entry
   obtain ⟨measured, middle, didMeasure, measureCost, live, resumePC, measuredSP, measuredRegs,
     measuredVectors, mapped, cells, readable, status, _, _⟩ := encode_measured entry nested
@@ -86,7 +86,7 @@ theorem encode_serial
       callee.readReg64 (.gpr (BitVec.ofNat 5 (18+k.val))) at equal
     rw [index] at equal
     exact equal.trans (calleeRegs i a b c d e f)
-  obtain ⟨final, tail, restore, tailCost, finalPC, finalLive, callerSP, mem, vectors, x0, nv⟩ :=
+  obtain ⟨final, tail, restore, tailCost, finalPC, finalLive, callerSP, mem, vectors, x0, nv, _⟩ :=
     encode_restore_frame bodyPC bodyLoaded bodyLive nested.code (bodySP.trans (measuredSP.trans calleeSP))
       aligned stackReads stackGrant stackBytes reg
   rw [native.savedLink] at restore finalPC

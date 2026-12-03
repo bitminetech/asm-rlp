@@ -32,7 +32,10 @@ theorem encode_measure_link {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     let after := (saved.writeReg64 .x30 (base + 0x3b4#64)).setPC (base + 0x240#64)
     ∃ trace, ProtectedPrefix P base ret s trace after ∧ trace.length = 5 ∧
       after.pc = base + 0x240#64 ∧ after.readReg64 .x30 = base + 0x3b4#64 ∧
-      after.status = .Running ∧ after.mem = s.mem := by
+      after.status = .Running ∧ after.mem = s.mem ∧
+      trace = [measureEvent (base+0x3a0#64) s.sp, measureEvent (base+0x3a4#64) s.sp,
+        measureEvent (base+0x3a8#64) s.sp, measureEvent (base+0x3ac#64) s.sp,
+        measureEvent (base+0x3b0#64) s.sp] := by
   let saved := executeFragment (program base) s encodeSaveArguments
   let after := (saved.writeReg64 .x30 (base + 0x3b4#64)).setPC (base + 0x240#64)
   have setup := encodeSaveArguments_checked.executes pc mapped live
@@ -42,7 +45,7 @@ theorem encode_measure_link {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     intro inst member
     simp only [encodeSaveArguments, List.mem_cons, List.not_mem_nil, or_false] at member
     rcases member with rfl | rfl | rfl | rfl <;> exact ⟨rfl, fun _ => rfl, fun _ => rfl⟩
-  obtain ⟨prefixEvents, lead, count, _, _⟩ := encodeSaveArguments_checked.trace
+  obtain ⟨prefixEvents, lead, count, _, events⟩ := encodeSaveArguments_checked.trace
     (ret := ret) (by rw [imageBytes_eq]; decide) allowed pc mapped live code
   have savedPC : saved.pc = base + BitVec.ofNat 64 0x3b0 := atBranch
   let call : Arm64.Instr := .bl (-0x170#64)
@@ -59,9 +62,14 @@ theorem encode_measure_link {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     (by exact active) step rfl (fetch_protected code (by rw [imageBytes_eq]; decide) savedPC)
     (by simp [ProtectedAccesses, dataAccesses, call])
   refine ⟨_, lead.append (.next one rfl (.empty _)), by simp [count, encodeSaveArguments], rfl, ?_,
-    active, savedMem⟩
-  change (saved.writeReg64 .x30 (base + 0x3b4#64)).readReg64 .x30 = _
-  simp [Arm64.Reg.x30]
+    active, savedMem, ?_⟩
+  · change (saved.writeReg64 .x30 (base + 0x3b4#64)).readReg64 .x30 = _
+    simp [Arm64.Reg.x30]
+  · rw [events]
+    have savedSP : saved.sp = s.sp := rfl
+    simp [fragmentObservations, encodeSaveArguments, copyArg, observation, timingInputs, dataAccesses,
+      measureEvent, savedPC, savedSP, call, Arm64.Program.evalInst, Arm64.execInstWithSvc,
+      Arm64.State.writeReg, Arm64.State.writeReg64, Arm64.State.advancePC, pc, BitVec.add_assoc] <;> rfl
 
 set_option maxRecDepth 8192 in
 /-- The linked argument moves retain the caller's live ABI arguments and

@@ -71,7 +71,8 @@ theorem encode_linked_call_of_entry
         items data scratch itemsOffset dataOffset records bytes after ∧
       after.readReg64 .x19 = items.base ∧ after.readReg64 .x20 = data.base ∧
       after.readReg64 .x21 = scratch.base ∧ after.readReg64 .x22 = output.base ∧
-      after.sp = p.stack.base ∧ RegionAgrees output (machineMemory state) (machineMemory after) := by
+      after.sp = p.stack.base ∧ RegionAgrees output (machineMemory state) (machineMemory after) ∧
+      trace = encodeEntryEvents p.code.base state.sp p.stack.base := by
   let call := Call.encode items data scratch output itemsOffset dataOffset records bytes
   let after := encodeEntryState p.code.base state
   have native : NativeEntry call p authority state := entry.2.2.2.2
@@ -104,7 +105,7 @@ theorem encode_linked_call_of_entry
     · exact writable 24 (by decide)
     · exact writable 32 (by decide)
     · exact writable 40 (by decide)
-  obtain ⟨trace, path, count, loaded, active, pc, link⟩ :=
+  obtain ⟨trace, path, count, loaded, active, pc, link, observations⟩ :=
     encode_entry_prefix (ret := p.returnAddress) native.pc native.loaded native.status code native.stackAligned
       (encode_frame_aligned state native.stackAligned) readiness own
   obtain ⟨frameMem, lowered, _, arg0, arg1, arg2, arg3, a19, a20, a21, a22, _⟩ := encode_entry_facts state p.code.base
@@ -127,11 +128,12 @@ theorem encode_linked_call_of_entry
     (agree scratch ((List.pairwise_cons.mp pairwise).1 scratch (by simp)))
     (fun a read => by rw [frameMem]; exact encode_frame_readable _ _ _ _ _ _ _ _ _ _ read)
     (fun a write => by rw [frameMem, encode_frame_writable]; exact write)
-  refine ⟨trace, path, count, nested, ?_, ?_, ?_, ?_, lowered.trans stack, ?_⟩
+  refine ⟨trace, path, count, nested, ?_, ?_, ?_, ?_, lowered.trans stack, ?_, ?_⟩
   · exact a19.trans (native.arguments ⟨0, by change 0 < 4; decide⟩)
   · exact a20.trans (native.arguments ⟨1, by change 1 < 4; decide⟩)
   · exact a21.trans (native.arguments ⟨2, by change 2 < 4; decide⟩)
   · exact a22.trans (native.arguments ⟨3, by change 3 < 4; decide⟩)
   · exact agree output ((List.pairwise_cons.mp pairwise).1 output (by simp))
+  · simpa only [stack] using observations
 
 end Rlp.ARM64

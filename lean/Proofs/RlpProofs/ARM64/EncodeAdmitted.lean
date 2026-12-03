@@ -34,7 +34,7 @@ theorem encode_admitted_prefix {P : Addr → Prop} {base ret : Addr} {s : Arm64.
   have choose := encode_measure_status (ret := ret) pc mapped active code
   rw [if_pos status] at choose
   obtain ⟨event, statusPath, _⟩ := choose
-  obtain ⟨checkedRoot, headTrace, head, count, rootPC, rootLive, rootMem, rootSP, rootRequired, length, outReg, rootRegs, rootVectors⟩ :=
+  obtain ⟨checkedRoot, headTrace, head, count, rootPC, rootLive, rootMem, rootSP, rootRequired, length, outReg, rootRegs, rootVectors, _⟩ :=
     encode_root_check (s := checked) (ret := ret) rfl mapped active code scratchPtr rootWord readRoot scratchLoan
   have atCapacity : checkedRoot.pc = base + 0x3c4#64 := by
     rw [rootPC, if_neg (by omega : ¬wordLimit ≤ root+24)]
