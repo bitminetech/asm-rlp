@@ -54,3 +54,5 @@ audit_rlp_axioms Rlp.ARM64.HeaderSite.execute
   Rlp.ARM64.decode_header
   Rlp.ARM64.ScanPosition.emit
   Rlp.ARM64.ScanPosition.noSlot
+  Rlp.ARM64.decode_scan
+  Rlp.ARM64.decode_scheduled

@@ -1,4 +1,5 @@
 import RlpProofs.ARM64.DecodeStart
+import RlpProofs.ARM64.MeasurePath
 
 set_option maxRecDepth 16384
 
@@ -31,7 +32,7 @@ private theorem decode_empty_path {P : Addr → Prop} {base : Addr} {s : Arm64.S
 
 /-- An empty wire input reaches the original caller in six fetched ARM64
 instructions under every schedule preserving its borrowed buffers. -/
-theorem decode_empty_scheduled {encoded items : Region} {offset : Nat} {bytes : ByteArray}
+theorem decode_empty_scheduled_frame {encoded items : Region} {offset : Nat} {bytes : ByteArray}
     {p : Placement} {authority : Authority} {s : Arm64.State}
     (entry : Rlp.Baseline.Entry target .decode (.decode encoded items offset bytes) p authority s)
     (empty : bytes.size = 0) {external : Nat → Crypto.Baseline.Memory → Crypto.Baseline.Memory}
@@ -39,7 +40,8 @@ theorem decode_empty_scheduled {encoded items : Region} {offset : Nat} {bytes : 
     ∃ out trace, target.run p authority external (Call.decode encoded items offset bytes).instructionBound s =
       some (out,trace) ∧ trace.length = 6 ∧ target.returned p s out ∧
       (Call.decode encoded items offset bytes).resultAt (machineMemory out) (target.status out) ∧
-      ∀ a, p.footprint (.decode encoded items offset bytes) a → out.mem.cells a = s.mem.cells a := by
+      (∀ a, p.footprint (.decode encoded items offset bytes) a → out.mem.cells a = s.mem.cells a) ∧
+      (external = (fun _ m => m) → out.mem = s.mem) := by
   obtain ⟨_, ⟨layout,_⟩, valid, _, native⟩ := entry
   obtain ⟨sized,lower,_,fit,_,count⟩ := layout.1
   obtain ⟨regionValid,_,_,_⟩ := sized
@@ -75,7 +77,7 @@ theorem decode_empty_scheduled {encoded items : Region} {offset : Nat} {bytes : 
     simp [len,Call.instructionBound,empty]
   obtain ⟨out,run,cpu,cells⟩ := path.scheduled preserves 0 _ budget s rfl (fun _ _ => rfl)
   have regs := locality_state_of_CPU serial out cpu
-  refine ⟨out,trace,run,len,?_,?_,?_⟩
+  refine ⟨out,trace,run,len,?_,?_,?_,?_⟩
   · change returned p s out
     rw [regs]
     exact ⟨live,endPC,sp,saved,vec⟩
@@ -84,5 +86,22 @@ theorem decode_empty_scheduled {encoded items : Region} {offset : Nat} {bytes : 
     simp [Call.resultAt,Rlp.Reference.rlp_decode,empty,code] <;> rfl
   · intro a inside
     rw [← cells a inside,mem]
+
+  · rintro rfl
+    have same : out = serial := congrArg Prod.fst (Option.some.inj
+      (run.symm.trans (path.identity 0 _ budget)))
+    exact same ▸ mem
+
+theorem decode_empty_scheduled {encoded items : Region} {offset : Nat} {bytes : ByteArray}
+    {p : Placement} {authority : Authority} {s : Arm64.State}
+    (entry : Rlp.Baseline.Entry target .decode (.decode encoded items offset bytes) p authority s)
+    (empty : bytes.size = 0) {external : Nat → Crypto.Baseline.Memory → Crypto.Baseline.Memory}
+    (preserves : Crypto.Baseline.Preserves (p.footprint (.decode encoded items offset bytes)) external) :
+    ∃ out trace, target.run p authority external (Call.decode encoded items offset bytes).instructionBound s =
+      some (out,trace) ∧ trace.length = 6 ∧ target.returned p s out ∧
+      (Call.decode encoded items offset bytes).resultAt (machineMemory out) (target.status out) ∧
+      ∀ a, p.footprint (.decode encoded items offset bytes) a → out.mem.cells a = s.mem.cells a := by
+  obtain ⟨out,tr,run,len,abi,value,stable,_⟩ := decode_empty_scheduled_frame entry empty preserves
+  exact ⟨out,tr,run,len,abi,value,stable⟩
 
 end Rlp.ARM64

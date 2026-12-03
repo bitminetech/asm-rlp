@@ -38,3 +38,4 @@ import RlpProofs.ARM64.MeasureBaselineFields
 import RlpProofs.ARM64.MeasurePublicTrace
 import RlpProofs.ARM64.DecodeHeader
 import RlpProofs.ARM64.DecodeScanEmit
+import RlpProofs.ARM64.DecodeScheduled
