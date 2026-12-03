@@ -49,17 +49,16 @@ theorem measure_slot_grant {scratch : Region} {records : Array Record}
   obtain ⟨i, _, inside, lane, width, rfl⟩ := written
   exact caller_region_contains_offset scratch valid _ (by unfold scratchSize at capacity; omega)
 
-/-- The common protected setup reads the four headers, and writes nothing. -/
-theorem measure_entry_accesses
+/-- The six header retirements read the ABI headers and write nothing. -/
+theorem measure_entry_accesses_of_layout
     {items data scratch : Region} {itemsOffset dataOffset : Nat}
-    {records : Array Record} {bytes : ByteArray} {p : Placement} {authority : Authority}
-    {state : Arm64.State} {writable : Addr → Prop}
-    (entry : Rlp.Baseline.Entry target .measure
-      (.measure items data scratch itemsOffset dataOffset records bytes) p authority state) :
+    {records : Array Record} {bytes : ByteArray} {base sp : Addr}
+    {m : Crypto.Baseline.Memory} {writable : Addr → Prop}
+    (layout : (Call.measure items data scratch itemsOffset dataOffset records bytes).valid m) :
     AccessTrace (measureAbiReadable (.measure items data scratch itemsOffset dataOffset records bytes))
-      writable [] (measureEntryEvents p.code.base state.sp items.base data.base scratch.base) := by
+      writable [] (measureEntryEvents base sp items.base data.base scratch.base) := by
   let call := Call.measure items data scratch itemsOffset dataOffset records bytes
-  obtain ⟨itemsAt, dataAt, _, scratchAt⟩ := entry.2.1
+  obtain ⟨itemsAt, dataAt, _, scratchAt⟩ := layout
   obtain ⟨itemsSized, itemsLower, _, itemExtent, _, _⟩ := itemsAt.1
   obtain ⟨dataSized, dataLower, _, dataExtent, _, _⟩ := dataAt.1
   have itemsHeader : (Region.mk items.base 24).Valid := by
@@ -105,6 +104,17 @@ theorem measure_entry_accesses
   · intro e member a write
     simp only [measureEntryEvents, List.mem_cons, List.not_mem_nil, or_false] at member
     rcases member with rfl | rfl | rfl | rfl | rfl | rfl <;> exact (List.not_mem_nil write).elim
+
+/-- The common protected setup reads the four headers, and writes nothing. -/
+theorem measure_entry_accesses
+    {items data scratch : Region} {itemsOffset dataOffset : Nat}
+    {records : Array Record} {bytes : ByteArray} {p : Placement} {authority : Authority}
+    {state : Arm64.State} {writable : Addr → Prop}
+    (entry : Rlp.Baseline.Entry target .measure
+      (.measure items data scratch itemsOffset dataOffset records bytes) p authority state) :
+    AccessTrace (measureAbiReadable (.measure items data scratch itemsOffset dataOffset records bytes))
+      writable [] (measureEntryEvents p.code.base state.sp items.base data.base scratch.base) :=
+  measure_entry_accesses_of_layout entry.2.1
 
 /-- The checked input and scratch access trace transfers to the baseline
 read/write/initialization and code authority grants. -/

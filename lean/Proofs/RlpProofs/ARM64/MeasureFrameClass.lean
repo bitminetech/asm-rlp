@@ -141,19 +141,20 @@ theorem measure_frame_class_preserves {inst : Arm64.Instr} (allowed : measureFra
 
 set_option maxRecDepth 16384 in
 set_option maxHeartbeats 3500000 in
-/-- Each measurement retirement preserves every byte absent from the
-instruction's observed write addresses. -/
-theorem measure_frame_class_unwritten {inst : Arm64.Instr} (allowed : measureFrameClass inst = true)
-    (base : Addr) (s : Arm64.State) (address : Addr)
-    (unwritten : address ∉ (observation inst s).writes) :
-    ((program base).evalInst inst s).mem.read8 address = s.mem.read8 address := by
+private theorem measure_frame_class_memory {inst : Arm64.Instr} (allowed : measureFrameClass inst = true)
+    (base : Addr) (s : Arm64.State) :
+    let memory := ((program base).evalInst inst s).mem
+    memory = s.mem ∨ ∃ start value, memory = s.mem.write64 start value ∧
+      ∀ lane, lane < 8 → start + BitVec.ofNat 64 lane ∈ (observation inst s).writes := by
   cases inst <;> simp only [measureFrameClass, Bool.false_eq_true, Bool.and_eq_true] at allowed
   case ldr w size signed dest mode =>
+    left
     simp only [Arm64.Program.evalInst, Arm64.execInstWithSvc, Arm64.execLdr, mode_noWriteback s allowed.2]
     split
     · rfl
     · split <;> simp
   case ldp w signed first second mode =>
+    left
     cases signed <;> cases w <;>
       simp only [Arm64.Program.evalInst, Arm64.execInstWithSvc, Arm64.execLdp, mode_noWriteback s allowed.2,
         Bool.false_eq_true, if_false, if_true] <;>
@@ -166,27 +167,66 @@ theorem measure_frame_class_unwritten {inst : Arm64.Instr} (allowed : measureFra
     subst size
     simp only [Arm64.Program.evalInst, Arm64.execInstWithSvc, Arm64.execStr, mode_noWriteback s safeMode]
     split
-    · rfl
+    · exact .inl rfl
     · split
-      · rfl
-      · apply read8_write64_outside_ne
-        intro lane same
-        apply unwritten
-        change address ∈ (List.range 8).map (fun k =>
-          (Arm64.evalAddrMode s mode).1 + BitVec.ofNat 64 k)
-        exact List.mem_map.mpr ⟨lane.val, List.mem_range.mpr lane.isLt, same.symm⟩
-  case b => rfl
-  case ret => rfl
+      · exact .inl rfl
+      · right
+        refine ⟨(Arm64.evalAddrMode s mode).1, s.readReg64 src, rfl, ?_⟩
+        intro lane fits
+        change _ ∈ (List.range 8).map (fun k => (Arm64.evalAddrMode s mode).1 + BitVec.ofNat 64 k)
+        exact List.mem_map.mpr ⟨lane, List.mem_range.mpr fits, rfl⟩
+  case b => exact .inl rfl
+  case ret => exact .inl rfl
   case bCond =>
+    left
     simp only [Arm64.Program.evalInst, Arm64.execInstWithSvc]
     split <;> rfl
   case cbz =>
+    left
     simp only [Arm64.Program.evalInst, Arm64.execInstWithSvc]
     split <;> split <;> rfl
   all_goals
+    left
     simp [Arm64.Program.evalInst, Arm64.execInstWithSvc, Arm64.evalAddSub, Arm64.execAddSubImm,
       Arm64.execAddSubShift, Arm64.execLogicalShift, Arm64.execCondSelect, Arm64.execMoveWide,
       Arm64.execDataProc1]
     try (split <;> simp)
+
+/-- Each measure retirement preserves the memory cells absent from its observed writes. -/
+theorem measure_frame_class_unwritten_cell {inst : Arm64.Instr} (allowed : measureFrameClass inst = true)
+    (base : Addr) (s : Arm64.State) (address : Addr)
+    (unwritten : address ∉ (observation inst s).writes) :
+    ((program base).evalInst inst s).mem.cells address = s.mem.cells address := by
+  rcases measure_frame_class_memory allowed base s with mem | ⟨start, value, stored, lanes⟩
+  · rw [mem]
+  · rw [stored]
+    apply write64_cells_outside
+    by_contra! near
+    apply unwritten
+    let lane := (address - start).toNat
+    have canonical : start + BitVec.ofNat 64 lane = address := by
+      rw [show BitVec.ofNat 64 lane = address - start by
+          simpa only [BitVec.setWidth_eq] using BitVec.ofNat_toNat 64 (address - start),
+        BitVec.add_comm, BitVec.sub_add_cancel]
+    exact canonical ▸ lanes lane near
+
+/-- Each measure retirement retains the previous state's read permissions. -/
+theorem measure_frame_class_readable {inst : Arm64.Instr} (allowed : measureFrameClass inst = true)
+    (base : Addr) (s : Arm64.State) (address : Addr) (count : Nat)
+    (readable : s.mem.canRead address count = true) :
+    ((program base).evalInst inst s).mem.canRead address count = true := by
+  rcases measure_frame_class_memory allowed base s with mem | ⟨start, value, stored, lanes⟩
+  · rw [mem]
+    exact readable
+  · rw [stored]
+    exact canRead_write64 _ _ _ _ _ readable
+
+/-- In particular, every byte outside the instruction's observed stores survives. -/
+theorem measure_frame_class_unwritten {inst : Arm64.Instr} (allowed : measureFrameClass inst = true)
+    (base : Addr) (s : Arm64.State) (address : Addr)
+    (unwritten : address ∉ (observation inst s).writes) :
+    ((program base).evalInst inst s).mem.read8 address = s.mem.read8 address := by
+  simp only [Arm64.Memory.read8, measure_frame_class_unwritten_cell allowed base s address unwritten]
+
 
 end Rlp.ARM64
