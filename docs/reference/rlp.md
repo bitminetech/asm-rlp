@@ -108,6 +108,7 @@ rlp_decode(encoded, items) -> status
 
 - `equal` covers decode status and pre-order records for all wire inputs and output capacities and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). Expected statements by ISA: [x86-64](../../lean/Proofs/RlpProofs/X86_64/Expected.lean#L5), [ARM64](../../lean/Proofs/RlpProofs/ARM64/Expected.lean#L5), [RISC-V](../../lean/Proofs/RlpProofs/RISCV64/Expected.lean#L5).
 - The ARM64 proof follows every wire input to its return. It checks that each parent-link read follows a write to that record, the trace stays inside the linked decoder, and writes on failure stay in the available record slots. The ARM64 receipt checks the linked Linux, Windows and macOS builds. [ARM64 proof](../../lean/Proofs/RlpProofs/ARM64/DecodeEqual.lean) · [Decoder memory-access proof](../../lean/Proofs/RlpProofs/ARM64/DecodeScanAccess.lean)
+- The Linux RV64 proof follows the linked decoder through Sail fetch, decode and retirement. For every admitted input and output capacity it proves the returned status, the table writes on success and failure, and the full instruction and memory-access trace under preserving schedules. [RISC-V proof](../../lean/Proofs/RlpProofs/RISCV64/DecodeEqual.lean) · [RISC-V access checks](../../lean/Proofs/RlpProofs/RISCV64/DecodeCheckedTrace.lean)
 
 ## Function `rlp_encode_size`
 
