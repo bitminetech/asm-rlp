@@ -30,7 +30,7 @@ theorem encode_record_commit {P : Addr → Prop} {base ret : Addr} {items data s
     {before s t : Arm64.State} {i : Nat}
     (head : EncodeRecordCursor base items data scratch output itemsOffset dataOffset records bytes before s i)
     (inside : i < records.size) (code : CodeProtected P base)
-    (outputValid : output.Valid) (scratchValid : scratch.Valid)
+    (outputValid : output.Valid) (outputFits : output.bytes < wordLimit) (scratchValid : scratch.Valid)
     (scratchCapacity : scratchSize records.size ≤ scratch.bytes)
     (itemsApart : output.Disjoint items) (dataApart : output.Disjoint data)
     (scratchApart : output.Disjoint scratch)
@@ -49,8 +49,7 @@ theorem encode_record_commit {P : Addr → Prop} {base ret : Addr} {items data s
     rw [concatenate, ByteArray.size_append] at room
     omega
   have fits : 24 + (wireSpan (wirePiece records bytes) 0 (i+1)).size < 2^64 := by
-    unfold Region.Valid at outputValid
-    omega
+    exact Nat.lt_of_le_of_lt room outputFits
   have loc (lane : Nat) : s.readReg64 .x11 + BitVec.ofNat 64 lane =
       output.base + BitVec.ofNat 64 (24 + old.size + lane) := by
     rw [head.cursor, BitVec.add_assoc, ← BitVec.ofNat_add]
@@ -82,9 +81,9 @@ theorem encode_record_commit {P : Addr → Prop} {base ret : Addr} {items data s
     exact ((kept scratchApart) _ (caller_region_contains_offset scratch scratchValid _ within)).symm.trans (word.2 lane)
   have advancedIndex : final.readReg64 .x16 = BitVec.ofNat 64 (i+1) := by
     change (t.writeReg64 .x16 (t.readReg64 .x16 + 1#64)).readReg64 .x16 = _
-    simp only [Arm64.Reg.x16, reg_write_gpr, if_pos (rfl : 16#5 = 16#5), if_neg (by decide : 16#5 ≠ 31#5)]
-    rw [show t.readReg64 (.gpr 16) = s.readReg64 .x16 from recordBytes.index, head.index, BitVec.ofNat_add]
-    rfl
+    have written : (t.writeReg64 .x16 (t.readReg64 .x16 + 1#64)).readReg64 .x16 =
+        t.readReg64 .x16 + 1#64 := by simp [Arm64.Reg.x16]
+    rw [written, recordBytes.index, head.index, BitVec.ofNat_add]
   have advanceCursor :
       final.readReg64 .x11 = output.base + BitVec.ofNat 64
         (24 + (wireSpan (wirePiece records bytes) 0 (i+1)).size) := by

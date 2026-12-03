@@ -27,6 +27,12 @@ theorem encodeFramePushed_facts (s : Arm64.State) :
       (encodeFramePushed s).mem = encodeInitialFrame s ∧ (encodeFramePushed s).status = s.status :=
   pushWith_facts s (encodeInitialFrame s) (encodeStack s)
 
+theorem encodeFramePushed_registers (s : Arm64.State) :
+    (encodeFramePushed s).regs = s.regs ∧ (encodeFramePushed s).vregs = s.vregs := by
+  have unchanged (q : Arm64.State) (m : Arm64.Memory) (sp : Addr) :
+      (pushWith q m sp).regs = q.regs ∧ (pushWith q m sp).vregs = q.vregs := ⟨rfl, rfl⟩
+  exact unchanged _ _ _
+
 theorem encodeFramePushed_writable (s : Arm64.State) (addr : Addr) (n : Nat) :
     (encodeFramePushed s).mem.canWrite addr n = s.mem.canWrite addr n := by
   rw [(encodeFramePushed_facts s).2.2.1]

@@ -10,11 +10,11 @@ theorem encode_short_list_write {P : Addr → Prop} {base ret : Addr} {s : Arm64
     (pc : s.pc = base + 0x4ac#64) (mapped : (program base).CodeLoaded s.mem)
     (running : s.status = .Running) (code : CodeProtected P base)
     (write : s.mem.canWrite (s.readReg64 .x11) 1 = true) (owns : P (s.readReg64 .x11)) :
-    let prefix := UInt8.ofNat (payload + 1 + 0xbf)
+    let headerByte := UInt8.ofNat (payload + 1 + 0xbf)
     ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length = 3 ∧
       after.pc = base + 0x4fc#64 ∧ (program base).CodeLoaded after.mem ∧ after.status = .Running ∧
       after.readReg64 .x11 = s.readReg64 .x11 + 1#64 ∧
-      ByteDelta s.mem after.mem (s.readReg64 .x11) ⟨#[prefix]⟩ := by
+      ByteDelta s.mem after.mem (s.readReg64 .x11) ⟨#[headerByte]⟩ := by
   let value := s.readReg64 .x4 + 0xbf#64
   let byte := value.truncate 8
   let formed := (s.writeReg64 .x5 value).advancePC

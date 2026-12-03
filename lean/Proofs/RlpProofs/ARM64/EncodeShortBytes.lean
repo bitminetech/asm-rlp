@@ -34,7 +34,13 @@ theorem encode_short_bytes_enter_copy {P : Addr → Prop} {base ret : Addr} {s :
       let next := ((q.setMem m).writeReg64 .x11 cursor).setPC (base + 0x474#64)
       next.mem = m ∧ next.status = q.status ∧ next.readReg64 .x11 = cursor ∧
       next.readReg64 .x4 = q.readReg64 .x4 ∧ next.readReg64 .x3 = q.readReg64 .x3 := by
-    simp [Arm64.State.setMem, Arm64.State.setPC, Arm64.Reg.x11, Arm64.Reg.x4, Arm64.Reg.x3] <;> rfl
+    refine ⟨rfl, rfl, ?_, ?_, ?_⟩
+    · change ((q.setMem m).writeReg64 .x11 cursor).readReg64 .x11 = _
+      simp [Arm64.Reg.x11]
+    · change ((q.setMem m).writeReg64 .x11 cursor).readReg64 .x4 = _
+      simp [Arm64.Reg.x11, Arm64.Reg.x4]
+    · change ((q.setMem m).writeReg64 .x11 cursor).readReg64 .x3 = _
+      simp [Arm64.Reg.x11, Arm64.Reg.x3]
   have frame := projected formed (s.mem.write8 addr byte) (addr + 1#64)
   obtain ⟨memory, live, newCursor, oldLength, oldSource⟩ := frame
   have correctPrefix : byte = (UInt8.ofNat (len+0x80)).toBitVec := by

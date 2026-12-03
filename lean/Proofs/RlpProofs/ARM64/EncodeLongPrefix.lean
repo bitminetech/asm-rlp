@@ -28,15 +28,15 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
     (write : ∀ i, i < 1 + byteLength payload → s.mem.canWrite (s.readReg64 .x11 + BitVec.ofNat 64 i) 1 = true)
     (owned : ∀ i, i < 1 + byteLength payload → P (s.readReg64 .x11 + BitVec.ofNat 64 i)) :
     let count := byteLength payload
-    let prefix := UInt8.ofNat (site.kind.offset + 55 + count)
-    let expected : ByteArray := ⟨#[prefix]⟩ ++ bigEndian payload
+    let headerByte := UInt8.ofNat (site.kind.offset + 55 + count)
+    let expected : ByteArray := ⟨#[headerByte]⟩ ++ bigEndian payload
     ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length = 3 + 4*count ∧
       after.pc = base + BitVec.ofNat 64 (site.head + 16) ∧
       after.status = .Running ∧ (program base).CodeLoaded after.mem ∧
       after.readReg64 .x11 = s.readReg64 .x11 + BitVec.ofNat 64 (1+count) ∧
       ByteDelta s.mem after.mem (s.readReg64 .x11) expected := by
   let count := byteLength payload
-  let prefix := UInt8.ofNat (site.kind.offset + 55 + count)
+  let headerByte := UInt8.ofNat (site.kind.offset + 55 + count)
   let addr := s.readReg64 .x11
   let raw := s.readReg64 (.gpr site.prefixSite.source) + site.prefixSite.bias.zeroExtend 64
   let formed := (s.writeReg64 (.gpr site.prefixSite.dest) raw).advancePC
@@ -99,16 +99,16 @@ theorem EncodeLengthSite.long_prefix (site : EncodeLengthSite)
     endSIMD, endRegs, exactDigit, untouched⟩ :=
     site.emit_digits (s := initialized) (ret := ret) positive bounded countSet digitPC prefixMapped
       (active.trans running) code canDigit ownDigit
-  have byte : raw.truncate 8 = prefix.toBitVec := by
+  have byte : raw.truncate 8 = headerByte.toBitVec := by
     have widthReg : s.readReg64 (.gpr site.prefixSite.source) = BitVec.ofNat 64 count := by
       cases site <;> exact width
     cases site <;> apply BitVec.eq_of_toNat_eq <;>
-      simp [raw, prefix, widthReg, EncodeLengthSite.prefixSite, EncodePrefixSite.bias, EncodeLengthSite.kind,
+      simp [raw, headerByte, widthReg, EncodeLengthSite.prefixSite, EncodePrefixSite.bias, EncodeLengthSite.kind,
         PayloadKind.offset, BitVec.toNat_add, Nat.mod_eq_of_lt (show count < 2^64 by omega),
         Nat.mod_eq_of_lt (show count + 183 < 2^64 by omega),
         Nat.mod_eq_of_lt (show count + 247 < 2^64 by omega), BitVec.truncate_eq_setWidth,
         UInt8.toBitVec, UInt8.ofNat, Nat.add_comm]
-  have firstByte : ByteDelta s.mem initialized.mem addr ⟨#[prefix]⟩ := by
+  have firstByte : ByteDelta s.mem initialized.mem addr ⟨#[headerByte]⟩ := by
     have same : initialized.mem = stored.mem := rfl
     rw [same, changed, byte]
     exact ByteDelta.byte _ _ _
