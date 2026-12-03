@@ -12,6 +12,7 @@ def encodeFramePushed (s : Arm64.State) : Arm64.State :=
 
 private def encodePush : Arm64.Instr := .stp .W64 .x29 .x30 (.PreIndex .sp (-48#64))
 
+set_option maxRecDepth 8192 in
 /-- This is encode's 48-byte frame, entered by the fetched pre-index store.
 Both saved registers go to the new frame before the stack cursor advances. -/
 theorem encode_push_frame {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}

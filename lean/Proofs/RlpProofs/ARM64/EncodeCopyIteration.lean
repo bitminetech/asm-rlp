@@ -70,18 +70,26 @@ theorem EncodeCopyWidth.copy_iteration (kind : EncodeCopyWidth)
       (s.mem.readSized kind.size false (s.readReg64 .x3)) := by
     exact pairMem
   have sourceNext : after.readReg64 .x3 = src.base + BitVec.ofNat 64 (sourceOffset + k) := by
-    change reduced.readReg64 .x3 = _
-    simp [reduced, Arm64.Reg.x3, Arm64.Reg.x4, pairSource, loans.sourceArg,
-      EncodeCopyWidth.stride, k, BitVec.ofNat_add, BitVec.add_assoc]
+    have same : after.readReg64 .x3 = pair.readReg64 .x3 := by
+      change reduced.readReg64 .x3 = _
+      simp [reduced, Arm64.Reg.x3, Arm64.Reg.x4]
+    change pair.readReg64 .x3 = _ at pairSource
+    rw [same, pairSource, loans.sourceArg, BitVec.ofNat_add, BitVec.add_assoc]
+    rfl
   have destNext : after.readReg64 .x11 = dst.base + BitVec.ofNat 64 (destOffset + k) := by
-    change reduced.readReg64 .x11 = _
-    simp [reduced, Arm64.Reg.x11, Arm64.Reg.x4, pairDest, loans.destArg,
-      EncodeCopyWidth.stride, k, BitVec.ofNat_add, BitVec.add_assoc]
+    have same : after.readReg64 .x11 = pair.readReg64 .x11 := by
+      change reduced.readReg64 .x11 = _
+      simp [reduced, Arm64.Reg.x11, Arm64.Reg.x4]
+    change pair.readReg64 .x11 = _ at pairDest
+    rw [same, pairDest, loans.destArg, BitVec.ofNat_add, BitVec.add_assoc]
+    rfl
   have countNext : after.readReg64 .x4 = BitVec.ofNat 64 (remaining - k) := by
     change reduced.readReg64 .x4 = _
     have imm : kind.counterDelta.zeroExtend 64 = BitVec.ofNat 64 k := by cases kind <;> rfl
-    simp only [reduced, Arm64.Reg.x4, reg_write_gpr, decide_true, if_pos]
-    rw [pairCountReg, loans.counter, imm, BitVec.ofNat_sub_ofNat_of_le _ _ (by have := loans.countFits; omega) eligible]
+    have value : reduced.readReg64 .x4 = pair.readReg64 .x4 - kind.counterDelta.zeroExtend 64 := by
+      simp [reduced, Arm64.Reg.x4]
+    change pair.readReg64 .x4 = _ at pairCountReg
+    rw [value, pairCountReg, loans.counter, imm, BitVec.ofNat_sub_ofNat_of_le _ _ (by have := loans.countFits; omega) eligible]
   have keep : CopyLoan P src dst (sourceOffset + k) (destOffset + k) (remaining - k) after := by
     refine ⟨loans.validSource, loans.validDestination, loans.separate, ?_, ?_, by have := loans.countFits; omega,
       sourceNext, destNext, countNext, ?_, ?_, loans.sourceLoan, loans.destLoan⟩

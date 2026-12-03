@@ -321,7 +321,9 @@ theorem encode_size_scheduled_result
     rw [finalOwned addr (outputOwned addr inside), finalMem, memory]
     change (encodeSizeResultMemory measured.mem output.base result).read8 addr = _
     rw [rejected, encodeSizeResultMemory]
-    exact (by simp only [Arm64.Memory.read8, same] : measured.mem.read8 addr = callee.mem.read8 addr).trans unchanged
+    have unchangedByLeaf : measured.mem.read8 addr = (encodeSizeLinkedState p.code.base state).mem.read8 addr := by
+      simp only [Arm64.Memory.read8, same]
+    exact unchangedByLeaf.trans unchanged
   have readonlyFrame (r : Region) (member : r ∈ p.code :: call.inputs) (addr : Addr) (inside : r.Contains addr) :
       final.mem.read8 addr = state.mem.read8 addr := by
     have owned : P addr := by
