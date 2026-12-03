@@ -114,7 +114,7 @@ private theorem before_jal_memory (s : CPU) :
   rw [BitVec.sub_eq_add_neg]
   apply same_fold
   intro m slot seen
-  rw [same slot seen]
+  rw [same slot seen] <;> rfl
 
 private theorem moved_args (s : CPU) {r : Reg} (nz : r ≠ 0) :
     (moves.foldl moveArgument s).reg r =
@@ -143,18 +143,17 @@ private theorem before_jal_reg (s : CPU) {r : Reg} (nz : r ≠ 0) :
     reserve_other _ (show (10 : Reg) ≠ 0 by decide) (by decide),
     BitVec.sub_eq_add_neg]
 
-private theorem jal_reg (s : CPU) (r : Reg) :
-    (Crypto.HMACSHA256.RISCV64.Op.step (.jal 1 (-0x114#64)) s).reg r =
-      (s.put 1 (s.pc + 4#64)).reg r := rfl
+private theorem jal_reg (s : CPU) (d r : Reg) (relative : Addr) :
+    (Crypto.HMACSHA256.RISCV64.Op.step (.jal d relative) s).reg r =
+      (s.put d (s.pc + 4#64)).reg r := rfl
 
-private theorem jal_pc (s : CPU) :
-    (Crypto.HMACSHA256.RISCV64.Op.step (.jal 1 (-0x114#64)) s).pc =
-      s.pc + (-0x114#64) := rfl
+private theorem jal_pc (s : CPU) (d : Reg) (relative : Addr) :
+    (Crypto.HMACSHA256.RISCV64.Op.step (.jal d relative) s).pc = s.pc + relative := rfl
 
-private theorem jal_mem (s : CPU) :
-    (Crypto.HMACSHA256.RISCV64.Op.step (.jal 1 (-0x114#64)) s).mem = s.mem := rfl
+private theorem jal_mem (s : CPU) (d : Reg) (relative : Addr) :
+    (Crypto.HMACSHA256.RISCV64.Op.step (.jal d relative) s).mem = s.mem := rfl
 
-set_option maxRecDepth 4096 in
+set_option maxRecDepth 32768 in
 set_option maxHeartbeats 450000 in
 theorem encode_frame_enter_effect (s : CPU) {base : Addr}
     (pc : s.pc = Routine.encode.address base) :
