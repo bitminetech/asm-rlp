@@ -71,7 +71,9 @@ theorem encode_list_test_effect (s : CPU) {candidate guess : Nat}
     all_goals simp [CPU.advance, CPU.reg, CPU.put, eq, raw28, raw7, BitVec.add_assoc]
   · have ne := fun h => complete (test'.mp h)
     simp [Crypto.RISCV64.Branch.taken, input, width, shifted, complete, BitVec.add_assoc]
-    all_goals simp [CPU.advance, CPU.reg, CPU.put, ne, raw28, raw7, BitVec.add_assoc]
+    all_goals simp [CPU.advance, CPU.reg, CPU.put, raw28, raw7, BitVec.add_assoc]
+    all_goals simp only [if_neg ne]
+    all_goals simp [raw28, raw7, BitVec.add_assoc]
 
 theorem encode_list_increment_effect (s : CPU) {guess : Nat}
     (width : s.reg 7#5 = BitVec.ofNat 64 guess) :

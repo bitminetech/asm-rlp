@@ -251,6 +251,7 @@ rlp_encode(items, data, scratch, encoded) -> status
 ### Proofs
 
 - `equal` covers status and canonical wire bytes and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). Expected statements by ISA: [x86-64](../../lean/Proofs/RlpProofs/X86_64/Expected.lean#L8), [ARM64](../../lean/Proofs/RlpProofs/ARM64/Expected.lean#L8), [RISC-V](../../lean/Proofs/RlpProofs/RISCV64/Expected.lean#L8).
+- On x86-64, the native proof covers the linked measurement call, each record and header emitted, refusal paths and the return to the caller. It checks initialized reads, stack restoration, the instruction bound and public trace equality under every permitted schedule. [x86-64 encoder proof](../../lean/Proofs/RlpProofs/X86_64/EncodeEqual.lean)
 - A shared theorem shows that visiting the records in order emits exactly the pinned EthLib tree encoding. It covers the single-byte exception, list prefixes, and the output cursor after every complete record. [Forward encoding theorem](../../lean/Proofs/RlpProofs/EncodeStream.lean)
 
 ## Function `rlp_measure`

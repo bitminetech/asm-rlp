@@ -37,6 +37,12 @@ private theorem slot_gap (base : Addr) (offset other lane : Nat)
     Nat.mod_eq_of_lt (show other + i < 2^64 by omega)] at numeric
   omega
 
+theorem encoder_small_word_slots (base : Addr) (offset other lane : Nat)
+    (inside : lane < 8) (left : offset < 48) (right : other < 48)
+    (gap : offset + 8 ≤ other ∨ other + 8 ≤ offset) :
+    8 ≤ ((base + BitVec.ofNat 64 (offset + lane)) - (base + BitVec.ofNat 64 other)).toNat :=
+  slot_gap base offset other lane inside left right gap
+
 private theorem saved_slot_bound (slot : SavedSlot) (inside : slot ∈ encodeSavedSlots) :
     slot.2.toNat + 8 ≤ 48 := by
   have checked : encodeSavedSlots.all (fun x => decide (x.2.toNat + 8 ≤ 48)) = true := by decide

@@ -42,7 +42,7 @@ jobs:
       - name: Elaborate the selected proof modules
         run: |
           set -o pipefail
-          lake build RlpProofs.RISCV64.EncodeResult RlpProofs.RISCV64.EncodeTraversal RlpProofs.RISCV64.EncodeMeasured RlpProofs.RISCV64.EncodeFrameExitEffect RlpProofs.RISCV64.EncodeBodySites RlpProofs.RISCV64.EncodeListWidthEffects 2>&1 | tee "$RUNNER_TEMP/proof-build.log"
+          lake build RlpProofs.RISCV64.EncodeNative RlpProofs.RISCV64.EncodeLongFromChoice RlpProofs.RISCV64.EncodeOutputLayout RlpProofs.RISCV64.EncodeMeasuredWords RlpProofs.RISCV64.EncodeResult 2>&1 | tee "$RUNNER_TEMP/proof-build.log"
       - name: Save compiled dependencies
         if: always() && !cancelled()
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809

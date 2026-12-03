@@ -29,6 +29,7 @@ structure EncodeMeasured (p : Placement) (initial : CPU) (items data scratch out
   entered : CPU
   computed : CPU
   rows : List (CPU × Op)
+  enteredAt : entered.pc = Routine.measure.address p.code.base
   enterPath : ControlPath .encode p.code.base initial (positionRows initial encodeFrameEnter) entered
   measurePath : ControlPath .measure p.code.base entered rows computed
   used : rows.length ≤ 2048 * (1 + rs.size) - 32
@@ -92,7 +93,7 @@ theorem encode_measured_prefix {p : Placement} {auth : Authority} {s : State}
     intro lane small
     exact stackKept _ (by simpa only [BitVec.ofNat_toNat, BitVec.setWidth_eq] using
       (stack_slot_byte p place.2.1 fit small))
-  have agrees (r : Region) (stackDisjoint : p.stack.Disjoint r) (scratchDisjoint : scratch.Disjoint r) :
+  have regionMatches (r : Region) (stackDisjoint : p.stack.Disjoint r) (scratchDisjoint : scratch.Disjoint r) :
       RegionAgrees r s.cpu.mem.read8 done.mem.read8 := by
     intro a inside
     apply read8_of_cell
@@ -100,20 +101,35 @@ theorem encode_measured_prefix {p : Placement} {auth : Authority} {s : State}
       (fun written => scratchDisjoint a ⟨encode_written_scratch_byte aw written,inside⟩)).symm
   have borrowInputs (r : Region) (member : r ∈ [items,data]) :
       RegionAgrees r s.cpu.mem.read8 done.mem.read8 :=
-    agrees r (regions.2 p.stack List.mem_cons_self r (by simpa only [Call.inputs] using member))
-      (regions.2 scratch (by simp [Call.mutableRegions]) r (by simpa only [Call.inputs] using member))
-  have po := agrees out (stackPair out (by simp [Call.mutableRegions]))
+    regionMatches r (regions.2 p.stack List.mem_cons_self r (List.mem_cons_of_mem _ member))
+      (regions.2 scratch (by simp [Call.mutableRegions]) r (List.mem_cons_of_mem _ member))
+  have po := regionMatches out (stackPair out (by simp [Call.mutableRegions]))
     (scratchPair out (by simp [Call.mutableRegions]))
-  refine ⟨{ entered := start, computed := done, rows,
-    enterPath := encode_frame_enter_control s.cpu entry.pc, measurePath := path, used,
-    authorized := measure_authorized_to_encode allowed, history := fun _ =>
-      measure_history_to_encode (fun {_} absent => False.elim (List.not_mem_nil absent)) history,
-    observed := events, continued := back, status, words, sp := (keep _ (by decide)).trans sp,
-    itemsPtr := (keep _ (by decide)).trans si, dataPtr := (keep _ (by decide)).trans sd,
-    scratchPtr := (keep _ (by decide)).trans ss, outPtr := (keep _ (by decide)).trans so,
-    stackFrame := stackKept, callerFrame := frame, stackWords := slotKept,
-    itemsAt := valid.1.1.transport (borrowInputs items (by simp)),
-    dataAt := valid.1.2.1.transport (borrowInputs data (by simp)),
+  refine ⟨{
+    entered := start
+    computed := done
+    rows := rows
+    enteredAt := (encode_frame_enter_effect s.cpu entry.pc).1
+    enterPath := encode_frame_enter_control s.cpu entry.pc
+    measurePath := path
+    used := used
+    authorized := measure_authorized_to_encode allowed
+    history := fun _ =>
+      measure_history_to_encode (fun {_} absent => False.elim (List.not_mem_nil absent)) history
+    observed := events
+    continued := back
+    status := status
+    words := words
+    sp := (keep _ (by decide)).trans sp
+    itemsPtr := (keep _ (by decide)).trans si
+    dataPtr := (keep _ (by decide)).trans sd
+    scratchPtr := (keep _ (by decide)).trans ss
+    outPtr := (keep _ (by decide)).trans so
+    stackFrame := stackKept
+    callerFrame := frame
+    stackWords := slotKept
+    itemsAt := valid.1.1.transport (borrowInputs items (by simp))
+    dataAt := valid.1.2.1.transport (borrowInputs data (by simp))
     outputAt := valid.2.transport po }⟩
 
 #print axioms encode_measured_prefix

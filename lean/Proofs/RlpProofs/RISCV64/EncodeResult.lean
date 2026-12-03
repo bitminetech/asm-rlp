@@ -40,7 +40,7 @@ theorem encode_result_from_admission {rs : Array Record} {bytes : ByteArray}
   have rootFits : 24 + subtreeLength rs bytes 0 < wordLimit := by omega
   by_cases missing : capacity < 24 + subtreeLength rs bytes 0
   · simp [rlp_encode, size, Nat.not_le_of_gt rootFits, encodeCapacityError, overflow, missing,
-      bind, Except.bind, throw, Except.throw, MonadExceptOf.throw]
+      bind, Except.bind, throw, MonadExceptOf.throw]
   · simpa only [encodeCapacityError, if_neg overflow, if_neg missing] using
       (encode_stream wellFormed scratch capacity space rootFits (Nat.le_of_not_gt missing)).1
 

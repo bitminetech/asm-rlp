@@ -70,6 +70,29 @@ private theorem capacity_sub_preserves (s : CPU) (r : Reg) (other : r ≠ 6#5) :
   have form : applySites s encodeCheckPayloadCapacity = tail.step next := rfl
   exact (congrArg (fun st : CPU => st.reg r) form).trans (branch.trans still)
 
+def encodeAdmissionTrace (s : CPU) (root capacity : Nat) : List (CPU × Op) :=
+  let initial := [(s,encodeNestedGuard)]
+  let next := encodeNestedGuard.step s
+  let tested := applySites next encodeRootCheck
+  let checks := initial ++ positionRows next encodeRootCheck
+  if wordLimit ≤ root + 24 then checks ++ [(tested,encodeOverflowStatus)]
+  else
+    let next := applySites tested encodeReadCapacity
+    let caps := checks ++ positionRows tested encodeReadCapacity
+    if capacity < 24 then caps ++ [(next,encodeShortStatus),(encodeShortStatus.step next,encodeShortJoin)]
+    else
+      let checked := applySites next encodeCheckPayloadCapacity
+      let passed := caps ++ positionRows next encodeCheckPayloadCapacity
+      if capacity < root + 24 then
+        passed ++ [(checked,encodeShortStatus),(encodeShortStatus.step checked,encodeShortJoin)]
+      else passed
+
+private theorem encoder_rows_length (s : CPU) (sites : List (Nat × Op)) :
+    (positionRows s sites).length = sites.length := by
+  induction sites generalizing s with
+  | nil => rfl
+  | cons head tail ih => simp only [positionRows, List.length_cons, ih]
+
 set_option maxHeartbeats 750000 in
 /-- Architectural overflow and output-capacity checks after a successful
 measurement. All three paths precede the linked stores to the output header. -/
@@ -77,7 +100,8 @@ theorem encode_admission_control (s : CPU) {base : Addr} {root capacity : Nat}
     (pc : s.pc = Routine.encode.address base + 0x18#64) (ok : s.reg 10#5 = 0#64)
     (rootWord : WordAt s.mem.read8 (s.reg 19#5) 8 root)
     (available : WordAt s.mem.read8 (s.reg 20#5) 0 capacity) :
-    ∃ rows out, ControlPath .encode base s rows out ∧ rows.length ≤ 11 ∧ out.mem = s.mem ∧
+    let rows := encodeAdmissionTrace s root capacity
+    ∃ out, ControlPath .encode base s rows out ∧ rows.length ≤ 11 ∧ out.mem = s.mem ∧
       (match encodeCapacityError root capacity with
        | some err => out.pc = Routine.encode.address base + 0x146#64 ∧
            out.reg 10#5 = BitVec.ofNat 64 err.code
@@ -105,8 +129,9 @@ theorem encode_admission_control (s : CPU) {base : Addr} {root capacity : Nat}
       change (applySites next encodeRootCheck).pc = _
       rw [testedPC, if_pos wrap, nextPC, BitVec.add_assoc] <;> rfl
     obtain ⟨closed, finalPC, finalStatus, finalMem⟩ := admission_status_overflow tested over
-    refine ⟨_, _, first.append closed, ?_, finalMem.trans source, ?_⟩
-    · simp only [List.length_append, List.length_singleton, testLen]
+    simp only [encodeAdmissionTrace, if_pos wrap]
+    refine ⟨_, first.append closed, ?_, finalMem.trans source, ?_⟩
+    · simp only [List.length_append, List.length_singleton, encoder_rows_length]
       decide
     · simp only [encodeCapacityError, if_pos wrap]
       exact ⟨finalPC, finalStatus⟩
@@ -129,8 +154,9 @@ theorem encode_admission_control (s : CPU) {base : Addr} {root capacity : Nat}
       change (applySites tested encodeReadCapacity).pc = _
       rw [checkPC, if_pos tight, noWrap, BitVec.add_assoc] <;> rfl
     obtain ⟨closed, finalPC, finalStatus, finalMem⟩ := admission_status_short checked refuse
-    refine ⟨_, _, upto.append closed, ?_, finalMem.trans (checkMem.trans source), ?_⟩
-    · simp only [List.length_append, List.length_cons, List.length_nil, testLen, capLen]
+    simp only [encodeAdmissionTrace, if_neg wrap, if_pos tight]
+    refine ⟨_, upto.append closed, ?_, finalMem.trans (checkMem.trans source), ?_⟩
+    · simp only [List.length_append, List.length_cons, List.length_nil, encoder_rows_length]
       decide
     · simp only [encodeCapacityError, if_neg wrap, if_pos (show capacity < 24 + root by omega)]
       exact ⟨finalPC, finalStatus⟩
@@ -153,8 +179,9 @@ theorem encode_admission_control (s : CPU) {base : Addr} {root capacity : Nat}
       change (applySites checked encodeCheckPayloadCapacity).pc = _
       rw [donePC, if_pos missing, nextBlock, BitVec.add_assoc] <;> rfl
     obtain ⟨closed, finalPC, finalStatus, finalMem⟩ := admission_status_short done refuse
-    refine ⟨_, _, considered.append closed, ?_, finalMem.trans (doneMem.trans (checkMem.trans source)), ?_⟩
-    · simp only [List.length_append, List.length_cons, List.length_nil, testLen, capLen, checkedLen]
+    simp only [encodeAdmissionTrace, if_neg wrap, if_neg tight, if_pos (show capacity < root + 24 by omega)]
+    refine ⟨_, considered.append closed, ?_, finalMem.trans (doneMem.trans (checkMem.trans source)), ?_⟩
+    · simp only [List.length_append, List.length_cons, List.length_nil, encoder_rows_length]
       decide
     · simp only [encodeCapacityError, if_neg wrap, if_pos missing]
       exact ⟨finalPC, finalStatus⟩
@@ -163,8 +190,9 @@ theorem encode_admission_control (s : CPU) {base : Addr} {root capacity : Nat}
     rw [donePC, if_neg missing, nextBlock, BitVec.add_assoc] <;> rfl
   have fixed (r : Reg) (none : r ≠ 6#5) : done.reg r = tested.reg r :=
     (capacity_sub_preserves checked r none).trans (preserved r none)
-  refine ⟨_, done, considered, ?_, doneMem.trans (checkMem.trans source), ?_⟩
-  · simp only [List.length_append, List.length_cons, List.length_nil, testLen, capLen, checkedLen]
+  simp only [encodeAdmissionTrace, if_neg wrap, if_neg tight, if_neg (show ¬capacity < root + 24 by omega)]
+  refine ⟨done, considered, ?_, doneMem.trans (checkMem.trans source), ?_⟩
+  · simp only [List.length_append, List.length_cons, List.length_nil, encoder_rows_length]
     decide
   · simp only [encodeCapacityError, if_neg wrap, if_neg missing]
     exact ⟨proceed, (fixed _ (by decide)).trans gotRoot, (fixed _ (by decide)).trans gotOffset⟩

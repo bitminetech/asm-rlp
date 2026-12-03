@@ -17,12 +17,10 @@ theorem measure_footprint_to_encode {p : Placement} {items data scratch out : Re
     List.not_mem_nil, or_false] at member ⊢
   tauto
 
-theorem measure_authorized_to_encode {p : Placement} {items data scratch out : Region}
-    {ioff doff : Nat} {rs : Array Record} {payload : ByteArray} {rows : List (CPU × Op)}
-    (authorized : AuthorizedRows (.measure items data scratch ioff doff rs payload) p rows) :
-    AuthorizedRows (.encode items data scratch out ioff doff rs payload) p rows := by
-  intro row observed operand requested
-  have h := authorized row observed operand requested
+theorem measure_access_to_encode {p : Placement} {items data scratch out : Region}
+    {ioff doff : Nat} {rs : Array Record} {payload : ByteArray} {operand : Access}
+    (h : AccessAuthorized (.measure items data scratch ioff doff rs payload) p operand) :
+    AccessAuthorized (.encode items data scratch out ioff doff rs payload) p operand := by
   cases operand with
   | fetch => exact True.intro
   | read addr width =>
@@ -39,6 +37,12 @@ theorem measure_authorized_to_encode {p : Placement} {items data scratch out : R
     · exact Or.inl stack
     · have same : r = scratch := List.mem_singleton.mp member
       exact Or.inr ⟨r, by simp [Call.mutableRegions, same], covered⟩
+
+theorem measure_authorized_to_encode {p : Placement} {items data scratch out : Region}
+    {ioff doff : Nat} {rs : Array Record} {payload : ByteArray} {rows : List (CPU × Op)}
+    (authorized : AuthorizedRows (.measure items data scratch ioff doff rs payload) p rows) :
+    AuthorizedRows (.encode items data scratch out ioff doff rs payload) p rows :=
+  fun row observed operand requested => measure_access_to_encode (authorized row observed operand requested)
 
 theorem measure_history_to_encode {p : Placement} {items data scratch out : Region}
     {ioff doff : Nat} {rs : Array Record} {payload : ByteArray} {events : List Event}
