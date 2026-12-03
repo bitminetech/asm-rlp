@@ -65,7 +65,7 @@ theorem EncodeFrameSave.retire (save : EncodeFrameSave)
       exact covered
   have retirement := ProtectedRetirement.of_step small decoded pc mapped live (by exact live) step
     rfl (fetch_protected code (by rw [imageBytes_eq]; cases save <;> decide) pc) access
-  have keep0 := codeLoaded_writeSized (prog := program base) mapped .X64 _ _ write0
+  have keep0 := codeLoaded_writeSized (prog := program base) mapped .X64 addr (s.readReg64 save.first) write0
   have keep8 := codeLoaded_writeSized (prog := program base) keep0 .X64 (addr + 8#64)
     (s.readReg64 save.second) (by simpa only [canWrite_writeSized] using write8)
   exact ⟨.next retirement rfl (.empty _), keep8⟩

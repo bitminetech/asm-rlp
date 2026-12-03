@@ -54,7 +54,7 @@ theorem encode_push_frame {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     pushWith_running (encodeInitialFrame s) (encodeStack s) live
   have retirement := ProtectedRetirement.of_step (s := s) (t := encodeFramePushed s)
     (by decide) decoded pc mapped live active step rfl fetch access
-  have keep0 := codeLoaded_writeSized (prog := program base) mapped .X64 _ _ write0
+  have keep0 := codeLoaded_writeSized (prog := program base) mapped .X64 (encodeStack s) (s.readReg64 .x29) write0
   have keep8 := codeLoaded_writeSized (prog := program base) keep0 .X64 (encodeStack s + 8#64)
     (s.readReg64 .x30) (by simpa only [canWrite_writeSized] using write8)
   exact ⟨.next retirement rfl (.empty _), keep8⟩

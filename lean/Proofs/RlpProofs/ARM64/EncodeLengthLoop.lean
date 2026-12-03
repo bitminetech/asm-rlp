@@ -70,8 +70,9 @@ theorem EncodeLengthSite.emit_digits (site : EncodeLengthSite)
         simpa only [Nat.add_sub_cancel] using count
       have address (i : Nat) : after.readReg64 .x11 + BitVec.ofNat 64 i =
           cursor + BitVec.ofNat 64 (i+1) := by
-        rw [cursorAfter, BitVec.add_assoc, BitVec.ofNat_add, Nat.add_comm i]
-        rfl
+        rw [cursorAfter, BitVec.add_assoc, BitVec.ofNat_add]
+        change cursor + (1#64 + BitVec.ofNat 64 i) = cursor + (BitVec.ofNat 64 i + 1#64)
+        rw [BitVec.add_comm (1#64)]
       have nextWrite (i : Nat) (hi : i < n) :
           after.mem.canWrite (after.readReg64 .x11 + BitVec.ofNat 64 i) 1 = true := by
         rw [address i, memory]
@@ -108,7 +109,8 @@ theorem EncodeLengthSite.emit_digits (site : EncodeLengthSite)
           rw [actual]
           congr 1
           rw [EthLib.Base.ByteOrder.getElem_toBE below, EthLib.Base.ByteOrder.getElem_toBE inside]
-          congr 3 <;> omega
+          have exp : n - 1 - k = n+1-1-i.val := by omega
+          rw [exp]
       · intro addr outside
         exact (unchanged addr (fun k h => by rw [address]; exact outside (k+1) (by omega))).trans
           (by
