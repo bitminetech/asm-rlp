@@ -13,3 +13,8 @@ audit_rlp_axioms Rlp.ARM64.HeaderSite.execute
   Rlp.ARM64.measure_list_payload
   Rlp.ARM64.scratch_suffix_store
   Rlp.ARM64.measure_return_when_done
+  Rlp.ARM64.measure_success_of_entry
+  Rlp.ARM64.measure_serial_of_entry
+  Rlp.ARM64.DecodeExit.returns
+  Rlp.ARM64.decode_empty_scheduled
+  Rlp.ARM64.ProtectedPath.scheduled

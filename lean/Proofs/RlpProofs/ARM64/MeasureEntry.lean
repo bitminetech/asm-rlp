@@ -58,6 +58,7 @@ structure MeasureRegisters (base : Addr) (before after : Arm64.State) : Prop whe
   data : after.readReg64 .x5 =
     before.readReg64 .x1 + before.mem.read64 (before.readReg64 .x1 + 8)
   scratch : after.readReg64 .x6 = before.mem.read64 (before.readReg64 .x2)
+  scratchPtr : after.readReg64 .x2 = before.readReg64 .x2
 
 set_option maxRecDepth 16384 in
 set_option maxHeartbeats 4500000 in
@@ -103,9 +104,9 @@ theorem measure_loads {base : Addr} {state : Arm64.State}
     .step fourth <|
     .step fifth <|
     .step sixth (.refl _)
-  refine ⟨six, ⟨executed, ?_, running, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩⟩
+  refine ⟨six, ⟨executed, ?_, running, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
   · simp [six, five, four, three, two, one, addWordResult, readWordResult, pc, BitVec.add_assoc]
-  all_goals simp (config := {decide := true}) [six, five, four, three, two, one, addWordResult, readWordResult]
+  all_goals simp (config := {decide := true}) [six, five, four, three, two, one, addWordResult, readWordResult, Arm64.Reg.x2]
 
 /-- The portable caller's region grants and little-endian header layout justify
 all six instructions in the native measure preamble. -/

@@ -18,3 +18,13 @@ audit_rlp_axioms Rlp.X86_64.measurePrefix_image
   Rlp.X86_64.measure_single_byte_class
   Rlp.X86_64.measure_index_record
   Rlp.X86_64.measure_finish_add
+  Rlp.X86_64.measure_prefix_inputs
+  Rlp.X86_64.MeasureExit.returns_scheduled
+  Rlp.X86_64.measure_kind_dispatch
+  Rlp.X86_64.measure_child_test
+  Rlp.X86_64.measuredSuffix_store
+  Rlp.X86_64.measuredSuffix_finished
+  Rlp.X86_64.measure_child_sum_loaded
+  Rlp.X86_64.measure_list_setup
+  Rlp.X86_64.measure_list_record
+  Rlp.X86_64.measure_regular_leaf

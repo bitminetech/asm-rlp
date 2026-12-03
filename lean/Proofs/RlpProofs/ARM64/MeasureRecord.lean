@@ -1,4 +1,5 @@
 import RlpProofs.ARM64.MeasureEntry
+import RlpProofs.ARM64.MeasurePath
 import Proofs.ARM64.ImportedArithmetic
 
 namespace Rlp.ARM64
@@ -29,7 +30,13 @@ theorem measure_record_dispatch {base items : Addr} {state : Arm64.State}
       after.readReg64 .x6 = state.readReg64 .x6 ∧ after.readReg64 .x7 = BitVec.ofNat 64 index ∧
       after.readReg64 .x8 = items + BitVec.ofNat 64 (itemsOffset + 32 * index) ∧
       after.readReg64 .x10 = BitVec.ofNat 64 record.offset ∧
-      after.readReg64 .x30 = state.readReg64 .x30 := by
+      after.readReg64 .x30 = state.readReg64 .x30 ∧
+      (∀ {P : Addr → Prop} {ret : Addr}, CodeProtected P base →
+        (∀ lane, lane < 16 → P (items + BitVec.ofNat 64 (itemsOffset + 32 * index + lane))) →
+        ∃ trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 6 ∧
+          (∀ event ∈ trace, event.writes = []) ∧
+          (∀ event ∈ trace, ∀ address ∈ event.reads,
+            ∃ lane, lane < 16 ∧ address = items + BitVec.ofNat 64 (itemsOffset + 32 * index + lane))) := by
   let addr := items + BitVec.ofNat 64 (itemsOffset + 32 * index)
   let afterTest := state.advancePC
   let prior := (afterTest.writeReg64 .x7 (BitVec.ofNat 64 index)).advancePC
@@ -142,7 +149,67 @@ theorem measure_record_dispatch {base items : Addr} {state : Arm64.State}
       (s.setPC pc).readReg64 r = s.readReg64 r := by cases s; cases r <;> rfl
   have readFlags (r : Arm64.Reg) (s : Arm64.State) (flags : Arm64.PState) :
       (s.setPState flags).readReg64 r = s.readReg64 r := by cases s; cases r <;> rfl
-  refine ⟨after, executed, rfl, rfl, running, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨after, executed, rfl, rfl, running, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  case refine_8 =>
+    intro P ret code grant
+    let test : Arm64.Instr := .cbz .W64 false .x7 0xc0
+    let decrement : Arm64.Instr := .addSubImm .W64 .SUB .x7 .x7 1 false
+    let addressInst : Arm64.Instr := .addSubShift .W64 .ADD .x8 .x3 .x7 .LSL 5
+    let pair : Arm64.Instr := .ldp .W64 false .x9 .x10 (.Offset .x8 0)
+    let cmp : Arm64.Instr := .addSubImm .W64 .SUBS .xzr .x9 1 false
+    let branch : Arm64.Instr := .bCond .NE 0x4c
+    have pairAddress : (Arm64.evalAddrMode indexed (.Offset .x8 0)).1 = addr := by
+      simpa [Arm64.evalAddrMode] using indexedAddr
+    have protectedPair : ProtectedAccesses P pair indexed := by
+      intro access member lane fits
+      simp only [pair, dataAccesses, pairAddress, List.mem_cons, List.not_mem_nil, or_false] at member
+      rcases member with rfl | rfl
+      · have laneFits : lane < 8 := fits
+        exact (by simpa [addr, BitVec.ofNat_add, BitVec.add_assoc] using grant lane (by omega))
+      · have laneFits : lane < 8 := fits
+        have same : addr + 8#64 + BitVec.ofNat 64 lane =
+            items + BitVec.ofNat 64 (itemsOffset + 32 * index + (8 + lane)) := by
+          rw [addrOffset, BitVec.add_assoc, ← BitVec.ofNat_add, Nat.add_assoc]
+        change P (addr + 8#64 + BitVec.ofNat 64 lane)
+        rw [same]
+        exact grant (8 + lane) (by omega)
+    have c1 := ProtectedRetirement.of_step (by decide) (by decide +kernel : imageInstruction 0x270 = some test)
+      pc loaded running (by exact running) first (by rfl) (fetch_protected code (by decide) pc)
+      (by simp [test, ProtectedAccesses, dataAccesses])
+    have c2 := ProtectedRetirement.of_step (by decide) (by decide +kernel : imageInstruction 0x274 = some decrement)
+      testPC (by exact loaded) (by exact running) (by exact running) second (by rfl)
+      (fetch_protected code (by decide) testPC) (by simp [decrement, ProtectedAccesses, dataAccesses])
+    have c3 := ProtectedRetirement.of_step (by decide) (by decide +kernel : imageInstruction 0x278 = some addressInst)
+      priorPC (by exact loaded) (by exact running) (by exact running) third (by rfl)
+      (fetch_protected code (by decide) priorPC) (by simp [addressInst, ProtectedAccesses, dataAccesses])
+    have c4 := ProtectedRetirement.of_step (by decide) (by decide +kernel : imageInstruction 0x27c = some pair)
+      indexedPC (by exact loaded) (by exact running) (by exact running) fourth (by rfl)
+      (fetch_protected code (by decide) indexedPC) protectedPair
+    have c5 := ProtectedRetirement.of_step (by decide) (by decide +kernel : imageInstruction 0x280 = some cmp)
+      fetchedPC (by exact loaded) (by exact running) (by exact running) fifth (by rfl)
+      (fetch_protected code (by decide) fetchedPC) (by simp [cmp, ProtectedAccesses, dataAccesses])
+    have c6 := ProtectedRetirement.of_step (by decide) (by decide +kernel : imageInstruction 0x284 = some branch)
+      comparedPC (by exact loaded) (by exact running) (by exact running) sixth (by rfl)
+      (fetch_protected code (by decide) comparedPC) (by simp [branch, ProtectedAccesses, dataAccesses])
+    refine ⟨_, .next c1 rfl (.next c2 rfl (.next c3 rfl (.next c4 rfl
+      (.next c5 rfl (.next c6 rfl (.empty _)))))), rfl, ?_, ?_⟩
+    · intro event member
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+      rcases member with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+    · intro event member target seen
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+      rcases member with rfl | rfl | rfl | rfl | rfl | rfl
+      all_goals try exact (List.not_mem_nil seen).elim
+      simp only [observation, pair, dataAccesses, pairAddress] at seen
+      change target ∈ ((List.range 8).map (fun k => addr + BitVec.ofNat 64 k)) ++
+        ((List.range 8).map (fun k => addr + 8#64 + BitVec.ofNat 64 k)) at seen
+      rcases List.mem_append.mp seen with firstLane | secondLane
+      · obtain ⟨lane, fits, rfl⟩ := List.mem_map.mp firstLane
+        have lt := List.mem_range.mp fits
+        exact ⟨lane, by omega, by simp [addr, BitVec.ofNat_add, BitVec.add_assoc]⟩
+      · obtain ⟨lane, fits, rfl⟩ := List.mem_map.mp secondLane
+        have lt := List.mem_range.mp fits
+        exact ⟨8 + lane, by omega, by rw [addrOffset, BitVec.add_assoc, ← BitVec.ofNat_add, Nat.add_assoc]⟩
   all_goals simp (config := {decide := true}) [after, compared, fetched, indexed, prior, afterTest,
     addr, readPC, readFlags, Arm64.Reg.x3, Arm64.Reg.x5, Arm64.Reg.x6,
     Arm64.Reg.x7, Arm64.Reg.x8, Arm64.Reg.x9, Arm64.Reg.x10, Arm64.Reg.x30]

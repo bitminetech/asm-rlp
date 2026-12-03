@@ -5,18 +5,18 @@ namespace Rlp.ARM64
 
 open Crypto.ARM64.Imported
 
-private def storeLength : Arm64.Instr :=
+def storeLength : Arm64.Instr :=
   .str .X64 .x13 (.RegOffset .x6 .x7 .UXTX 3)
 
 set_option maxRecDepth 16384 in
-private theorem storeLength_decoded : imageInstruction 0x328 = some storeLength := by
+theorem storeLength_decoded : imageInstruction 0x328 = some storeLength := by
   decide +kernel
 
 set_option maxRecDepth 16384 in
-private theorem restart_decoded : imageInstruction 0x32c = some (.b (-188#64)) := by
+theorem restart_decoded : imageInstruction 0x32c = some (.b (-188#64)) := by
   decide +kernel
 
-private theorem scratch_slot {state : Arm64.State} {scratch : Addr} {index : Nat}
+theorem scratch_slot {state : Arm64.State} {scratch : Addr} {index : Nat}
     (table : state.readReg64 .x6 = scratch + 8) (position : state.readReg64 .x7 = BitVec.ofNat 64 index) :
     state.readReg64 .x6 + (state.readReg64 .x7 <<< 3) = scratch + BitVec.ofNat 64 (8 + 8 * index) := by
   rw [table, position, BitVec.shiftLeft_eq_mul_twoPow]

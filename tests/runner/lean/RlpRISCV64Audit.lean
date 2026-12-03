@@ -21,3 +21,7 @@ audit_rlp_axioms Rlp.RISCV64.Routine.certified
   Rlp.RISCV64.decode_empty_sail
   Rlp.RISCV64.measure_child_sum
   Rlp.RISCV64.measure_list_payload
+  Rlp.RISCV64.measure_reverse_result
+  Rlp.RISCV64.measure_record_value
+  Rlp.RISCV64.measure_leaf_value
+  Rlp.RISCV64.measure_list_value

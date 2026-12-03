@@ -9,3 +9,6 @@ import RlpProofs.ARM64.MeasureRecord
 import RlpProofs.ARM64.MeasureLeaf
 import RlpProofs.ARM64.MeasureList
 import RlpProofs.ARM64.MeasureScratch
+import RlpProofs.ARM64.MeasureLoopEntry
+import RlpProofs.ARM64.MeasureOverflowEntry
+import RlpProofs.ARM64.DecodeEmpty

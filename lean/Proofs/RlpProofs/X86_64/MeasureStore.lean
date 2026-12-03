@@ -21,7 +21,7 @@ theorem measure_store_slot {base : Val} {state : Cpu} {allowed : Access → Bool
     (writeGrant : allowed ⟨.write, measureSlot state, 8⟩ = true) :
     stepLoaded base allowed state =
       some (storeSlot, ⟨state.rip, state.regs.get .rsp, 4,
-        [⟨.fetch, state.rip, 4⟩, ⟨.write, measureSlot state, 8⟩]⟩,
+        [⟨.fetch, state.rip, 4⟩, ⟨.write, measureSlot state, 8⟩], []⟩,
         { state with
           rip := base + 0x349
           mem := state.mem.writeSize .q (measureSlot state) (state.regs.get .rdi) }) := by
@@ -45,8 +45,8 @@ theorem measure_store_slot {base : Val} {state : Cpu} {allowed : Access → Bool
   rw [actual, sem]
   have event : observation storeSlot 4 state =
       ⟨state.rip, state.regs.get .rsp, 4,
-        [⟨.fetch, state.rip, 4⟩, ⟨.write, measureSlot state, 8⟩]⟩ := by
-    change Event.mk _ _ _ [_, ⟨.write, slotAddress.addr state (state.rip + 4), 8⟩] = _
+        [⟨.fetch, state.rip, 4⟩, ⟨.write, measureSlot state, 8⟩], []⟩ := by
+    change Event.mk _ _ _ [_, ⟨.write, slotAddress.addr state (state.rip + 4), 8⟩] [] = _
     rw [address]
   rw [event]
 

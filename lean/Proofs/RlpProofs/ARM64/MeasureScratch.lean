@@ -63,6 +63,25 @@ theorem scratch_store_outside {memory : Arm64.Memory} {scratch : Region} {addr :
   rw [equal, BitVec.add_assoc, ← BitVec.ofNat_add] at outside
   exact outside (caller_region_contains_offset scratch valid (8 + 8 * index + lane.val) (by have := lane.isLt; omega))
 
+theorem scratch_store_header {memory : Arm64.Memory} {scratch : Region}
+    (index : Nat) (value : BitVec 64) (valid : scratch.Valid)
+    (within : 8 + 8 * index + 8 ≤ scratch.bytes) (lane : Fin 8) :
+    (memory.write64 (scratch.base + BitVec.ofNat 64 (8 + 8 * index)) value).read8
+      (scratch.base + BitVec.ofNat 64 lane.val) =
+      memory.read8 (scratch.base + BitVec.ofNat 64 lane.val) := by
+  apply read8_write64_outside_ne
+  intro writer equal
+  unfold Region.Valid at valid
+  rw [BitVec.add_assoc, ← BitVec.ofNat_add] at equal
+  have header : scratch.base.toNat + lane.val < 2 ^ 64 := by have := lane.isLt; omega
+  have slot : scratch.base.toNat + (8 + 8 * index + writer.val) < 2 ^ 64 := by
+    have := writer.isLt
+    omega
+  have impossible := congrArg BitVec.toNat equal
+  rw [addr_nat _ _ header, addr_nat _ _ slot] at impossible
+  have := lane.isLt
+  omega
+
 /-- The concrete store and backward branch extend the measured suffix and
 preserve the code image and every byte outside scratch. -/
 theorem measure_store_suffix {base : Addr} {state : Arm64.State} {scratch : Region}
@@ -79,10 +98,12 @@ theorem measure_store_suffix {base : Addr} {state : Arm64.State} {scratch : Regi
     ∃ after, Arm64.Steps (program base) state after ∧ after.pc = base + 0x270 ∧
       after.status = .Running ∧ after.sp = state.sp ∧ after.regs = state.regs ∧
       (program base).CodeLoaded after.mem ∧ ScratchSuffix after.mem scratch records data index ∧
-      ∀ addr, ¬scratch.Contains addr → after.mem.read8 addr = state.mem.read8 addr := by
+      (∀ addr, ¬scratch.Contains addr → after.mem.read8 addr = state.mem.read8 addr) ∧
+      after.mem = state.mem.write64 (scratch.base + BitVec.ofNat 64 (8 + 8 * index))
+        (BitVec.ofNat 64 (subtreeLength records data index)) := by
   obtain ⟨after, steps, next, still, stack, regs, memory, _⟩ :=
     measure_store pc loaded running table position length fits canWrite
-  refine ⟨after, steps, next, still, stack, regs, ?_, ?_, ?_⟩
+  refine ⟨after, steps, next, still, stack, regs, ?_, ?_, ?_, memory⟩
   · rw [memory]
     exact codeLoaded_writeSized loaded .X64 _ _ canWrite
   · rw [memory]

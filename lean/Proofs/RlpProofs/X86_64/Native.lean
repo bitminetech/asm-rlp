@@ -112,7 +112,7 @@ noncomputable def permits (authority : Authority) (access : Access) : Bool := by
 def Event.public (event : Event) : Rlp.Baseline.Event :=
   let trace := fun kind => (event.accesses.filter (fun access => decide (access.kind = kind))).flatMap
     Access.addresses
-  ⟨event.pc, trace .fetch, trace .read, trace .write, event.sp⟩
+  ⟨event.pc, trace .fetch, trace .read, trace .write, event.sp, event.timingInputs⟩
 
 def routine : Rlp.Baseline.Function → Routine
   | .decode => .decode

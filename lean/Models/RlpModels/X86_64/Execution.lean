@@ -101,10 +101,16 @@ structure Event where
   sp : Val
   length : Nat
   accesses : List Access
+  timingInputs : List Val := []
   deriving Repr, DecidableEq
 
 def observation (form : Form) (length : Nat) (state : Cpu) : Event :=
-  ⟨state.rip, state.regs.get .rsp, length, ⟨.fetch, state.rip, length⟩ :: form.accesses length state⟩
+  let next := state.rip + BitVec.ofNat 64 length
+  let inputs := match form with
+    | .scan size _ src => [state.readOperand size next src]
+    | .shift _ size dst .cl => [state.readOperand size next dst, state.getReg .b .rcx]
+    | _ => []
+  ⟨state.rip, state.regs.get .rsp, length, ⟨.fetch, state.rip, length⟩ :: form.accesses length state, inputs⟩
 
 /-- Guards belong to the platform. The successor CPU is computed by the
 pinned ISA semantics, and a stopped successor is rejected. -/

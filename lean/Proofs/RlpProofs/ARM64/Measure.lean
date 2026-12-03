@@ -27,7 +27,7 @@ theorem measure_insufficient_scratch
   obtain ⟨_, _, _, scratchLayout⟩ := entry.2.1
   have scratchBound : scratch.bytes < 2 ^ 64 := scratchLayout.2.2.2.1
   obtain ⟨prepared, head, _, count, _, scratchReg, bound⟩ := measure_loads_of_entry entry
-  obtain ⟨checked, comparison, memory, running, stack, regs, branch⟩ :=
+  obtain ⟨checked, comparison, memory, running, stack, regs, branch, _⟩ :=
     measure_capacity_check head.pc (head.memory.symm ▸ native.loaded) head.status bound
   have comparedShort :
       (prepared.readReg64 .x6).toNat < 8 + 8 * (prepared.readReg64 .x4).toNat := by

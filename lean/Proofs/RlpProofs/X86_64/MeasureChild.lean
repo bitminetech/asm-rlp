@@ -27,7 +27,7 @@ theorem measure_child_add_loaded {base : Val} {state : Cpu} {allowed : Access �
     {length : Nat} (word : WordAt state.mem.read (measureChildSlot state) 0 length) :
     stepLoaded base allowed state =
       some (addChild, ⟨state.rip, state.regs.get .rsp, 4,
-        [⟨.fetch, state.rip, 4⟩, ⟨.read, measureChildSlot state, 8⟩]⟩,
+        [⟨.fetch, state.rip, 4⟩, ⟨.read, measureChildSlot state, 8⟩], []⟩,
         childAccumulated base state (BitVec.ofNat 64 length)) := by
   have address (next : Val) : childWord.addr state next = measureChildSlot state := by
     simp [childWord, measureChildSlot, Ea.addr, Ea.offset, Scale.toVal]
@@ -52,8 +52,8 @@ theorem measure_child_add_loaded {base : Val} {state : Cpu} {allowed : Access �
     live grant (by rw [sem]; exact live)
   rw [actual, sem]
   have observationEq : observation addChild 4 state = ⟨state.rip, state.regs.get .rsp, 4,
-      [⟨.fetch, state.rip, 4⟩, ⟨.read, measureChildSlot state, 8⟩]⟩ := by
-    change Event.mk _ _ _ [_, ⟨.read, childWord.addr state (state.rip + 4), 8⟩] = _
+      [⟨.fetch, state.rip, 4⟩, ⟨.read, measureChildSlot state, 8⟩], []⟩ := by
+    change Event.mk _ _ _ [_, ⟨.read, childWord.addr state (state.rip + 4), 8⟩] [] = _
     rw [address]
   rw [observationEq]
 
@@ -134,5 +134,63 @@ theorem measure_child_overflow {base : Val} {state : Cpu} {allowed : Access → 
   refine ⟨out, observation branch 2 state :: tail,
     runUntilReturn_prepend step (.inl (by decide)) actual, rax, rip, sp, mem, running, ?_⟩
   simp [length]
+
+set_option maxRecDepth 10000 in
+/-- When the accumulated child sum fits a word, the loaded add and carry
+branch continue with the native partial sum in RDI. -/
+theorem measure_child_continue {base : Val} {state : Cpu} {allowed : Access → Bool}
+    {fuel tick : Nat} {length : Nat} {post : Cpu → List Event → Prop}
+    (pc : state.rip = base + 0x313) (image : ImageLoaded base state.mem)
+    (live : state.ms = none)
+    (f0 : allowed ⟨.fetch, base + 0x313, 4⟩ = true)
+    (f1 : allowed ⟨.fetch, base + 0x317, 2⟩ = true)
+    (read : allowed ⟨.read, measureChildSlot state, 8⟩ = true)
+    (word : WordAt state.mem.read (measureChildSlot state) 0 length)
+    (fits : (state.regs.get .rdi).toNat + length < 2 ^ 64)
+    (continues : ∀ next : Cpu, next.rip = base + 0x319 → next.mem = state.mem → next.ms = none →
+      (next.regs.get .rdi).toNat = (state.regs.get .rdi).toNat + length →
+      (∀ r, r ≠ .rdi → next.regs.get r = state.regs.get r) →
+      ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 2) next = some (out, tail) ∧ post out tail) :
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 2 ∧
+      runUntilReturn base allowed sequential (fuel + 2) 0 tick state = some (out, leading ++ tail) ∧ post out tail := by
+  let added := childAccumulated base state (BitVec.ofNat 64 length)
+  let branch : Form := .branch .b 0x3e
+  let proceeded : Cpu := { added with rip := base + 0x319 }
+  have noCarry : added.flags.cf = false := by
+    change (childAccumulated base state (BitVec.ofNat 64 length)).flags.cf = false
+    rw [child_accumulated_carry base state length word.1, decide_eq_false_iff_not]
+    omega
+  have safe : Cc.b.eval added.flags = true → canonical (added.rip + BitVec.ofNat 64 2 + 0x3e) = true := by
+    change added.flags.cf = true → _
+    rw [noCarry]
+    intro impossible
+    contradiction
+  have sem : X86.step ⟨branch.operation, 2⟩ added = proceeded := by
+    change X86.step ⟨.jcc .b 0x3e, 2⟩ added = _
+    rw [step_jcc .b 0x3e (by exact live) safe]
+    have noBranch : Cc.b.eval added.flags = false := noCarry
+    rw [noBranch]
+    simp [proceeded, added, childAccumulated, BitVec.add_assoc]
+  have first := measure_child_add_loaded pc image live f0 read word
+  have second := stepLoaded_of_image (state := added) image rfl
+    (show imageDecode 0x317 = some (branch, 2) by decide +kernel) live (allowed := allowed)
+    (by
+      change (allowed ⟨.fetch, base + 0x317, 2⟩ && true) = true
+      exact congrArg (fun b => b && true) f1)
+    (by rw [sem]; exact live)
+  rw [sem] at second
+  have accumulator : (proceeded.regs.get .rdi).toNat = (state.regs.get .rdi).toNat + length := by
+    change ((state.regs.set .rdi (state.regs.get .rdi + BitVec.ofNat 64 length)).get .rdi).toNat = _
+    rw [Regs.get_set_same, BitVec.toNat_add, BitVec.toNat_ofNat]
+    have wordLength : length < 2 ^ 64 := word.1
+    rw [Nat.mod_eq_of_lt wordLength, Nat.mod_eq_of_lt fits]
+  have kept (r : GPR) (other : r ≠ .rdi) : proceeded.regs.get r = state.regs.get r :=
+    Regs.get_set_ne _ _ _ _ (Ne.symm other)
+  obtain ⟨out, tail, later, result⟩ := continues proceeded rfl rfl live accumulator kept
+  refine ⟨out, [⟨state.rip, state.regs.get .rsp, 4,
+      [⟨.fetch, state.rip, 4⟩, ⟨.read, measureChildSlot state, 8⟩], []⟩,
+    observation branch 2 added], tail, rfl, ?_, result⟩
+  exact runUntilReturn_prepend first (.inl (by decide))
+    (runUntilReturn_prepend second (.inl (by decide)) later)
 
 end Rlp.X86_64

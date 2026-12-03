@@ -10,3 +10,9 @@ import RlpProofs.X86_64.MeasureChild
 import RlpProofs.X86_64.MeasureHeader
 import RlpProofs.X86_64.MeasureByte
 import RlpProofs.X86_64.MeasureLength
+import RlpProofs.X86_64.MeasureKind
+import RlpProofs.X86_64.MeasureChildControl
+import RlpProofs.X86_64.MeasureInvariant
+import RlpProofs.X86_64.MeasureList
+import RlpProofs.X86_64.MeasureSum
+import RlpProofs.X86_64.MeasureLeaf

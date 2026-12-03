@@ -21,3 +21,9 @@ audit_rlp_axioms Rlp.Reference.decode_sufficient
   Rlp.Layout.public_measure
   Rlp.Layout.public_encode_size
   Rlp.Layout.public_encode_observation
+  Rlp.Reference.DecoderStack.pop
+  Rlp.Reference.DecoderStack.complete
+  Rlp.Reference.DecoderStack.link_sentinel
+  Rlp.Reference.decode_records_fit
+  Rlp.Reference.readLengthWord_toNat
+  Rlp.Layout.Call.resultAt_transport

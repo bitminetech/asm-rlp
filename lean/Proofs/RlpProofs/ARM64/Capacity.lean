@@ -6,13 +6,13 @@ namespace Rlp.ARM64
 
 open Crypto.ARM64.Imported (nonvolatile)
 
-private def sizeComparison : List Arm64.Instr :=
+def sizeComparison : List Arm64.Instr :=
   [.bitfield .W64 .UBFM .x7 .x4 61 60,
    .addSubImm .W64 .ADD .x7 .x7 8 false,
    .addSubShift .W64 .SUBS .xzr .x6 .x7 .LSL 0]
 
 set_option maxRecDepth 16384 in
-private theorem sizeComparison_checked : CheckedFragment 0x258 sizeComparison := by
+theorem sizeComparison_checked : CheckedFragment 0x258 sizeComparison := by
   unfold sizeComparison
   repeat' first
     | apply CheckedFragment.next
@@ -34,7 +34,7 @@ private theorem scratch_size_word (count : BitVec 64) (bound : count.toNat < 2 ^
   change _ + 8 = _
   omega
 
-private theorem sizeComparison_carry (base : Addr) (state : Arm64.State)
+theorem sizeComparison_carry (base : Addr) (state : Arm64.State)
     (bound : (state.readReg64 .x4).toNat < 2 ^ 59) :
     (executeFragment (program base) state sizeComparison).pstate.c =
       decide (8 + 8 * (state.readReg64 .x4).toNat ≤ (state.readReg64 .x6).toNat) := by
@@ -53,7 +53,7 @@ private theorem sizeComparison_carry (base : Addr) (state : Arm64.State)
   cases state
   rfl
 
-private theorem sizeComparison_frame (base : Addr) (state : Arm64.State) :
+theorem sizeComparison_frame (base : Addr) (state : Arm64.State) :
     let compared := executeFragment (program base) state sizeComparison
     compared.sp = state.sp ∧ nonvolatile compared = nonvolatile state := by
   simp (config := {decide := true}) [executeFragment, sizeComparison, Arm64.Program.evalInst,
@@ -69,7 +69,7 @@ theorem measure_capacity_check {base : Addr} {state : Arm64.State}
     ∃ after, Arm64.Steps (program base) state after ∧ after.mem = state.mem ∧ after.status = .Running ∧
       after.sp = state.sp ∧ nonvolatile after = nonvolatile state ∧
       after.pc = (if (state.readReg64 .x6).toNat < 8 + 8 * (state.readReg64 .x4).toNat
-        then base + 0x338 else base + 0x268) := by
+        then base + 0x338 else base + 0x268) ∧ KeepsRegs [2, 3, 4, 5, 30] state after := by
   let compared := executeFragment (program base) state sizeComparison
   have ⟨steps, memory, status, next⟩ := CheckedFragment.executes sizeComparison_checked pc loaded running
   have branch := step_loaded (base := base) (state := compared) (offset := 0x264)
@@ -80,6 +80,13 @@ theorem measure_capacity_check {base : Addr} {state : Arm64.State}
       decide (8 + 8 * (state.readReg64 .x4).toNat ≤ (state.readReg64 .x6).toNat) :=
     sizeComparison_carry base state bound
   have ⟨stack, registers⟩ := sizeComparison_frame base state
+  have retained : KeepsRegs [2, 3, 4, 5, 30] state compared := by
+    intro r kept
+    simp at kept
+    rcases kept with rfl | rfl | rfl | rfl | rfl <;>
+      simp (config := {decide := true}) [compared, executeFragment, sizeComparison,
+        Arm64.Program.evalInst, Arm64.execInstWithSvc, Arm64.evalAddSub,
+        Arm64.State.readReg, Arm64.State.writeReg, Arm64.Reg.x7]
   refine ⟨after, steps_then steps (.step branch (.refl _)), ?_⟩
   unfold after Arm64.Program.evalInst Arm64.execInstWithSvc
   simp only [Arm64.ConditionHolds, carry, not_decide_eq_true, Nat.not_le]
@@ -92,18 +99,20 @@ theorem measure_capacity_check {base : Addr} {state : Arm64.State}
       cases compared
       exact ⟨rfl, rfl, rfl, rfl, rfl⟩
     obtain ⟨hMem, hRun, hStack, hRegs, hPC⟩ := observed
-    refine ⟨hMem.trans memory, hRun.trans status, hStack.trans stack, hRegs.trans registers, ?_⟩
-    rw [hPC, next, BitVec.add_assoc]
-    rfl
+    refine ⟨hMem.trans memory, hRun.trans status, hStack.trans stack, hRegs.trans registers, ?_, ?_⟩
+    · rw [hPC, next, BitVec.add_assoc]
+      rfl
+    · exact retained
   · have observed : compared.advancePC.mem = compared.mem ∧
         compared.advancePC.status = compared.status ∧ compared.advancePC.sp = compared.sp ∧
         nonvolatile compared.advancePC = nonvolatile compared ∧ compared.advancePC.pc = compared.pc + 4 := by
       cases compared
       exact ⟨rfl, rfl, rfl, rfl, rfl⟩
     obtain ⟨hMem, hRun, hStack, hRegs, hPC⟩ := observed
-    refine ⟨hMem.trans memory, hRun.trans status, hStack.trans stack, hRegs.trans registers, ?_⟩
-    rw [hPC, next, BitVec.add_assoc]
-    rfl
+    refine ⟨hMem.trans memory, hRun.trans status, hStack.trans stack, hRegs.trans registers, ?_, ?_⟩
+    · rw [hPC, next, BitVec.add_assoc]
+      rfl
+    · exact retained
 
 set_option maxRecDepth 16384 in
 /-- The successful capacity check leads to the two instructions initializing

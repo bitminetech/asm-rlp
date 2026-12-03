@@ -415,4 +415,56 @@ theorem measure_insufficient_loaded (base : Val) (allowed : Access → Bool) (s 
   · rw [List.length_append, countLeading, tailLength]
     rfl
 
+set_option maxRecDepth 10000 in
+set_option maxHeartbeats 2500000 in
+/-- The loaded measure prologue obtains the two table bases from header data,
+preserves RDX, and updates only the listed caller-saved registers. -/
+theorem measure_prefix_inputs (s : Cpu) (live : s.ms = none)
+    (reg : GPR) (keptR8 : reg ≠ .r8) (keptR9 : reg ≠ .r9)
+    (keptRax : reg ≠ .rax) (keptRsi : reg ≠ .rsi) :
+    let next := X86.run measurePrefix s
+    next.regs.get .r8 = s.mem.readSize .q (s.regs.get .rdi + 8) + s.regs.get .rdi ∧
+      next.regs.get .rsi = s.regs.get .rsi + s.mem.readSize .q (s.regs.get .rsi + 8) ∧
+      next.regs.get reg = s.regs.get reg ∧ next.flags.df = s.flags.df := by
+  simp only [X86.run, measurePrefix, measurePrefixForms, List.map_cons, List.map_nil, Form.operation,
+    List.foldl_cons, List.foldl_nil]
+  rw [step_mov_reg_mem .q .r8 (atRegister .rdi 8) live rfl]
+  rw [step_add_reg_reg .q .r8 .rdi ?_]
+  all_goals try exact live
+  rw [step_mov_reg_mem .q .r9 (atRegister .rdi 16) ?_ rfl]
+  all_goals try exact live
+  rw [step_mov_reg_mem .q .rax (atRegister .rsi 8) ?_ rfl]
+  all_goals try exact live
+  rw [step_add_reg_reg .q .rsi .rax ?_]
+  all_goals try exact live
+  rw [step_lea _ _ _ ?_ rfl]
+  all_goals try exact live
+  rw [step_cmp_word_memory ?_ _ _ rfl]
+  all_goals try exact live
+  simp [atRegister, Ea.addr, Ea.offset,
+    Cpu.getReg, Flags.addResult, Value.writeView, Flags.sub, Flags.add, Flags.fromResult,
+    Regs.get_set_ne, Ne.symm keptR8, Ne.symm keptR9, Ne.symm keptRax, Ne.symm keptRsi] <;> rfl
+
+/-- The seven fetched entry instructions precede any returning execution
+started at the actual post-comparison state. -/
+theorem measure_prefix_loaded (base : Val) (allowed : Access → Bool) (s : Cpu)
+    (fuel tick : Nat) {post : Cpu → List Event → Prop}
+    (pc : s.rip = base + 0x280) (loaded : ImageLoaded base s.mem) (live : s.ms = none)
+    (fetch : ∀ row ∈ measurePrefixForms,
+      allowed ⟨.fetch, base + BitVec.ofNat 64 row.1, row.2.2⟩ = true)
+    (itemOffset : allowed ⟨.read, s.regs.get .rdi + 8, 8⟩ = true)
+    (count : allowed ⟨.read, s.regs.get .rdi + 16, 8⟩ = true)
+    (dataOffset : allowed ⟨.read, s.regs.get .rsi + 8, 8⟩ = true)
+    (scratch : allowed ⟨.read, s.regs.get .rdx, 8⟩ = true)
+    (continues : ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 7)
+      (X86.run measurePrefix s) = some (out, tail) ∧ post out tail) :
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 7 ∧
+      runUntilReturn base allowed sequential (fuel + 7) 0 tick s = some (out, leading ++ tail) ∧
+      post out tail := by
+  obtain ⟨out, tail, ret, result⟩ := continues
+  have grants := measurePrefix_grants base allowed s pc loaded live fetch itemOffset count dataOffset scratch
+  obtain ⟨leading, countLeading, actual⟩ :=
+    prefix_prepend measurePrefixForms s fuel tick measurePrefix_image grants ret
+  exact ⟨out, leading, tail, countLeading, actual, result⟩
+
 end Rlp.X86_64

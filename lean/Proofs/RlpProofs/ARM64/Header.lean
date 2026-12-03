@@ -29,7 +29,7 @@ def HeaderSite.instructions (site : HeaderSite) : List Arm64.Instr :=
 
 set_option maxRecDepth 16384 in
 set_option maxHeartbeats 3500000 in
-private theorem HeaderSite.checked (site : HeaderSite) : CheckedFragment site.offset site.instructions := by
+theorem HeaderSite.checked (site : HeaderSite) : CheckedFragment site.offset site.instructions := by
   cases site <;> simp only [HeaderSite.offset, HeaderSite.instructions, HeaderSite.source]
   all_goals repeat' first
     | apply CheckedFragment.next

@@ -99,7 +99,7 @@ set_option maxRecDepth 12000 in
 /-- Both instantiated long-header blocks retire BSR, SHR and ADD from the
 loaded image and compute the reference header width in RAX. -/
 theorem measure_long_header_loaded (site : HeaderSite) {base : Val} {state : Cpu}
-    {allowed : Access → Bool} {fuel tick : Nat} {out : Cpu} {tail : List Event}
+    {allowed : Access → Bool} {fuel tick : Nat} {post : Cpu → List Event → Prop}
     (pc : state.rip = base + BitVec.ofNat 64 site.scan) (image : ImageLoaded base state.mem)
     (live : state.ms = none) (long : 56 ≤ (state.regs.get site.lengthRegister).toNat)
     (f0 : allowed ⟨.fetch, base + BitVec.ofNat 64 site.scan, 4⟩ = true)
@@ -109,9 +109,11 @@ theorem measure_long_header_loaded (site : HeaderSite) {base : Val} {state : Cpu
       next.mem = state.mem → next.ms = none →
       (∀ r, r ≠ .rax → next.regs.get r = state.regs.get r) →
       (next.regs.get .rax).toNat = prefixSize (state.regs.get site.lengthRegister).toNat →
-      runUntilReturn base allowed sequential fuel 0 (tick + 3) next = some (out, tail)) :
-    ∃ leading : List Event, leading.length = 3 ∧
-      runUntilReturn base allowed sequential (fuel + 3) 0 tick state = some (out, leading ++ tail) := by
+      ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + 3) next =
+        some (out, tail) ∧ post out tail) :
+    ∃ (out : Cpu) (leading tail : List Event), leading.length = 3 ∧
+      runUntilReturn base allowed sequential (fuel + 3) 0 tick state =
+        some (out, leading ++ tail) ∧ post out tail := by
   let length := state.regs.get site.lengthRegister
   let index := BitVec.ofNat 64 (Value.bitScanReverse .q length)
   let scanned := X86.step ⟨site.scanForm.operation, 4⟩ state
@@ -192,9 +194,9 @@ theorem measure_long_header_loaded (site : HeaderSite) {base : Val} {state : Cpu
   have unchanged (r : GPR) (other : r ≠ .rax) : next.regs.get r = state.regs.get r := by
     rw [addSem, shiftSem, scan]
     simp [bitScanStep, nzero, Cpu.undefBit, Cpu.setFlags, Cpu.setRip, Cpu.setReg, Regs.get_set_ne, Ne.symm other]
-  have following := continues next rip3 mem3 live3 unchanged rax3
-  refine ⟨[observation site.scanForm 4 state, observation headerShift 4 scanned,
-    observation headerAdd 4 shifted], rfl, ?_⟩
+  obtain ⟨out, tail, following, result⟩ := continues next rip3 mem3 live3 unchanged rax3
+  refine ⟨out, [observation site.scanForm 4 state, observation headerShift 4 scanned,
+    observation headerAdd 4 shifted], tail, rfl, ?_, result⟩
   exact runUntilReturn_prepend first (.inl (by cases site <;> decide))
     (runUntilReturn_prepend second (.inl (by decide))
       (runUntilReturn_prepend third (.inl (by decide)) following))
@@ -221,7 +223,7 @@ set_option maxRecDepth 12000 in
 /-- The fetched threshold path selects the short or long header. In both
 cases RAX contains the reference prefix length at the same successor PC. -/
 theorem measure_header_loaded (site : HeaderSite) {base : Val} {state : Cpu}
-    {allowed : Access → Bool} {fuel tick : Nat} {out : Cpu} {tail : List Event}
+    {allowed : Access → Bool} {fuel tick : Nat} {post : Cpu → List Event → Prop}
     (pc : state.rip = base + BitVec.ofNat 64 site.start) (image : ImageLoaded base state.mem)
     (live : state.ms = none)
     (canonicalEnd : canonical (base + BitVec.ofNat 64 (site.scan + 12)) = true)
@@ -235,10 +237,11 @@ theorem measure_header_loaded (site : HeaderSite) {base : Val} {state : Cpu}
       next.rip = base + BitVec.ofNat 64 (site.scan + 12) → next.mem = state.mem → next.ms = none →
       (∀ r, r ≠ .rax → next.regs.get r = state.regs.get r) →
       (next.regs.get .rax).toNat = prefixSize (state.regs.get site.lengthRegister).toNat →
-      runUntilReturn base allowed sequential fuel 0 (tick + extra) next = some (out, tail)) :
-    ∃ leading : List Event, leading.length ∈ [3, 6] ∧
+      ∃ out tail, runUntilReturn base allowed sequential fuel 0 (tick + extra) next =
+        some (out, tail) ∧ post out tail) :
+    ∃ (out : Cpu) (leading tail : List Event), leading.length ∈ [3, 6] ∧
       runUntilReturn base allowed sequential (fuel + leading.length) 0 tick state =
-        some (out, leading ++ tail) := by
+        some (out, leading ++ tail) ∧ post out tail := by
   let data := state.regs.get site.lengthRegister
   let initialized : Cpu := { state with
     regs := state.regs.set .rax 1
@@ -304,9 +307,9 @@ theorem measure_header_loaded (site : HeaderSite) {base : Val} {state : Cpu}
       change ((state.regs.set .rax 1).get .rax).toNat = _
       rw [Regs.get_set_same, prefixSize, if_pos short]
       rfl
-    have finish := continues 3 (by simp) afterBranch endRip rfl live constant size
-    refine ⟨[observation headerOne 7 state, observation site.threshold 4 initialized,
-        observation shortHeaderBranch 2 compared], by simp, ?_⟩
+    obtain ⟨out, tail, finish, result⟩ := continues 3 (by simp) afterBranch endRip rfl live constant size
+    refine ⟨out, [observation headerOne 7 state, observation site.threshold 4 initialized,
+        observation shortHeaderBranch 2 compared], tail, by simp, ?_, result⟩
     exact runUntilReturn_prepend step0 (.inl (by decide))
       (runUntilReturn_prepend step1 (.inl (by cases site <;> decide))
         (runUntilReturn_prepend step2 (.inl (by decide)) finish))
@@ -317,15 +320,16 @@ theorem measure_header_loaded (site : HeaderSite) {base : Val} {state : Cpu}
         (sameMem : next.mem = afterBranch.mem) (isLive : next.ms = none)
         (kept : ∀ r, r ≠ .rax → next.regs.get r = afterBranch.regs.get r)
         (size : (next.regs.get .rax).toNat = prefixSize (afterBranch.regs.get site.lengthRegister).toNat) :
-        runUntilReturn base allowed sequential fuel 0 ((tick + 3) + 3) next = some (out, tail) := by
+        ∃ out tail, runUntilReturn base allowed sequential fuel 0 ((tick + 3) + 3) next =
+          some (out, tail) ∧ post out tail := by
       rw [show (tick + 3) + 3 = tick + 6 by omega]
       exact continues 6 (by simp) next nextPC sameMem isLive
         (fun r notRax => (kept r notRax).trans (constant r notRax)) (by simpa only [dataEq] using size)
-    obtain ⟨extraTrace, extraLen, longRun⟩ :=
+    obtain ⟨out, extraTrace, tail, extraLen, longRun, result⟩ :=
       measure_long_header_loaded site (tick := tick + 3) longRip (by exact image) live long
         f3 f4 f5 resumeLong
-    refine ⟨observation headerOne 7 state :: observation site.threshold 4 initialized ::
-      observation shortHeaderBranch 2 compared :: extraTrace, by simp [extraLen], ?_⟩
+    refine ⟨out, observation headerOne 7 state :: observation site.threshold 4 initialized ::
+      observation shortHeaderBranch 2 compared :: extraTrace, tail, by simp [extraLen], ?_, result⟩
     rw [show (observation headerOne 7 state :: observation site.threshold 4 initialized ::
       observation shortHeaderBranch 2 compared :: extraTrace).length = 6 by simp [extraLen]]
     exact runUntilReturn_prepend step0 (.inl (by decide))

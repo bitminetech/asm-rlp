@@ -38,6 +38,8 @@ structure Event where
   reads : List Address
   writes : List Address
   sp : Address
+  /-- Operands whose values may change instruction latency in this ISA profile. -/
+  timingInputs : List Address := []
   deriving DecidableEq
 
 /-- The register state and memory qualifiers of the actual ISA step determine

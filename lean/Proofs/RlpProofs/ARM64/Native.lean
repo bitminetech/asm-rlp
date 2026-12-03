@@ -23,6 +23,12 @@ def resume (external : Memory → Memory) (state : Arm64.State) : Arm64.State :=
 private def byteAddresses (base : Addr) (bytes : Nat) : List Addr :=
   (List.range bytes).map fun off => base + BitVec.ofNat 64 off
 
+def timingInputs (instruction : Arm64.Instr) (s : Arm64.State) : List Addr :=
+  match instruction with
+  | .dataProc1 w .CLZ _ rn => [s.readReg w rn]
+  | .dataProc2 w .LSRV _ rn rm => [s.readReg w rn, s.readReg w rm]
+  | _ => []
+
 def observation (instruction : Arm64.Instr) (before : Arm64.State) : Event :=
   let accesses := Crypto.ARM64.Imported.dataAccesses instruction before
   let reads := accesses.filter (! ·.write)
@@ -31,7 +37,8 @@ def observation (instruction : Arm64.Instr) (before : Arm64.State) : Event :=
     fetched := byteAddresses before.pc 4
     reads := reads.flatMap fun access => byteAddresses access.address access.bytes
     writes := writes.flatMap fun access => byteAddresses access.address access.bytes
-    sp := before.sp }
+    sp := before.sp
+    timingInputs := timingInputs instruction before }
 
 def runScheduled (prog : Arm64.Program) (returnAddress : Addr) (external : Nat → Memory → Memory) :
     Nat → Nat → Arm64.State → Option (Arm64.State × List Event)
