@@ -54,7 +54,7 @@ theorem copy_loop_write_kept (q : Arm64.State) (r : BitVec 5) (value : Addr)
   have different := outsideCopy lo hi r temporary
   by_cases zero : i = 31#5
   · subst i
-    simp
+    simp <;> rfl
   · simp [different, zero]
 
 theorem copy_loop_mem_kept (q : Arm64.State) (m : Arm64.Memory) :
@@ -101,7 +101,7 @@ theorem copy_keeps_loop_counter (s : Arm64.State) (bits newPC : Addr) :
   intro i lo hi
   change (s.writeReg64 .x4 bits).readReg64 (.gpr i) = _
   have a := outsideCopy lo hi 4#5 (by decide)
-  by_cases zero : i = 31#5 <;> simp [Arm64.Reg.x4, a, zero]
+  by_cases zero : i = 31#5 <;> simp [Arm64.Reg.x4, a, zero] <;> rfl
 
 /-- The native post-index pair advances both pointers during one block transfer. -/
 theorem EncodeCopyWidth.pair_state (kind : EncodeCopyWidth) (s : Arm64.State) :

@@ -41,7 +41,7 @@ theorem encode_refusal {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     ∃ after trace error, ProtectedPrefix P base ret s trace after ∧ trace.length ≤ 9 ∧
       after.pc = base+0x518#64 ∧ after.status = .Running ∧
       (program base).CodeLoaded after.mem ∧ nonvolatile after = nonvolatile s ∧ after.mem = s.mem ∧
-      after.readReg64 .x0 = BitVec.ofNat 64 error.code ∧ rlp_encode records bytes scratch.bytes out.bytes = .error error := by
+      after.sp = s.sp ∧ after.vregs = s.vregs ∧ after.readReg64 .x0 = BitVec.ofNat 64 error.code ∧ rlp_encode records bytes scratch.bytes out.bytes = .error error := by
   let root := subtreeLength records bytes 0
   let rejectEarly := s.setPC (base+0x518#64)
   have branch := encode_measure_status (ret := ret) pc mapped active code
@@ -54,7 +54,7 @@ theorem encode_refusal {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     have size : rlp_encode_size records bytes scratch.bytes = .error .bufferTooSmall := by
       simp [rlp_encode_size, rlp_measure, short, bind, Except.bind]
     exact ⟨rejectEarly, [event], .bufferTooSmall, path, by simp, rfl, active, mapped,
-      rfl, rfl, status, rejected_size size⟩
+      rfl, rfl, rfl, rfl, status, rejected_size size⟩
   · have enough := Nat.le_of_not_gt short
     have size := encode_size_exact records bytes scratch.bytes enough
     change rlp_encode_size records bytes scratch.bytes =
@@ -68,7 +68,7 @@ theorem encode_refusal {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
       obtain ⟨event, path, _⟩ := branch
       rw [if_pos (by omega : wordLimit ≤ 24+root)] at size
       exact ⟨rejectEarly, [event], .lengthOverflow, path, by simp, rfl, active, mapped,
-        rfl, rfl, status, rejected_size size⟩
+        rfl, rfl, rfl, rfl, status, rejected_size size⟩
     · have ok : s.readReg64 .x0 = 0#64 ∧ ScratchSuffix s.mem scratch records bytes 0 := by
         have noOverflow : ¬wordLimit ≤ subtreeLength records bytes 0 := overflow
         simpa only [EncodeSizeMeasureResult, if_neg short, if_neg noOverflow] using measured
@@ -77,7 +77,7 @@ theorem encode_refusal {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
       rw [if_pos ok.1] at branch
       obtain ⟨event, lead, _⟩ := branch
       let start := s.setPC (base+0x3b8#64)
-      obtain ⟨checked, head, checkedRoot, headCount, rootPC, rootLive, rootMem, _, rootTotal, _, keptOut, rootKept⟩ :=
+      obtain ⟨checked, head, checkedRoot, headCount, rootPC, rootLive, rootMem, rootSP, rootTotal, _, keptOut, rootKept, rootVectors⟩ :=
         encode_root_check (s := start) (ret := ret) rfl mapped active code scratchPtr word (readRoot enough) (scratchLoan enough)
       by_cases carry : wordLimit ≤ root+24
       · have atGate : checked.pc = base+0x514#64 := by rw [rootPC, if_pos carry]
@@ -85,7 +85,7 @@ theorem encode_refusal {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
           EncodeExitGate.overflow.retire (ret := ret) atGate (rootMem.symm ▸ mapped) rootLive code
         rw [if_pos (by omega : wordLimit ≤ 24+root)] at size
         refine ⟨_, _, .lengthOverflow, (lead.append checkedRoot).append publish, ?_, done, finished,
-          (memory.trans rootMem).symm ▸ mapped, ?_, memory.trans rootMem, status, rejected_size size⟩
+          (memory.trans rootMem).symm ▸ mapped, ?_, memory.trans rootMem, rootSP, rootVectors, status, rejected_size size⟩
         · simp only [List.length_append, List.length_singleton, headCount, count]; decide
         · have same (q : Arm64.State) :
               nonvolatile ((q.writeReg64 .x0 7#64).setPC (base+0x518#64)) = nonvolatile q := by
@@ -101,7 +101,7 @@ theorem encode_refusal {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
         have currentSized : Sized (machineMemory checked) out := by
           rw [show machineMemory checked = machineMemory s from congrArg Arm64.Memory.read8 rootMem]
           exact sized
-        obtain ⟨beforeGate, gateTrace, gate, gateCount, ready, live, same, _, kept, _, _, _⟩ :=
+        obtain ⟨beforeGate, gateTrace, gate, gateCount, ready, live, same, capacitySP, kept, capacityVectors, _, _⟩ :=
           encode_capacity_branch (ret := ret) atCapacity (rootMem.symm ▸ mapped) rootLive code
             (keptOut.trans outPtr) rootTotal fit currentSized (rootMem.symm ▸ readCapacity) outLoan
         have toExit : beforeGate.pc = base+0x50c#64 := by rw [ready, if_pos shortOut]
@@ -110,7 +110,7 @@ theorem encode_refusal {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
           EncodeExitGate.capacity.retire (ret := ret) toExit (mem.symm ▸ mapped) live code
         rw [if_neg (by omega : ¬wordLimit ≤ 24+root)] at size
         refine ⟨_, _, .bufferTooSmall, ((lead.append checkedRoot).append gate).append publish, ?_, done, finished,
-          (memory.trans mem).symm ▸ mapped, ?_, memory.trans mem, status, rejected_capacity size (by omega)⟩
+          (memory.trans mem).symm ▸ mapped, ?_, memory.trans mem, capacitySP.trans rootSP, capacityVectors.trans rootVectors, status, rejected_capacity size (by omega)⟩
         · simp only [List.length_append, List.length_singleton, headCount, gateCount, count]; decide
         · have sameRegs (q : Arm64.State) :
               nonvolatile ((q.writeReg64 .x0 1#64).setPC (base+0x518#64)) = nonvolatile q := by
