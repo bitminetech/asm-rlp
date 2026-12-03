@@ -9,6 +9,33 @@ theorem steps_then {prog : Arm64.Program} {first middle final : Arm64.State}
   | refl => exact secondSteps
   | step head _ ih => exact .step head (ih secondSteps)
 
+/-- Register observations preserved across a machine fragment. -/
+def KeepsRegs (indices : List (BitVec 5)) (before after : Arm64.State) : Prop :=
+  ∀ index ∈ indices, after.readReg64 (.gpr index) = before.readReg64 (.gpr index)
+
+theorem KeepsRegs.trans {indices : List (BitVec 5)} {before middle final : Arm64.State}
+    (first : KeepsRegs indices before middle) (second : KeepsRegs indices middle final) :
+    KeepsRegs indices before final :=
+  fun index member => (second index member).trans (first index member)
+
+theorem KeepsRegs.of_regfile {indices : List (BitVec 5)} {before after : Arm64.State}
+    (same : after.regs = before.regs) : KeepsRegs indices before after := by
+  intro index _
+  simp [Arm64.State.readReg64, same]
+
+theorem KeepsRegs.word_write {indices : List (BitVec 5)} {state : Arm64.State}
+    (dst : BitVec 5) (value : Addr) (notKept : dst ∉ indices) :
+    KeepsRegs indices state (state.writeReg64 (.gpr dst) value) := by
+  intro index member
+  by_cases zero : index = 31#5
+  · subst index
+    simp [Arm64.State.readReg64, Arm64.State.readReg]
+  · have different : index ≠ dst := fun eq => notKept (eq ▸ member)
+    simp [Crypto.ARM64.Imported.reg_write_gpr, zero, different]
+
+/-- Values held fixed while computing and storing a record's measured length. -/
+def measureRegs : List (BitVec 5) := [3, 5, 6, 7, 30]
+
 def Linear (instruction : Arm64.Instr) : Prop :=
   ∀ (prog : Arm64.Program) (state : Arm64.State),
     let after := prog.evalInst instruction state

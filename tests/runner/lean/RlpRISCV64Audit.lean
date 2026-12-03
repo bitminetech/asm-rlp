@@ -7,3 +7,17 @@ audit_rlp_axioms Rlp.RISCV64.Routine.certified
   Rlp.RISCV64.ReturnPath.runSail
   Rlp.RISCV64.measure_prelude_effect
   Rlp.RISCV64.MeasureExit.returnPath
+  Rlp.RISCV64.measure_capacity_sail
+  Rlp.RISCV64.measure_store_effect
+  Rlp.RISCV64.measure_select_effect
+  Rlp.RISCV64.measure_child_effect
+  Rlp.RISCV64.measure_child_carry
+  Rlp.RISCV64.HeaderLoop.long_header
+  Rlp.RISCV64.measure_low_leaf_effect
+  Rlp.RISCV64.HeaderLoop.add_carry_effect
+  Rlp.RISCV64.encode_size_capacity_effect
+  Rlp.RISCV64.encode_size_store_effect
+  Rlp.RISCV64.encode_size_overflow_status
+  Rlp.RISCV64.decode_empty_sail
+  Rlp.RISCV64.measure_child_sum
+  Rlp.RISCV64.measure_list_payload

@@ -65,17 +65,17 @@ def externalSchedule {P : Addr → Prop} (advance : Nat → Memory → Memory)
   advance tick s := overlayBytes (advance tick s.mem.read8) s.mem
   preserves tick s a held := (overlay_preserves a (protectedBytes tick s.mem.read8 a held)).symm
 
-private def span (a : Addr) (n : Nat) : List Addr :=
+def addressSpan (a : Addr) (n : Nat) : List Addr :=
   (List.range n).map fun j => a + BitVec.ofNat 64 j
 
 def observation (op : Op) (s : CPU) : Event where
   pc := s.pc
-  fetched := span s.pc (fetchFootprint s.mem s.pc)
+  fetched := addressSpan s.pc (fetchFootprint s.mem s.pc)
   reads := (op.accesses s).flatMap fun
-    | .read address width => span address width.bytes
+    | .read address width => addressSpan address width.bytes
     | _ => []
   writes := (op.accesses s).flatMap fun
-    | .write address width => span address width.bytes
+    | .write address width => addressSpan address width.bytes
     | _ => []
   sp := s.reg 2#5
 
@@ -146,7 +146,7 @@ def scalarTiming (s : State) (trace : List Event) : Prop :=
   ∀ e ∈ trace, ∃ width ast op,
     decodeFetched s.machine (instructionBits s.cpu.mem e.pc) = some (width, .ok ast s.machine) ∧
     project (width, ast) = some op ∧ op.valid = true ∧ timingUnits op = 1 ∧
-    e.fetched = span e.pc (fetchFootprint s.cpu.mem e.pc)
+    e.fetched = addressSpan e.pc (fetchFootprint s.cpu.mem e.pc)
 
 private def status (s : State) : Nat :=
   ((readGpr s.machine 10#5).getD 0).toNat

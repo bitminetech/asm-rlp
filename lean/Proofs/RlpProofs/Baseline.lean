@@ -58,6 +58,16 @@ structure Target (State : Type) where
   and permitted public data, including on failure. -/
   disclosures : Call → State → State → List Event → Prop
 
+/-- The offset representation admits a stack whose one-past-end pointer wraps to
+zero. A push or pre-indexed store may access its newly allocated frame in the
+same instruction. On return the caller owns the cursor at the end of the grant. -/
+def StackAccess (stack : Region) (e : Event) (rest : List Event) : Prop :=
+  let before := (e.sp - stack.base).toNat
+  let after := (rest.head?.map (fun next => (next.sp - stack.base).toNat)).getD stack.bytes
+  before ≤ stack.bytes ∧
+    ∀ addr ∈ e.reads ++ e.writes, stack.Contains addr →
+      min before after ≤ (addr - stack.base).toNat
+
 def SafeTrace (c : Call) (p : Placement) (auth : Authority) :
     List Address → List Event → Prop
   | _, [] => True
@@ -68,7 +78,7 @@ def SafeTrace (c : Call) (p : Placement) (auth : Authority) :
       (c.inputReadable a ∨ c.headerReadable a ∨ p.callerLink.Contains a ∨ a ∈ written)) ∧
     (∀ a ∈ e.writes, auth.writable a ∧
       (p.stack.Contains a ∨ ∃ w ∈ c.mutableRegions, w.Contains a)) ∧
-    p.stack.base.toNat ≤ e.sp.toNat ∧ e.sp.toNat ≤ p.stack.base.toNat + p.stack.bytes ∧
+    StackAccess p.stack e rest ∧
     SafeTrace c p auth (e.writes ++ written) rest
 
 def Entry {S} (t : Target S) (f : Function) (c : Call) (p : Placement) (a : Authority) (s : S) :

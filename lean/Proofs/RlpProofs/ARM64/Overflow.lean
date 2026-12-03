@@ -77,11 +77,22 @@ theorem CarrySite.step (site : CarrySite) {base : Addr} {state : Arm64.State}
     (pc : state.pc = base + BitVec.ofNat 64 site.offset)
     (loaded : (program base).CodeLoaded state.mem) (running : state.status = .Running) :
     ∃ after, Arm64.Steps (program base) state after ∧ after.mem = state.mem ∧
-      after.status = .Running ∧
+      after.status = .Running ∧ after.sp = state.sp ∧
+      after.regs = (state.writeReg64 site.destination
+        (state.readReg64 site.leftRegister + site.right state)).regs ∧
       after.pc = if 2 ^ 64 ≤ (state.readReg64 site.leftRegister).toNat + (site.right state).toNat
         then base + BitVec.ofNat 64 site.overflowOffset else base + BitVec.ofNat 64 (site.offset + 8) := by
   let added := site.added state
   have addedMemory : added.mem = state.mem := by cases state; rfl
+  have addedStack : added.sp = state.sp := by cases site <;> cases state <;> rfl
+  have addedRegs : added.regs = (state.writeReg64 site.destination
+      (state.readReg64 site.leftRegister + site.right state)).regs := by
+    have result := unsigned_add_result (state.readReg64 site.leftRegister) (site.right state)
+    change ((state.writeReg64 site.destination (site.alu state).1).setPState (site.alu state).2).advancePC.regs = _
+    change (site.alu state).1 = _ at result
+    rw [result]
+    cases state
+    rfl
   have addedRunning : added.status = .Running := by
     have unchanged : added.status = state.status := by cases state; rfl
     exact unchanged.trans running
@@ -108,17 +119,23 @@ theorem CarrySite.step (site : CarrySite) {base : Addr} {state : Arm64.State}
   · have relation :
         (added.setPC (added.pc + site.displacement)).mem = added.mem ∧
         (added.setPC (added.pc + site.displacement)).status = added.status ∧
+        (added.setPC (added.pc + site.displacement)).sp = added.sp ∧
+        (added.setPC (added.pc + site.displacement)).regs = added.regs ∧
         (added.setPC (added.pc + site.displacement)).pc = added.pc + site.displacement := by
       cases added
-      exact ⟨rfl, rfl, rfl⟩
-    refine ⟨relation.1.trans addedMemory, relation.2.1.trans addedRunning, ?_⟩
-    rw [relation.2.2, addedPC, BitVec.add_assoc, site.branch_target]
+      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+    obtain ⟨memory, status, stack, registers, next⟩ := relation
+    refine ⟨memory.trans addedMemory, status.trans addedRunning, stack.trans addedStack,
+      registers.trans addedRegs, ?_⟩
+    rw [next, addedPC, BitVec.add_assoc, site.branch_target]
   · have relation : added.advancePC.mem = added.mem ∧ added.advancePC.status = added.status ∧
-        added.advancePC.pc = added.pc + 4 := by
+        added.advancePC.sp = added.sp ∧ added.advancePC.regs = added.regs ∧ added.advancePC.pc = added.pc + 4 := by
       cases added
-      exact ⟨rfl, rfl, rfl⟩
-    refine ⟨relation.1.trans addedMemory, relation.2.1.trans addedRunning, ?_⟩
-    rw [relation.2.2, addedPC, BitVec.add_assoc]
+      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+    obtain ⟨memory, status, stack, registers, next⟩ := relation
+    refine ⟨memory.trans addedMemory, status.trans addedRunning, stack.trans addedStack,
+      registers.trans addedRegs, ?_⟩
+    rw [next, addedPC, BitVec.add_assoc]
     change base + (BitVec.ofNat 64 (site.offset + 4) + BitVec.ofNat 64 4) = _
     rw [← BitVec.ofNat_add]
 

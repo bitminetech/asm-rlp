@@ -5,3 +5,16 @@ audit_rlp_axioms Rlp.X86_64.measurePrefix_image
   Rlp.X86_64.measure_prefix_cpu
   Rlp.X86_64.measure_refusal_loaded
   Rlp.X86_64.fetchForm_at
+  Rlp.X86_64.measure_insufficient_loaded
+  Rlp.X86_64.MeasureExit.returns
+  Rlp.X86_64.measure_store_slot
+  Rlp.X86_64.measure_insufficient_target
+  Rlp.X86_64.measure_start_loop
+  Rlp.X86_64.measure_loop_guard
+  Rlp.X86_64.measure_child_add_loaded
+  Rlp.X86_64.measure_child_progress
+  Rlp.X86_64.measure_child_overflow
+  Rlp.X86_64.measure_header_loaded
+  Rlp.X86_64.measure_single_byte_class
+  Rlp.X86_64.measure_index_record
+  Rlp.X86_64.measure_finish_add

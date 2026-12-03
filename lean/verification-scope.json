@@ -13,6 +13,148 @@
   },
   "models": {
     "package": "asm-crypto",
-    "commit": "c277755ea9445bffc28aa2494736050e716c651a"
-  }
+    "commit": "c277755ea9445bffc28aa2494736050e716c651a",
+    "gitlinks": {
+      "lean/Imports/arm64": "b0f729accbc21a0413e7ca4e1da43fa45b5f2e1b",
+      "lean/Imports/sail-riscv-lean": "51c635c460125ac87955d061fcd902ce03b8011f"
+    }
+  },
+  "claims": [
+    {
+      "function": "rlp_decode",
+      "proof": "equal",
+      "isa": "ARM64",
+      "os": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "expected": "Rlp.ARM64.Expected.rlp_decode",
+      "theorem": "Rlp.ARM64.rlp_decode.equal"
+    },
+    {
+      "function": "rlp_measure",
+      "proof": "equal",
+      "isa": "ARM64",
+      "os": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "expected": "Rlp.ARM64.Expected.rlp_measure",
+      "theorem": "Rlp.ARM64.rlp_measure.equal"
+    },
+    {
+      "function": "rlp_encode_size",
+      "proof": "equal",
+      "isa": "ARM64",
+      "os": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "expected": "Rlp.ARM64.Expected.rlp_encode_size",
+      "theorem": "Rlp.ARM64.rlp_encode_size.equal"
+    },
+    {
+      "function": "rlp_encode",
+      "proof": "equal",
+      "isa": "ARM64",
+      "os": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "expected": "Rlp.ARM64.Expected.rlp_encode",
+      "theorem": "Rlp.ARM64.rlp_encode.equal"
+    },
+    {
+      "function": "rlp_decode",
+      "proof": "equal",
+      "isa": "X86_64",
+      "os": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "expected": "Rlp.X86_64.Expected.rlp_decode",
+      "theorem": "Rlp.X86_64.rlp_decode.equal"
+    },
+    {
+      "function": "rlp_measure",
+      "proof": "equal",
+      "isa": "X86_64",
+      "os": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "expected": "Rlp.X86_64.Expected.rlp_measure",
+      "theorem": "Rlp.X86_64.rlp_measure.equal"
+    },
+    {
+      "function": "rlp_encode_size",
+      "proof": "equal",
+      "isa": "X86_64",
+      "os": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "expected": "Rlp.X86_64.Expected.rlp_encode_size",
+      "theorem": "Rlp.X86_64.rlp_encode_size.equal"
+    },
+    {
+      "function": "rlp_encode",
+      "proof": "equal",
+      "isa": "X86_64",
+      "os": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "expected": "Rlp.X86_64.Expected.rlp_encode",
+      "theorem": "Rlp.X86_64.rlp_encode.equal"
+    },
+    {
+      "function": "rlp_decode",
+      "proof": "equal",
+      "isa": "RISCV64",
+      "os": [
+        "linux"
+      ],
+      "expected": "Rlp.RISCV64.Expected.rlp_decode",
+      "theorem": "Rlp.RISCV64.rlp_decode.equal"
+    },
+    {
+      "function": "rlp_measure",
+      "proof": "equal",
+      "isa": "RISCV64",
+      "os": [
+        "linux"
+      ],
+      "expected": "Rlp.RISCV64.Expected.rlp_measure",
+      "theorem": "Rlp.RISCV64.rlp_measure.equal"
+    },
+    {
+      "function": "rlp_encode_size",
+      "proof": "equal",
+      "isa": "RISCV64",
+      "os": [
+        "linux"
+      ],
+      "expected": "Rlp.RISCV64.Expected.rlp_encode_size",
+      "theorem": "Rlp.RISCV64.rlp_encode_size.equal"
+    },
+    {
+      "function": "rlp_encode",
+      "proof": "equal",
+      "isa": "RISCV64",
+      "os": [
+        "linux"
+      ],
+      "expected": "Rlp.RISCV64.Expected.rlp_encode",
+      "theorem": "Rlp.RISCV64.rlp_encode.equal"
+    }
+  ]
 }

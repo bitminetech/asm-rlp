@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Check the exact Lean dependency revisions and the imported RLP source closure."""
+import argparse
 import hashlib
 import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -13,7 +15,22 @@ def git(repo, *args):
     return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
 
 
+def check_models(repo, gitlinks):
+    for path, revision in gitlinks.items():
+        expected = ["160000", revision, "0", path]
+        if git(repo, "ls-files", "--stage", "--", path).split() != expected:
+            raise ValueError(f"{path} differs from its pinned gitlink")
+        model = repo / path
+        if git(model, "rev-parse", "HEAD") != revision or git(model, "status", "--porcelain"):
+            raise ValueError(f"{path} checkout differs from its pinned revision")
+    subprocess.run([sys.executable, "-I", str(repo / "tests/runner/prepare_riscv64_sail_profile.py"),
+                    "--check"], check=True)
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--models", action="store_true", help="also verify the initialized ISA submodules")
+    args = parser.parse_args()
     manifest = json.loads((ROOT / "lake-manifest.json").read_text())
     scope = json.loads((ROOT / "lean/verification-scope.json").read_text())
     packages = ROOT / manifest["packagesDir"]
@@ -26,6 +43,8 @@ def main():
     models = packages / scope["models"]["package"]
     if git(models, "rev-parse", "HEAD") != scope["models"]["commit"]:
         raise ValueError("ISA model dependency differs from its pin")
+    if args.models:
+        check_models(models, scope["models"]["gitlinks"])
     ref = scope["reference"]
     directory = ROOT / ref["path"]
     entries = list(directory.rglob("*"))

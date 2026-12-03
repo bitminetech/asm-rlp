@@ -85,6 +85,7 @@ rlp_decode(encoded, items) -> status
 
 ### Limits
 
+- Modeled instruction bound in the expected statement: 2,048 × (1 + input byte count).
 - `items`: 24 + 32 × the number of records.
 - An extent of 24 + 32 × the byte count is sufficient whenever that extent is representable. Every record consumes at least one input byte.
 - Nesting depth: any. The stack use does not grow with depth.
@@ -100,10 +101,12 @@ rlp_decode(encoded, items) -> status
 ### Reference
 
 - [`rlp_decode`](../../lean/Reference/RlpReference/Decode.lean)
+- Every successful reference decode returns a well-formed preorder table that reconstructs the exact upstream RLP item. [Record reconstruction theorem](../../lean/Proofs/RlpProofs/DecoderRecords.lean)
+- With sufficient output capacity, the ABI reference and the pinned strict decoder accept exactly the same inputs. [Acceptance theorem](../../lean/Proofs/RlpProofs/DecoderComplete.lean)
 
 ### Proofs
 
-- `equal` covers decode status and pre-order records for all wire inputs and output capacities and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). See the results below for each ISA.
+- `equal` covers decode status and pre-order records for all wire inputs and output capacities and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). Expected statements by ISA: [x86-64](../../lean/Proofs/RlpProofs/X86_64/Expected.lean#L5), [ARM64](../../lean/Proofs/RlpProofs/ARM64/Expected.lean#L5), [RISC-V](../../lean/Proofs/RlpProofs/RISCV64/Expected.lean#L5).
 
 ## Function `rlp_encode_size`
 
@@ -154,6 +157,7 @@ rlp_encode_size(items, data, scratch, size) -> status
 
 ### Limits
 
+- Modeled instruction bound in the expected statement: 2,048 × (1 + record count).
 - `scratch`: 8 + 8 × the number of records.
 - Stack: 40 bytes on x86-64, return addresses included, 32 on ARM64 and 32 on RISC-V.
 
@@ -170,7 +174,7 @@ rlp_encode_size(items, data, scratch, size) -> status
 
 ### Proofs
 
-- `equal` covers status and required ByteList size, including overflow and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). See the results below for each ISA.
+- `equal` covers status and required ByteList size, including overflow and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). Expected statements by ISA: [x86-64](../../lean/Proofs/RlpProofs/X86_64/Expected.lean#L7), [ARM64](../../lean/Proofs/RlpProofs/ARM64/Expected.lean#L7), [RISC-V](../../lean/Proofs/RlpProofs/RISCV64/Expected.lean#L7).
 
 ## Function `rlp_encode`
 
@@ -225,6 +229,7 @@ rlp_encode(items, data, scratch, encoded) -> status
 
 ### Limits
 
+- Modeled instruction bound in the expected statement: 2,048 × (1 + record count + sum of the lengths of all byte-string records). Repeated references to the same bytes each contribute their length.
 - `encoded`: the size that `rlp_encode_size` gives.
 - `scratch`: 8 + 8 × the number of records.
 - Stack: 72 bytes on x86-64, return addresses included, 48 on ARM64 and 48 on RISC-V.
@@ -242,7 +247,7 @@ rlp_encode(items, data, scratch, encoded) -> status
 
 ### Proofs
 
-- `equal` covers status and canonical wire bytes and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). See the results below for each ISA.
+- `equal` covers status and canonical wire bytes and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). Expected statements by ISA: [x86-64](../../lean/Proofs/RlpProofs/X86_64/Expected.lean#L8), [ARM64](../../lean/Proofs/RlpProofs/ARM64/Expected.lean#L8), [RISC-V](../../lean/Proofs/RlpProofs/RISCV64/Expected.lean#L8).
 
 ## Function `rlp_measure`
 
@@ -291,6 +296,7 @@ rlp_measure(items, data, scratch) -> status
 
 ### Limits
 
+- Modeled instruction bound in the expected statement: 2,048 × (1 + record count).
 - `scratch`: 8 + 8 × the record count.
 - Stack of its own: 8 bytes on x86-64 (the return address), 0 bytes on ARM64 and RISC-V.
 
@@ -307,7 +313,7 @@ rlp_measure(items, data, scratch) -> status
 
 ### Proofs
 
-- `equal` covers status and every subtree length and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). See the results below for each ISA.
+- `equal` covers status and every subtree length and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). Expected statements by ISA: [x86-64](../../lean/Proofs/RlpProofs/X86_64/Expected.lean#L6), [ARM64](../../lean/Proofs/RlpProofs/ARM64/Expected.lean#L6), [RISC-V](../../lean/Proofs/RlpProofs/RISCV64/Expected.lean#L6).
 
 ## Type `Items`
 

@@ -193,4 +193,34 @@ theorem runUntilReturn_return {base : Val} {allowed : Access → Bool} {fuel tic
   rw [step]
   rfl
 
+/-- Adding fuel after a successful caller return leaves its state and trace
+unchanged. The schedule tick is determined by retired instructions. -/
+theorem runUntilReturn_moreFuel (base : Val) (allowed : Access → Bool) (schedule : Schedule)
+    {fuel depth tick : Nat} {state out : Cpu} {events : List Event}
+    (finished : runUntilReturn base allowed schedule fuel depth tick state = some (out, events))
+    (extra : Nat) :
+    runUntilReturn base allowed schedule (fuel + extra) depth tick state = some (out, events) := by
+  induction fuel generalizing depth tick state out events with
+  | zero => contradiction
+  | succ fuel ih =>
+    have fuelOrder : fuel + 1 + extra = (fuel + extra) + 1 := by omega
+    rw [fuelOrder, runUntilReturn.eq_2]
+    rw [runUntilReturn.eq_2] at finished
+    cases fetched : stepLoaded base allowed { state with mem := schedule tick state } with
+    | none => simp [fetched, Bind.bind, Option.bind] at finished
+    | some row =>
+      obtain ⟨form, event, next⟩ := row
+      simp only [fetched, Bind.bind, Option.bind] at finished ⊢
+      by_cases done : form = .ret ∧ depth = 0
+      · simpa only [if_pos done] using finished
+      · rw [if_neg done] at finished ⊢
+        cases localRun : runUntilReturn base allowed schedule fuel (form.depthAfter depth) (tick + 1) next with
+        | none => simp [localRun] at finished
+        | some result =>
+          obtain ⟨last, tail⟩ := result
+          simp only [localRun, pure, Option.some.injEq, Prod.mk.injEq] at finished
+          obtain ⟨rfl, rfl⟩ := finished
+          rw [ih localRun]
+          rfl
+
 end Rlp.X86_64

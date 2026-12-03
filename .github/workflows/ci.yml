@@ -69,7 +69,11 @@ jobs:
       - name: Check pinned sources, axiom dependencies and fresh kernel replay
         run: |
           lake env true
-          python3 -I tests/runner/check_lean_dependencies.py
+          if [ "${{ matrix.suite }}" = reference ]; then
+            python3 -I tests/runner/check_lean_dependencies.py
+          else
+            python3 -I tests/runner/check_lean_dependencies.py --models
+          fi
           lake build "${{ matrix.audit }}"
           python3 -I tests/runner/replay_lean.py "${{ matrix.replay }}"
       - name: Run RLP vectors against the Lean reference

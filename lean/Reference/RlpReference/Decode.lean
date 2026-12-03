@@ -19,32 +19,45 @@ structure Head (pos limit : Nat) where
   inside : start + length ≤ limit
   listProgress : kind = .list → pos < start
 
+def prefixKind (first : UInt8) : Kind := if first < 0xc0 then .bytes else .list
+
+def prefixTag (first : UInt8) : Nat :=
+  if first < 0xc0 then first.toNat - 128 else first.toNat - 192
+
+/-- The nested long form checks the enclosing extent before rejecting a short
+payload in long form. At the root that canonicality check already ran. -/
+def finishHeader (input : ByteArray) (pos limit width len : Nat) (bound : limit ≤ input.size)
+    (kind : Kind) (root : Bool) : Except HeaderError (Head pos limit) :=
+  let start := pos+1+width
+  if fit : start + len ≤ limit then
+    if root && start + len != limit then .error .trailingBytes
+    else if width > 0 && len < 56 then .error .nonCanonical
+    else if single : kind = .bytes ∧ len = 1 then
+      if input[start]'(by omega) < 0x80 then .error .nonCanonical
+      else .ok ⟨kind, start, len, by dsimp [start]; omega, fit, by dsimp [start]; omega⟩
+    else .ok ⟨kind, start, len, by dsimp [start]; omega, fit, by dsimp [start]; omega⟩
+  else .error .truncated
+
 /-- At the root ethereum-rlp checks the declared total before descending.
 Inside a list it first checks that the child fits the enclosing payload. -/
 def readHeader (input : ByteArray) (pos limit : Nat) (h : pos < limit)
-    (bound : limit ≤ input.size) (root : Bool) : Except HeaderError (Head pos limit) := do
+    (bound : limit ≤ input.size) (root : Bool) : Except HeaderError (Head pos limit) :=
   let first := input[pos]'(by omega)
   if first < 0x80 then
-    if root && pos + 1 != limit then throw .negativeLength
-    return ⟨.bytes, pos, 1, by omega, by omega, by simp⟩
-  let kind := if first < 0xc0 then Kind.bytes else Kind.list
-  let tag := if first < 0xc0 then first.toNat - 0x80 else first.toNat - 0xc0
-  let width := tag - 55
-  let start := pos + 1 + width
-  if hHead : start ≤ limit then
-    let length ← if hz : width = 0 then pure tag else do
-      if input[pos+1]'(by dsimp [start] at hHead; omega) = 0 then throw .nonCanonical
-      let n := EthLib.Serialization.Rlp.readBigEndian input (pos+1) width 0 (by dsimp [start] at hHead; omega)
-      if root && n < 56 then throw .nonCanonical
-      pure n
-    if fit : start + length ≤ limit then
-      if root && start + length != limit then throw .trailingBytes
-      if width > 0 && length < 56 then throw .nonCanonical
-      if single : kind = .bytes ∧ length = 1 then
-        if input[start]'(by omega) < 0x80 then throw .nonCanonical
-      return ⟨kind, start, length, by dsimp [start]; omega, fit, by intro; dsimp [start]; omega⟩
-    else throw .truncated
-  else throw .truncated
+    if root && pos + 1 != limit then .error .negativeLength
+    else .ok ⟨.bytes, pos, 1, by omega, by omega, by simp⟩
+  else
+    let kind := prefixKind first
+    let tag := prefixTag first
+    let width := tag - 55
+    if hHead : pos + 1 + width ≤ limit then
+      if hz : width = 0 then finishHeader input pos limit width tag bound kind root
+      else if input[pos+1]'(by omega) = 0 then .error .nonCanonical
+      else
+        let len := EthLib.Serialization.Rlp.readBigEndian input (pos+1) width 0 (by omega)
+        if root && len < 56 then .error .nonCanonical
+        else finishHeader input pos limit width len bound kind root
+    else .error .truncated
 
 structure Frame (size : Nat) where
   index : Nat

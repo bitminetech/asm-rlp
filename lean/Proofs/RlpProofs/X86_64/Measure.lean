@@ -25,6 +25,41 @@ theorem measurePrefix_image : measurePrefixForms.all
     (fun (offset, form, length) => decide (imageDecode offset = some (form, length))) = true := by
   decide +kernel
 
+private def prefixGrants (base : Val) (allowed : Access → Bool) :
+    List (Nat × Form × Nat) → Cpu → Prop
+  | [], _ => True
+  | (offset, form, length) :: rest, state =>
+    let next := X86.step ⟨form.operation, length⟩ state
+    state.rip = base + BitVec.ofNat 64 offset ∧ ImageLoaded base state.mem ∧ state.ms = none ∧
+      (observation form length state).accesses.all allowed = true ∧ next.ms = none ∧ form ≠ .ret ∧
+      form.depthAfter 0 = 0 ∧ prefixGrants base allowed rest next
+
+private theorem prefix_prepend {base : Val} {allowed : Access → Bool}
+    (steps : List (Nat × Form × Nat)) (s : Cpu) (fuel tick : Nat)
+    (decoded : steps.all (fun (offset, form, length) =>
+      decide (imageDecode offset = some (form, length))) = true)
+    (grants : prefixGrants base allowed steps s) {out : Cpu} {tail : List Event}
+    (ret : runUntilReturn base allowed sequential fuel 0 (tick + steps.length)
+      (X86.run (steps.map fun (_, form, length) => ⟨form.operation, length⟩) s) = some (out, tail)) :
+    ∃ headTrace : List Event, headTrace.length = steps.length ∧
+      runUntilReturn base allowed sequential (fuel + steps.length) 0 tick s =
+        some (out, headTrace ++ tail) := by
+  induction steps generalizing s tick with
+  | nil => exact ⟨[], rfl, ret⟩
+  | cons entry rest ih =>
+    obtain ⟨offset, form, length⟩ := entry
+    obtain ⟨pc, loaded, live, permits, nextLive, ordinary, depth, ready⟩ := grants
+    simp only [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at decoded
+    have fetched := stepLoaded_of_image loaded pc decoded.1 live permits nextLive
+    have index : tick + (rest.length + 1) = tick + 1 + rest.length := by omega
+    simp only [List.length_cons, List.map_cons, X86.run, List.foldl_cons] at ret
+    rw [index] at ret
+    obtain ⟨trace, traceLen, actual⟩ := ih _ (tick + 1) decoded.2 ready ret
+    refine ⟨observation form length s :: trace, by simp [traceLen], ?_⟩
+    apply runUntilReturn_prepend fetched (.inl ordinary)
+    rw [depth]
+    exact actual
+
 def measureCount (s : Cpu) : Val := s.mem.readSize .q (s.regs.get .rdi + 16)
 
 def measureScratch (s : Cpu) : Val := s.mem.readSize .q (s.regs.get .rdx)
@@ -38,6 +73,119 @@ private theorem step_cmp_word_memory {s : Cpu} {length : Nat} (h : s.ms = none)
         rip := s.rip + BitVec.ofNat 64 length } := by
   simp [X86.step, Cpu.stopped, Cpu.readOperand, Cpu.readMem, Cpu.setFlags, Cpu.setRip,
     wellFormed2, Operand.isMem, h, unlocked]
+
+set_option maxRecDepth 12000 in
+set_option maxHeartbeats 1000000 in
+private theorem measurePrefix_grants (base : Val) (allowed : Access → Bool) (s : Cpu)
+    (pc : s.rip = base + 0x280) (loaded : ImageLoaded base s.mem) (live : s.ms = none)
+    (fetch : ∀ row ∈ measurePrefixForms, allowed ⟨.fetch, base + BitVec.ofNat 64 row.1, row.2.2⟩ = true)
+    (itemOffset : allowed ⟨.read, s.regs.get .rdi + 8, 8⟩ = true)
+    (count : allowed ⟨.read, s.regs.get .rdi + 16, 8⟩ = true)
+    (dataOffset : allowed ⟨.read, s.regs.get .rsi + 8, 8⟩ = true)
+    (scratch : allowed ⟨.read, s.regs.get .rdx, 8⟩ = true) :
+    prefixGrants base allowed measurePrefixForms s := by
+  let s1 : Cpu := { s with
+    regs := s.regs.set .r8 (s.mem.readSize .q (s.regs.get .rdi + 8)), rip := base + 0x284 }
+  let s2 : Cpu := { s1 with
+    regs := s1.regs.set .r8 (s1.getReg .q .r8 + s1.getReg .q .rdi),
+    flags := Flags.add .q (s1.getReg .q .r8) (s1.getReg .q .rdi) s1.flags, rip := base + 0x287 }
+  let s3 : Cpu := { s2 with
+    regs := s2.regs.set .r9 (s.mem.readSize .q (s.regs.get .rdi + 16)), rip := base + 0x28b }
+  let s4 : Cpu := { s3 with
+    regs := s3.regs.set .rax (s.mem.readSize .q (s.regs.get .rsi + 8)), rip := base + 0x28f }
+  let s5 : Cpu := { s4 with
+    regs := s4.regs.set .rsi (s4.getReg .q .rsi + s4.getReg .q .rax),
+    flags := Flags.add .q (s4.getReg .q .rsi) (s4.getReg .q .rax) s4.flags, rip := base + 0x292 }
+  let s6 : Cpu := { s5 with
+    regs := s5.regs.set .rax (s5.regs.get .r9 * 8 + 8), rip := base + 0x29a }
+  let s7 : Cpu := { s6 with
+    flags := Flags.sub .q (s.mem.readSize .q (s.regs.get .rdx)) (s6.getReg .q .rax) s6.flags,
+    rip := base + 0x29d }
+  have step1 : X86.step ⟨.mov .q (.reg .r8) (.mem (atRegister .rdi 8)), 4⟩ s = s1 := by
+    rw [step_mov_reg_mem .q .r8 (atRegister .rdi 8) live rfl]
+    simp [s1, atRegister, Ea.addr, Ea.offset, Value.writeView, pc, BitVec.add_assoc]
+  have step2 : X86.step ⟨.bin .add .q (.reg .r8) (.reg .rdi), 3⟩ s1 = s2 := by
+    rw [step_add_reg_reg .q .r8 .rdi (by exact live)]
+    simp [s2, s1, Flags.addResult, Value.writeView, BitVec.add_assoc]
+  have step3 : X86.step ⟨.mov .q (.reg .r9) (.mem (atRegister .rdi 16)), 4⟩ s2 = s3 := by
+    rw [step_mov_reg_mem .q .r9 (atRegister .rdi 16) (by exact live) rfl]
+    simp [s3, s2, s1, atRegister, Ea.addr, Ea.offset, Value.writeView, Regs.get_set_ne, BitVec.add_assoc]
+  have step4 : X86.step ⟨.mov .q (.reg .rax) (.mem (atRegister .rsi 8)), 4⟩ s3 = s4 := by
+    rw [step_mov_reg_mem .q .rax (atRegister .rsi 8) (by exact live) rfl]
+    simp [s4, s3, s2, s1, atRegister, Ea.addr, Ea.offset, Value.writeView, Regs.get_set_ne, BitVec.add_assoc]
+  have step5 : X86.step ⟨.bin .add .q (.reg .rsi) (.reg .rax), 3⟩ s4 = s5 := by
+    rw [step_add_reg_reg .q .rsi .rax (by exact live)]
+    simp [s5, s4, Flags.addResult, Value.writeView, BitVec.add_assoc]
+  have step6 : X86.step ⟨.lea .q .rax { index := some .r9, scale := .s8, disp := 8 }, 8⟩ s5 = s6 := by
+    rw [step_lea .q .rax _ (by exact live) rfl]
+    simp [s6, s5, Ea.offset, Scale.toVal, Value.writeView, BitVec.add_assoc]
+  have step7 : X86.step ⟨.bin .cmp .q (.mem (atRegister .rdx)) (.reg .rax), 3⟩ s6 = s7 := by
+    rw [step_cmp_word_memory (by exact live) (atRegister .rdx) .rax rfl]
+    simp [s7, s6, s5, s4, s3, s2, s1, atRegister, Ea.addr, Ea.offset, Regs.get_set_ne, BitVec.add_assoc]
+  have addStage (row : Nat × Form × Nat) (rest : List (Nat × Form × Nat)) (st next : Cpu)
+      (statePC : st.rip = base + BitVec.ofNat 64 row.1)
+      (mem : st.mem = s.mem) (isLive : st.ms = none)
+      (enabled : (observation row.2.1 row.2.2 st).accesses.all allowed = true)
+      (sem : X86.step ⟨row.2.1.operation, row.2.2⟩ st = next)
+      (nextLive : next.ms = none) (ordinary : row.2.1 ≠ .ret) (depth : row.2.1.depthAfter 0 = 0)
+      (following : prefixGrants base allowed rest next) :
+      prefixGrants base allowed (row :: rest) st := by
+    rcases row with ⟨off, form, length⟩
+    unfold prefixGrants
+    rw [sem]
+    exact ⟨statePC, mem ▸ loaded, isLive, enabled, nextLive, ordinary, depth, following⟩
+  have f0 := fetch measurePrefixForms[0] (List.getElem_mem (by decide))
+  have f1 := fetch measurePrefixForms[1] (List.getElem_mem (by decide))
+  have f2 := fetch measurePrefixForms[2] (List.getElem_mem (by decide))
+  have f3 := fetch measurePrefixForms[3] (List.getElem_mem (by decide))
+  have f4 := fetch measurePrefixForms[4] (List.getElem_mem (by decide))
+  have f5 := fetch measurePrefixForms[5] (List.getElem_mem (by decide))
+  have f6 := fetch measurePrefixForms[6] (List.getElem_mem (by decide))
+  have ready0 : (observation measurePrefixForms[0].2.1 4 s).accesses.all allowed = true := by
+    change (allowed ⟨.fetch, s.rip, 4⟩ &&
+      (allowed ⟨.read, (atRegister .rdi 8).addr s (s.rip + 4), 8⟩ && true)) = true
+    rw [pc, (show allowed ⟨.fetch, base + 0x280, 4⟩ = true from f0)]
+    have ea : (atRegister .rdi 8).addr s (base + 0x280 + 4) = s.regs.get .rdi + 8 := by
+      simp [atRegister, Ea.addr, Ea.offset]
+    rw [ea, itemOffset]
+    rfl
+  have ready1 : (observation measurePrefixForms[1].2.1 3 s1).accesses.all allowed = true := by
+    change (allowed ⟨.fetch, base + 0x284, 3⟩ && true) = true
+    exact congrArg (fun x => x && true) f1
+  have ready2 : (observation measurePrefixForms[2].2.1 4 s2).accesses.all allowed = true := by
+    change (allowed ⟨.fetch, base + 0x287, 4⟩ &&
+      (allowed ⟨.read, (atRegister .rdi 16).addr s2 (s2.rip + 4), 8⟩ && true)) = true
+    have ea : (atRegister .rdi 16).addr s2 (s2.rip + 4) = s.regs.get .rdi + 16 := by
+      simp [s2, s1, atRegister, Ea.addr, Ea.offset, Regs.get_set_ne]
+    rw [ea, count, (show allowed ⟨.fetch, base + 0x287, 4⟩ = true from f2)]
+    rfl
+  have ready3 : (observation measurePrefixForms[3].2.1 4 s3).accesses.all allowed = true := by
+    change (allowed ⟨.fetch, base + 0x28b, 4⟩ &&
+      (allowed ⟨.read, (atRegister .rsi 8).addr s3 (s3.rip + 4), 8⟩ && true)) = true
+    have ea : (atRegister .rsi 8).addr s3 (s3.rip + 4) = s.regs.get .rsi + 8 := by
+      simp [s3, s2, s1, atRegister, Ea.addr, Ea.offset, Regs.get_set_ne]
+    rw [ea, dataOffset, (show allowed ⟨.fetch, base + 0x28b, 4⟩ = true from f3)]
+    rfl
+  have ready4 : (observation measurePrefixForms[4].2.1 3 s4).accesses.all allowed = true := by
+    change (allowed ⟨.fetch, base + 0x28f, 3⟩ && true) = true
+    exact congrArg (fun x => x && true) f4
+  have ready5 : (observation measurePrefixForms[5].2.1 8 s5).accesses.all allowed = true := by
+    change (allowed ⟨.fetch, base + 0x292, 8⟩ && true) = true
+    exact congrArg (fun x => x && true) f5
+  have ready6 : (observation measurePrefixForms[6].2.1 3 s6).accesses.all allowed = true := by
+    change (allowed ⟨.fetch, base + 0x29a, 3⟩ &&
+      (allowed ⟨.read, (atRegister .rdx).addr s6 (s6.rip + 3), 8⟩ && true)) = true
+    have ea : (atRegister .rdx).addr s6 (s6.rip + 3) = s.regs.get .rdx := by
+      simp [s6, s5, s4, s3, s2, s1, atRegister, Ea.addr, Ea.offset, Regs.get_set_ne]
+    rw [ea, scratch, (show allowed ⟨.fetch, base + 0x29a, 3⟩ = true from f6)]
+    rfl
+  refine addStage measurePrefixForms[0] _ s s1 pc rfl live ready0 step1 live (by decide) rfl ?_
+  refine addStage measurePrefixForms[1] _ s1 s2 rfl rfl live ready1 step2 live (by decide) rfl ?_
+  refine addStage measurePrefixForms[2] _ s2 s3 rfl rfl live ready2 step3 live (by decide) rfl ?_
+  refine addStage measurePrefixForms[3] _ s3 s4 rfl rfl live ready3 step4 live (by decide) rfl ?_
+  refine addStage measurePrefixForms[4] _ s4 s5 rfl rfl live ready4 step5 live (by decide) rfl ?_
+  refine addStage measurePrefixForms[5] _ s5 s6 rfl rfl live ready5 step6 live (by decide) rfl ?_
+  exact addStage measurePrefixForms[6] [] s6 s7 rfl rfl live ready6 step7 live (by decide) rfl trivial
 
 set_option maxRecDepth 10000 in
 set_option maxHeartbeats 2500000 in
@@ -68,6 +216,41 @@ theorem measure_prefix_cpu (s : Cpu) (live : s.ms = none) :
   simp [atRegister, measureCount, measureScratch, Ea.addr, Ea.offset, Scale.toVal,
     Cpu.getReg, Value.uval, Value.writeView, Flags.sub, Flags.subCF,
     BitVec.add_assoc, Regs.get_set_ne, live] <;> rfl
+
+set_option maxRecDepth 10000 in
+set_option maxHeartbeats 2500000 in
+/-- Under the ABI size bound, the hardware carry compares the complete
+mathematical scratch requirement with the advertised capacity. -/
+theorem measure_prefix_words (s : Cpu) (live : s.ms = none) (count capacity : Nat)
+    (items : Rlp.Layout.WordAt s.mem.read (s.regs.get .rdi) 16 count)
+    (scratch : Rlp.Layout.WordAt s.mem.read (s.regs.get .rdx) 0 capacity)
+    (fits : Rlp.Reference.scratchSize count < 2 ^ 64) :
+    (X86.run measurePrefix s).flags.cf = decide (capacity < Rlp.Reference.scratchSize count) := by
+  have carry : (X86.run measurePrefix s).flags.cf =
+      decide ((measureScratch s).toNat < (measureCount s * 8 + 8).toNat) :=
+    (measure_prefix_cpu s live).2.2.2.2.2.2
+  have countWord := read_word_at items
+  have scratchWord := read_word_at scratch
+  change measureCount s = BitVec.ofNat 64 count at countWord
+  have capacityWord : measureScratch s = BitVec.ofNat 64 capacity := by
+    simpa only [BitVec.add_zero, measureScratch] using scratchWord
+  rw [countWord, capacityWord] at carry
+  have capacityNat : (BitVec.ofNat 64 capacity).toNat = capacity :=
+    by rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt scratch.1
+  have countNat : (BitVec.ofNat 64 count).toNat = count :=
+    by rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt items.1
+  have required : (BitVec.ofNat 64 count * 8 + 8).toNat = Rlp.Reference.scratchSize count := by
+    simp only [BitVec.toNat_add, BitVec.toNat_mul, countNat]
+    have product : count * 8 < 2 ^ 64 := by
+      unfold Rlp.Reference.scratchSize at fits
+      omega
+    change ((count * 8) % (2 ^ 64) + 8) % (2 ^ 64) = Rlp.Reference.scratchSize count
+    rw [Nat.mod_eq_of_lt product]
+    have sum : count * 8 + 8 = Rlp.Reference.scratchSize count := by
+      unfold Rlp.Reference.scratchSize
+      omega
+    rw [sum, Nat.mod_eq_of_lt fits]
+  rwa [required, capacityNat] at carry
 
 def measureRefusalForms : List (Nat × Form × Nat) := [
   ⟨0x29d, .branch .b 0xae, 6⟩,
@@ -168,5 +351,68 @@ theorem measure_refusal_loaded (base : Val) (allowed : Access → Bool) (s : Cpu
     observation .ret 1 afterStatus], ?_, rfl⟩
   exact runUntilReturn_prepend branchStep (.inl (by decide))
     (runUntilReturn_prepend statusStep (.inl (by decide)) (runUntilReturn_return returnStep))
+
+/-- The complete ten-instruction execution of `rlp_measure` when scratch
+capacity is insufficient. The footprint is the entry code, public headers and
+saved link, and the actual run preserves memory. -/
+theorem measure_insufficient_loaded (base : Val) (allowed : Access → Bool) (s : Cpu)
+    (pc : s.rip = base + 0x280) (loaded : ImageLoaded base s.mem) (live : s.ms = none)
+    (fetch : ∀ row ∈ measurePrefixForms ++ measureRefusalForms,
+      allowed ⟨.fetch, base + BitVec.ofNat 64 row.1, row.2.2⟩ = true)
+    (itemOffset : allowed ⟨.read, s.regs.get .rdi + 8, 8⟩ = true)
+    (countGrant : allowed ⟨.read, s.regs.get .rdi + 16, 8⟩ = true)
+    (dataOffset : allowed ⟨.read, s.regs.get .rsi + 8, 8⟩ = true)
+    (scratchGrant : allowed ⟨.read, s.regs.get .rdx, 8⟩ = true)
+    (target : canonical (base + 0x351) = true)
+    (returnLink : canonical (s.mem.readSize .q (s.regs.get .rsp)) = true)
+    (linkGrant : allowed ⟨.read, s.regs.get .rsp, 8⟩ = true)
+    (count capacity : Nat)
+    (items : Rlp.Layout.WordAt s.mem.read (s.regs.get .rdi) 16 count)
+    (scratch : Rlp.Layout.WordAt s.mem.read (s.regs.get .rdx) 0 capacity)
+    (fits : Rlp.Reference.scratchSize count < 2 ^ 64)
+    (insufficient : capacity < Rlp.Reference.scratchSize count) :
+    ∃ out trace, runUntilReturn base allowed sequential 10 0 0 s = some (out, trace) ∧
+      out.regs.get .rax = 1 ∧ out.regs.get .rsp = s.regs.get .rsp + 8 ∧
+      out.rip = s.mem.readSize .q (s.regs.get .rsp) ∧ out.mem = s.mem ∧
+      out.ms = none ∧ trace.length = 10 := by
+  let afterPrefix := X86.run measurePrefix s
+  have prelude := measure_prefix_cpu s live
+  obtain ⟨prefixPC, prefixMem, prefixLive, prefixSP, _, _, _⟩ := prelude
+  have postPC : afterPrefix.rip = base + 0x29d := by
+    change (X86.run measurePrefix s).rip = _
+    rw [prefixPC, pc, BitVec.add_assoc]
+    rfl
+  have carry : afterPrefix.flags.cf = true := by
+    change (X86.run measurePrefix s).flags.cf = true
+    rw [measure_prefix_words s live count capacity items scratch fits, decide_eq_true_eq]
+    exact insufficient
+  have postLink : canonical (afterPrefix.mem.readSize .q (afterPrefix.regs.get .rsp)) = true := by
+    change canonical ((X86.run measurePrefix s).mem.readSize .q
+      ((X86.run measurePrefix s).regs.get .rsp)) = true
+    rw [prefixMem, prefixSP]
+    exact returnLink
+  have stackGrant : allowed ⟨.read, afterPrefix.regs.get .rsp, 8⟩ = true := by
+    change allowed ⟨.read, (X86.run measurePrefix s).regs.get .rsp, 8⟩ = true
+    rwa [prefixSP]
+  have tailFetch (index : Nat) (bound : index < measureRefusalForms.length) :=
+    fetch measureRefusalForms[index] (List.mem_append_right _ (List.getElem_mem bound))
+  obtain ⟨tail, ret, tailLength⟩ := measure_refusal_loaded base allowed afterPrefix 7 postPC
+    (prefixMem ▸ loaded) prefixLive carry target postLink
+    (tailFetch 0 (by decide)) (tailFetch 1 (by decide)) (tailFetch 2 (by decide)) stackGrant
+  have grants := measurePrefix_grants base allowed s pc loaded live
+    (fun row mem => fetch row (List.mem_append_left _ mem)) itemOffset countGrant dataOffset scratchGrant
+  obtain ⟨leading, countLeading, actual⟩ :=
+    prefix_prepend measurePrefixForms s 3 0 measurePrefix_image grants ret
+  refine ⟨_, leading ++ tail, actual, ?_, ?_, ?_, prefixMem, prefixLive, ?_⟩
+  · simp [Regs.get_set_ne]
+  · change ((afterPrefix.regs.set .rax 1).set .rsp (afterPrefix.regs.get .rsp + 8)).get .rsp =
+      s.regs.get .rsp + 8
+    rw [Regs.get_set_same]
+    exact congrArg (fun x => x + 8) prefixSP
+  · change (X86.run measurePrefix s).mem.readSize .q
+      ((X86.run measurePrefix s).regs.get .rsp) = _
+    rw [prefixMem, prefixSP]
+  · rw [List.length_append, countLeading, tailLength]
+    rfl
 
 end Rlp.X86_64

@@ -39,8 +39,65 @@ theorem materialize_read (bytes : Memory) (address : Val) :
     obtain ⟨_, _, rfl⟩ := List.mem_map.mp inside
     rfl
 
-def resume (external : Nat → Memory → Memory) : Schedule :=
-  fun tick state => materialize (external tick (memory state))
+noncomputable def resume (external : Nat → Memory → Memory) : Schedule :=
+  fun tick state => by
+    classical
+    let bytes := external tick (memory state)
+    exact if bytes = memory state then state.mem else materialize bytes
+
+theorem resume_read (external : Nat → Memory → Memory) (tick : Nat) (state : Cpu) (address : Val) :
+    (resume external tick state).read address = external tick (memory state) address := by
+  classical
+  by_cases unchanged : external tick (memory state) = memory state
+  · simpa only [resume, if_pos unchanged] using (congrFun unchanged address).symm
+  · simp [resume, unchanged, materialize_read]
+
+theorem resume_idle : resume (fun _ m => m) = sequential := by
+  funext tick state
+  simp [resume, sequential]
+
+theorem resume_readSize (external : Nat → Memory → Memory) (tick : Nat) (state : Cpu)
+    (footprint : Val → Prop) (preserves : Preserves footprint external)
+    (size : Size) (base : Val)
+    (borrowed : ∀ offset < size.bytes, footprint (base + BitVec.ofNat 64 offset)) :
+    (resume external tick state).readSize size base = state.mem.readSize size base := by
+  apply Mem.readN_congr
+  intro offset inside
+  rw [resume_read, preserves tick (memory state) _ (borrowed offset inside)]
+  rfl
+
+theorem code_address {code : Region} (valid : code.Valid) {offset : Nat}
+    (inCode : offset < code.bytes) : code.Contains (code.base + BitVec.ofNat 64 offset) := by
+  have bounds : code.base.toNat + code.bytes ≤ 2 ^ 64 := valid
+  have offsetSmall : offset < 2 ^ 64 := by omega
+  have sumSmall : code.base.toNat + offset < 2 ^ 64 := by omega
+  unfold Region.Contains
+  rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt offsetSmall, Nat.mod_eq_of_lt sumSmall]
+  omega
+
+theorem resume_image {call : Rlp.Layout.Call} {place : Rlp.Baseline.Placement}
+    {state : Cpu} (external : Nat → Memory → Memory) (tick : Nat)
+    (preserves : Preserves (place.footprint call) external)
+    (valid : place.code.Valid) (imageFits : image.size ≤ place.code.bytes)
+    (loaded : ImageLoaded place.code.base state.mem) :
+    ImageLoaded place.code.base (resume external tick state) := by
+  intro site member
+  have original := loaded site member
+  rw [← original]
+  obtain ⟨r, _, belongs⟩ := List.mem_flatMap.mp member
+  have siteBound := (site_checked belongs).1
+  unfold Site.next at siteBound
+  apply Array.ext
+  · simp [readBytes]
+  · intro index left right
+    simp only [readBytes, Array.getElem_ofFn]
+    apply congrArg UInt8.ofBitVec
+    rw [resume_read]
+    apply preserves tick (memory state)
+    refine ⟨place.code, by simp, ?_⟩
+    have inside : index < site.length := by simpa [readBytes] using left
+    rw [BitVec.add_assoc, ← BitVec.ofNat_add]
+    exact code_address valid (show site.offset + index < place.code.bytes by omega)
 
 def Access.addresses (access : Access) : List Val :=
   (List.range access.length).map fun offset => access.address + BitVec.ofNat 64 offset
@@ -101,5 +158,12 @@ noncomputable def scheduledRun (place : Rlp.Baseline.Placement) (authority : Aut
     Option (Cpu × List Rlp.Baseline.Event) :=
   (runUntilReturn place.code.base (permits authority) (resume external) fuel 0 0 state).map
     (fun (out, events) => (out, events.map Event.public))
+
+theorem scheduledRun_idle (place : Rlp.Baseline.Placement) (authority : Authority)
+    (fuel : Nat) (state : Cpu) :
+    scheduledRun place authority (fun _ m => m) fuel state =
+      (runUntilReturn place.code.base (permits authority) sequential fuel 0 0 state).map
+        (fun (out, events) => (out, events.map Event.public)) := by
+  rw [scheduledRun, resume_idle]
 
 end Rlp.X86_64

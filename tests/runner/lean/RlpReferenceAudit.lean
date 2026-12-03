@@ -12,3 +12,12 @@ audit_rlp_axioms Rlp.Reference.decode_sufficient
   Rlp.Reference.rlp_encode_canonical
   Rlp.Reference.child_add_fits
   Rlp.Reference.recover_list_payload
+  Rlp.Reference.readHeader_sound
+  Rlp.Reference.decode_accepted
+  Rlp.Reference.readHeader_complete
+  Rlp.Reference.decode_acceptance_iff
+  Rlp.Reference.total_child_iterations
+  Rlp.Reference.DecoderRecords.result
+  Rlp.Layout.public_measure
+  Rlp.Layout.public_encode_size
+  Rlp.Layout.public_encode_observation
