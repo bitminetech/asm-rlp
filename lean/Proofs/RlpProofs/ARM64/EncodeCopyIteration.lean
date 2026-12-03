@@ -15,7 +15,8 @@ structure CopyLoan (P : Addr → Prop) (src dst : Region)
   sourceArg : s.readReg64 .x3 = src.base + BitVec.ofNat 64 sourceOffset
   destArg : s.readReg64 .x11 = dst.base + BitVec.ofNat 64 destOffset
   counter : s.readReg64 .x4 = BitVec.ofNat 64 remaining
-  readable : ∀ a, src.Contains a → s.mem.canRead a 1 = true
+  readable : ∀ lane, lane < remaining →
+    s.mem.canRead (src.base + BitVec.ofNat 64 (sourceOffset+lane)) 1 = true
   writable : ∀ a, dst.Contains a → s.mem.canWrite a 1 = true
   sourceLoan : ∀ a, src.Contains a → P a
   destLoan : ∀ a, dst.Contains a → P a
@@ -42,9 +43,9 @@ theorem EncodeCopyWidth.copy_iteration (kind : EncodeCopyWidth)
   let k := kind.size.bytes
   have rawSource : s.mem.canRead (s.readReg64 .x3) k = true := by
     rw [loans.sourceArg]
-    exact caller_region_read _ src loans.validSource loans.readable sourceOffset k (by
-      have := loans.sourceRoom
-      omega)
+    apply caller_read_of_bytes
+    intro lane bound
+    simpa only [BitVec.ofNat_add, BitVec.add_assoc] using loans.readable lane (by omega)
   have rawDest : s.mem.canWrite (s.readReg64 .x11) k = true := by
     rw [loans.destArg]
     exact caller_region_write _ dst loans.validDestination loans.writable destOffset k (by
@@ -101,7 +102,8 @@ theorem EncodeCopyWidth.copy_iteration (kind : EncodeCopyWidth)
       omega
     · intro a h
       rw [result]
-      exact kind.copy_read_permissions _ _ _ _ _ (loans.readable a h)
+      exact kind.copy_read_permissions _ _ _ _ _ (by
+        simpa only [Nat.add_assoc] using loans.readable (k+a) (by omega))
     · intro a h
       rw [result, kind.copy_write_permissions]
       exact loans.writable a h

@@ -141,9 +141,12 @@ theorem encode_one_record {P : Addr → Prop} {base ret : Addr} {items data scra
       exact subWord exactWord
     have itemRoom := cursor.sourceTable.1.2.2.2.1
     have readRow : picked.mem.canRead ((items.base+BitVec.ofNat 64 (itemsOffset+32*i))+16#64) 8 = true := by
-      rw [same, BitVec.add_assoc, ← BitVec.ofNat_add]
-      exact caller_region_read _ items cursor.sourceTable.1.1.1
-        (fun a h => cursor.readable a (.inl h)) _ 8 (by omega)
+      have valid : (Region.mk (items.base+BitVec.ofNat 64 itemsOffset) (32*records.size)).Valid :=
+        (subregion cursor.sourceTable.1.1.1 itemRoom (by omega)).1
+      rw [same]
+      have read := caller_region_read s.mem _ valid (fun a h => cursor.readable a (.inl h))
+        (32*i+16) 8 (by change 32*i+16+8 ≤ 32*records.size; omega)
+      simpa only [Region.base, BitVec.ofNat_add, BitVec.add_assoc] using read
     have headerOwn (j : Nat) (bound : j < 8) :
         P (items.base+BitVec.ofNat 64 (itemsOffset+32*i)+16#64+BitVec.ofNat 64 j) := by
       simp only [BitVec.add_assoc, ← BitVec.ofNat_add]

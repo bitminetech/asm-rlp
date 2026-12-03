@@ -27,7 +27,8 @@ theorem encode_byte_record {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
       ((encodeBytes (bytes.extract row.offset (row.offset+row.length))).toOption.getD ByteArray.empty).size ≤ out.bytes)
     (pc : s.pc = base + 0x408#64) (loaded : (program base).CodeLoaded s.mem)
     (running : s.status = .Running) (code : CodeProtected P base)
-    (readSource : ∀ a, data.Contains a → s.mem.canRead a 1 = true)
+    (readSource : ∀ a, (Region.mk (data.base+BitVec.ofNat 64 dataOffset) bytes.size).Contains a →
+      s.mem.canRead a 1 = true)
     (writeOut : ∀ a, out.Contains a → s.mem.canWrite a 1 = true)
     (grantData : ∀ a, data.Contains a → P a) (grantOut : ∀ a, out.Contains a → P a) :
     let piece := (encodeBytes (bytes.extract row.offset (row.offset+row.length))).toOption.getD ByteArray.empty
@@ -65,7 +66,12 @@ theorem encode_byte_record {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
     omega
   have loan : CopyLoan P data out (dataOffset+row.offset) destOffset row.length ready :=
     ⟨layout.1.1.1, validOut, disjoint, sourceRoom, rawRoom, word.1, payloadAddr, destination.trans outPtr,
-      payloadLen, readSource, writeOut, grantData, grantOut⟩
+      payloadLen, ?_, writeOut, grantData, grantOut⟩
+  intro lane h
+  have dataRegion : (Region.mk (data.base+BitVec.ofNat 64 dataOffset) bytes.size).Valid :=
+    (subregion layout.1.1.1 layout.1.2.2.2.1 (by omega)).1
+  simpa only [BitVec.ofNat_add, BitVec.add_assoc] using
+    readSource _ (caller_region_contains_offset _ dataRegion (row.offset+lane) (by omega))
   obtain ⟨after, body, emit, count, record, writes, reads⟩ :=
     encode_byte_record_body (ret := ret) loan layout fits outFits pieceRoom atBytes loaded running code
   have kept0 : CopyKeepsLoop s checked :=

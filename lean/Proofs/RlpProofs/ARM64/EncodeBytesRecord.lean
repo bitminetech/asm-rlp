@@ -57,7 +57,7 @@ theorem encode_byte_record_body {P : Addr → Prop} {base ret : Addr} {s : Arm64
     exact caller_region_contains_offset source loan.validSource _ (by have := loan.sourceRoom; omega)
   obtain ⟨ready, select, selected, selectLen, readyPC, active, memory, sourceArg, lengthArg, outputArg, literal, kept⟩ :=
     encode_bytes_select (ret := ret) byte pc mapped running code loan.counter loan.countFits firstByte
-      (fun unit => loan.readable _ (permitted unit)) (fun unit => loan.sourceLoan _ (permitted unit))
+      (fun unit => by rw [loan.sourceArg]; simpa only [Nat.add_zero] using loan.readable 0 (by omega)) (fun unit => loan.sourceLoan _ (permitted unit))
   have readyLoan : CopyLoan P source out (dataOffset+itemOffset) outputOffset n ready := by
     refine ⟨loan.validSource, loan.validDestination, loan.separate, loan.sourceRoom, loan.destRoom,
       loan.countFits, sourceArg.trans loan.sourceArg, outputArg.trans loan.destArg,

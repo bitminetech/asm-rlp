@@ -55,8 +55,10 @@ theorem encode_success_body {P : Addr → Prop} {base ret : Addr} {items data sc
     (dataAt : ByteListAt (machineMemory s) data dataOffset bytes)
     (outSized : Sized (machineMemory s) out) (scratchValid : scratch.Valid)
     (apartItems : out.Disjoint items) (apartData : out.Disjoint data) (apartScratch : out.Disjoint scratch)
-    (readItems : ∀ a, items.Contains a → s.mem.canRead a 1 = true)
-    (readData : ∀ a, data.Contains a → s.mem.canRead a 1 = true)
+    (readItemsHeader : ∀ a, (Region.mk items.base 24).Contains a → s.mem.canRead a 1 = true)
+    (readItems : ∀ a, (Region.mk (items.base+BitVec.ofNat 64 itemsOffset) (32*records.size)).Contains a → s.mem.canRead a 1 = true)
+    (readDataHeader : ∀ a, (Region.mk data.base 24).Contains a → s.mem.canRead a 1 = true)
+    (readData : ∀ a, (Region.mk (data.base+BitVec.ofNat 64 dataOffset) bytes.size).Contains a → s.mem.canRead a 1 = true)
     (readScratch : ∀ a, scratch.Contains a → s.mem.canRead a 1 = true)
     (readOut : ∀ a, (Region.mk out.base 8).Contains a → s.mem.canRead a 1 = true)
     (writeOut : ∀ a, out.Contains a → s.mem.canWrite a 1 = true)
@@ -134,7 +136,9 @@ theorem encode_success_body {P : Addr → Prop} {base ret : Addr} {items data sc
       ((congrFun retained ⟨1, by decide⟩).trans itemPtr) ((congrFun retained ⟨2, by decide⟩).trans dataPtr)
       ((congrFun retained ⟨3, by decide⟩).trans scratchPtr) ((congrFun retained ⟨4, by decide⟩).trans outPtr)
       (itemsAt.transport (unchanged items apartItems)) (dataAt.transport (unchanged data apartData)) nextWords initPC
-      mapped active code (fun a h => grantRead a (readItems a h)) (fun a h => grantRead a (readData a h))
+      mapped active code
+      (fun a h => grantRead a (readItemsHeader a h)) (fun a h => grantRead a (readItems a h))
+      (fun a h => grantRead a (readDataHeader a h)) (fun a h => grantRead a (readData a h))
       (fun a h => grantRead a (readScratch a h)) (fun a h => grantWrite a (writeOut a h)) ownItems ownData
   have newSized : Sized (machineMemory published) out := by
     rw [show machineMemory published = _ from congrArg Arm64.Memory.read8 headers]

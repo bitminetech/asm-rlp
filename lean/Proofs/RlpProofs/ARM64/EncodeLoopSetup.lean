@@ -62,8 +62,10 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     (measured : ScratchSuffix s.mem scratch records bytes 0)
     (pc : s.pc = base + 0x3d8#64) (mapped : (program base).CodeLoaded s.mem)
     (live : s.status = .Running) (code : CodeProtected P base)
-    (readItems : ∀ a, items.Contains a → s.mem.canRead a 1 = true)
-    (readData : ∀ a, data.Contains a → s.mem.canRead a 1 = true)
+    (readItemsHeader : ∀ a, (Region.mk items.base 24).Contains a → s.mem.canRead a 1 = true)
+    (readItems : ∀ a, (Region.mk (items.base+BitVec.ofNat 64 itemsOffset) (32*records.size)).Contains a → s.mem.canRead a 1 = true)
+    (readDataHeader : ∀ a, (Region.mk data.base 24).Contains a → s.mem.canRead a 1 = true)
+    (readData : ∀ a, (Region.mk (data.base+BitVec.ofNat 64 dataOffset) bytes.size).Contains a → s.mem.canRead a 1 = true)
     (readScratch : ∀ a, scratch.Contains a → s.mem.canRead a 1 = true)
     (writeOut : ∀ a, out.Contains a → s.mem.canWrite a 1 = true)
     (ownItems : ∀ a, items.Contains a → P a) (ownData : ∀ a, data.Contains a → P a) :
@@ -87,7 +89,10 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     exact read_word_at table.1.2.2.2.2.1
   have itemHeader (off : Nat) (fits : off+8 ≤ 24) :
       s.mem.canRead (items.base+BitVec.ofNat 64 off) 8 = true :=
-    caller_region_read _ items table.1.1.1 readItems off 8 (by have := table.1.2.1; have := table.1.2.2.2.1; omega)
+    have valid := (subregion (start := 0) (len := 24) table.1.1.1
+      (by have := table.1.2.1; have := table.1.2.2.2.1; omega) (by decide)).1
+    have hdr : (Region.mk items.base 24).Valid := by simpa using valid
+    exact caller_region_read _ _ hdr readItemsHeader off 8 fits
   have itemGrant (off k : Nat) (fits : off+8 ≤ 24) (small : k < 8) :
       P (items.base+BitVec.ofNat 64 off+BitVec.ofNat 64 k) := by
     rw [BitVec.add_assoc, ← BitVec.ofNat_add]
@@ -142,7 +147,10 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     (by rw [imageBytes_eq]; decide) (by decide +kernel) at4 (m4.symm ▸ mapped) l4 code dataWord
     (by
       rw [d4,m4]
-      exact caller_region_read _ data payload.1.1.1 readData 8 8 (by have := payload.1.2.1; have := payload.1.2.2.2.1; omega))
+      have valid := (subregion (start := 0) (len := 24) payload.1.1.1
+        (by have := payload.1.2.1; have := payload.1.2.2.2.1; omega) (by decide)).1
+      have hdr : (Region.mk data.base 24).Valid := by simpa using valid
+      exact caller_region_read _ _ hdr readDataHeader 8 8 (by decide))
     (by
       intro i small
       rw [d4, BitVec.add_assoc, ← BitVec.ofNat_add]

@@ -14,7 +14,7 @@ theorem encode_select_record {P : Addr → Prop} {base ret : Addr} {items data s
     (next : i < records.size)
     (cursor : EncodeRecordCursor base items data scratch output itemsOffset dataOffset records bytes before state i)
     (code : CodeProtected P base)
-    (readable : ∀ a, items.Contains a → state.mem.canRead a 1 = true)
+    (readable : ∀ a, (Region.mk (items.base+BitVec.ofNat 64 itemsOffset) (32*records.size)).Contains a → state.mem.canRead a 1 = true)
     (owned : ∀ a, items.Contains a → P a) :
     let row := records[i]
     ∃ after trace, ProtectedPrefix P base ret state trace after ∧ trace.length = 4 ∧
@@ -64,7 +64,11 @@ theorem encode_select_record {P : Addr → Prop} {base ret : Addr} {items data s
     exact read_word_at tableRow.2.1
   have canRead (off : Nat) (fits : off + 8 ≤ 32) :
       addrState.mem.canRead (items.base + BitVec.ofNat 64 (index + off)) 8 = true :=
-    caller_region_read state.mem items itemsValid readable _ 8 (by dsimp [index]; omega)
+    by
+      have valid : (Region.mk (items.base+BitVec.ofNat 64 itemsOffset) (32*records.size)).Valid :=
+        (subregion itemsValid extent (by omega)).1
+      have read := caller_region_read state.mem _ valid readable (32*i+off) 8 (by change 32*i+off+8 ≤ 32*records.size; omega)
+      simpa only [Region.base, index, Nat.add_assoc, BitVec.ofNat_add, BitVec.add_assoc] using read
   have can0 : addrState.mem.canRead (addrState.readReg64 .x17) 8 = true := by
     rw [addr]
     simpa only [Nat.add_zero, index] using canRead 0 (by decide)

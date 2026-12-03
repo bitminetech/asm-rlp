@@ -27,7 +27,7 @@ structure EncodeRecordCursor (base : Addr) (items data scratch output : Region)
   outputBytes : Rlp.Layout.EncodedPrefix (machineMemory before) (machineMemory state) output records bytes i
   codeLoaded : (program base).CodeLoaded state.mem
   live : state.status = .Running
-  readable : ∀ a, items.Contains a ∨ data.Contains a ∨ scratch.Contains a → state.mem.canRead a 1 = true
+  readable : ∀ a, (Region.mk (items.base+BitVec.ofNat 64 itemsOffset) (32*records.size)).Contains a ∨ (Region.mk (data.base+BitVec.ofNat 64 dataOffset) bytes.size).Contains a ∨ scratch.Contains a → state.mem.canRead a 1 = true
   writable : ∀ a, output.Contains a → state.mem.canWrite a 1 = true
   stack : state.sp = before.sp
   vectors : state.vregs = before.vregs

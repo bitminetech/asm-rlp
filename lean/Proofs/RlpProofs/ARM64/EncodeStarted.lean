@@ -8,14 +8,14 @@ open Rlp.Layout Rlp.Reference Crypto.ARM64.Imported
 open Rlp.Baseline (Placement)
 open Crypto.Baseline (Region Authority)
 
-private theorem encode_frame_readable (m : Arm64.Memory) (sp x29 x30 x19 x20 x21 x22 a : Addr)
+theorem encode_frame_readable (m : Arm64.Memory) (sp x29 x30 x19 x20 x21 x22 a : Addr)
     (n : Nat) (read : m.canRead a n = true) :
     (encodeFrameMemory m sp x29 x30 x19 x20 x21 x22).canRead a n = true := by
   unfold encodeFrameMemory writePair
   iterate 6 apply canRead_write64
   exact read
 
-private theorem encode_frame_writable (m : Arm64.Memory) (sp x29 x30 x19 x20 x21 x22 a : Addr) (n : Nat) :
+theorem encode_frame_writable (m : Arm64.Memory) (sp x29 x30 x19 x20 x21 x22 a : Addr) (n : Nat) :
     (encodeFrameMemory m sp x29 x30 x19 x20 x21 x22).canWrite a n = m.canWrite a n := by
   simp only [encodeFrameMemory, writePair, canWrite_write64]
 
