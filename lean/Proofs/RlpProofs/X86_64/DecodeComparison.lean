@@ -27,10 +27,10 @@ theorem decode_write_transfer (n : Nat) (a : Val) :
 
 theorem decode_put_digit (v : Val) (b : BitVec 8) :
     Value.writeView .b (v <<< 8) (b.zeroExtend 64) = (v <<< 8) ||| (b.zeroExtend 64) := by
-  have mask (x : BitVec 64) (y : BitVec 8) :
-      ((x <<< (8 : Nat)) &&& 0xffffffffffffff00#64) ||| ((y.setWidth 64) &&& 255#64) =
-      (x <<< (8 : Nat)) ||| y.setWidth 64 := by bv_decide
-  exact mask v b
+  change ((v <<< (8 : Nat)) &&& ((BitVec.allOnes 64) <<< (8 : Nat))) |||
+    (b.setWidth 64 &&& (BitVec.allOnes 8).setWidth 64) = _
+  rw [BitVec.and_comm (v <<< (8 : Nat)), BitVec.allOnes_shiftLeft_and_shiftLeft,
+    ← BitVec.setWidth_and, BitVec.and_allOnes]
 
 theorem decode_sub_width (a b : Val) : a - 1#64 - b = a - b + (-1#64) := by
   rw [BitVec.sub_eq_add_neg,BitVec.sub_eq_add_neg,BitVec.sub_eq_add_neg]
