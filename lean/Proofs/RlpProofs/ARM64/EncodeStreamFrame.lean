@@ -39,32 +39,36 @@ theorem EncodedPrefix.append {orig curr after : Arm64.Memory} {output : Region}
   refine ⟨by omega, ?_, ?_⟩
   · rw [step]
     intro lane
-    have bound := lane.isLt
-    rw [ByteArray.size_append] at bound
-    by_cases writtenBefore : lane.val < older.size
-    · have equal : after.read8 (output.base + BitVec.ofNat 64 (24 + lane.val)) =
-          curr.read8 (output.base + BitVec.ofNat 64 (24 + lane.val)) := by
+    obtain ⟨j, avail⟩ := lane
+    have bound : j < older.size + piece.size := by simpa only [ByteArray.size_append] using avail
+    by_cases writtenBefore : j < older.size
+    · have equal : after.read8 (output.base + BitVec.ofNat 64 (24 + j)) =
+          curr.read8 (output.base + BitVec.ofNat 64 (24 + j)) := by
         apply retained
         intro k new same
         have equation := congrArg BitVec.toNat ((BitVec.add_right_inj output.base).mp same)
-        simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (show 24 + lane.val < 2^64 by omega),
+        simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (show 24 + j < 2^64 by omega),
           Nat.mod_eq_of_lt (show 24 + older.size + k < 2^64 by omega)] at equation
         omega
-      change after.read8 (output.base + BitVec.ofNat 64 (24 + lane.val)) = _
+      change after.read8 (output.base + BitVec.ofNat 64 (24 + j)) = _
       rw [equal, ByteArray.getElem_append_left writtenBefore]
-      exact prefixState.written ⟨lane.val, writtenBefore⟩
-    · let k := lane.val - older.size
+      exact prefixState.written ⟨j, writtenBefore⟩
+    · let k := j - older.size
       have suffix : k < piece.size := by dsimp [k]; omega
-      have address : 24 + older.size + k = 24 + lane.val := by dsimp [k]; omega
-      change after.read8 (output.base + BitVec.ofNat 64 (24 + lane.val)) = _
-      rw [ByteArray.getElem_append_right (by omega : older.size ≤ lane.val), ← address]
+      have address : 24 + older.size + k = 24 + j := by dsimp [k]; omega
+      change after.read8 (output.base + BitVec.ofNat 64 (24 + j)) = _
+      rw [ByteArray.getElem_append_right (by omega : older.size ≤ j), ← address]
       exact emitted ⟨k, suffix⟩
   · intro a outside
     have none (lane : Nat) (fits : lane < older.size + piece.size) :
         a ≠ output.base + BitVec.ofNat 64 (24 + lane) := outside lane (by rwa [step, ByteArray.size_append])
     exact (retained a (fun k h => by
-      rw [Nat.add_assoc]; exact none (older.size + k) (by omega))).trans
-      (prefixState.retained a (fun k h => none k (by omega)))
+      change k < piece.size at h
+      rw [Nat.add_assoc]
+      exact none (older.size + k) (by omega))).trans
+      (prefixState.retained a (fun k h => by
+        change k < older.size at h
+        exact none k (by omega)))
 
 /-- When the forward traversal reaches the record count, its native byte
 stores and the preinstalled public header satisfy the portable output layout. -/
