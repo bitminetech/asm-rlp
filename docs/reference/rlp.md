@@ -107,6 +107,7 @@ rlp_decode(encoded, items) -> status
 ### Proofs
 
 - `equal` covers decode status and pre-order records for all wire inputs and output capacities and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). Expected statements by ISA: [x86-64](../../lean/Proofs/RlpProofs/X86_64/Expected.lean#L5), [ARM64](../../lean/Proofs/RlpProofs/ARM64/Expected.lean#L5), [RISC-V](../../lean/Proofs/RlpProofs/RISCV64/Expected.lean#L5).
+- The ARM64 proof follows every wire input to its return. It checks that each parent-link read follows a write to that record, the trace stays inside the linked decoder, and writes on failure stay in the available record slots. The ARM64 receipt checks the linked Linux, Windows and macOS builds. [ARM64 proof](../../lean/Proofs/RlpProofs/ARM64/DecodeEqual.lean) · [Decoder memory-access proof](../../lean/Proofs/RlpProofs/ARM64/DecodeScanAccess.lean)
 
 ## Function `rlp_encode_size`
 
@@ -249,6 +250,7 @@ rlp_encode(items, data, scratch, encoded) -> status
 ### Proofs
 
 - `equal` covers status and canonical wire bytes and the memory, ABI, bounds, disclosure and effects requirements of the [baseline statement](../../lean/Proofs/RlpProofs/Baseline.lean). Expected statements by ISA: [x86-64](../../lean/Proofs/RlpProofs/X86_64/Expected.lean#L8), [ARM64](../../lean/Proofs/RlpProofs/ARM64/Expected.lean#L8), [RISC-V](../../lean/Proofs/RlpProofs/RISCV64/Expected.lean#L8).
+- A shared theorem shows that visiting the records in order emits exactly the pinned EthLib tree encoding. It covers the single-byte exception, list prefixes, and the output cursor after every complete record. [Forward encoding theorem](../../lean/Proofs/RlpProofs/EncodeStream.lean)
 
 ## Function `rlp_measure`
 

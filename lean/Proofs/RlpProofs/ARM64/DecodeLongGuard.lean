@@ -1,5 +1,7 @@
 import RlpProofs.ARM64.DecodeScalar
 
+import RlpProofs.ARM64.DecodeEvents
+
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
 
@@ -15,7 +17,7 @@ theorem decode_long_guard {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     let width := (s.readReg64 .x14).toNat
     let remain := (s.readReg64 .x11).toNat
     let addr := s.readReg64 .x2+(s.readReg64 .x7+1)
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 5 ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 5 ∧ trace = longGuardEvents base s.sp addr width remain ∧
       t.pc = (if remain ≤ width then base+0x214 else if s.mem.read8 addr = 0 then base+0x22c else base+0x108) ∧
       (width < remain → t.readReg64 .x15 = s.readReg64 .x7+1) ∧
       (∀ r : BitVec 5, r ≠ 15#5 → r ≠ 16#5 → t.readReg64 (.gpr r) = s.readReg64 (.gpr r)) ∧
@@ -27,7 +29,7 @@ theorem decode_long_guard {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     then s.pc+4+0x11c else s.pc+8)
   change ProtectedPrefix P base ret s _ u at a
   by_cases chopped : (s.readReg64 .x11).toNat ≤ (s.readReg64 .x14).toNat
-  · exact ⟨u,_,a,by change (2:Nat) ≤ 5; decide,by simp [u,chopped,pc,BitVec.add_assoc],by intro h; omega,
+  · exact ⟨u,_,a,by change (2:Nat) ≤ 5; decide,by simp [longGuardEvents,chopped,pc,decodeStraight,BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl,by simp [u,chopped,pc,BitVec.add_assoc],by intro h; omega,
       fun _ _ _ => rfl,rfl,rfl,rfl,rfl⟩
   have uPC : u.pc = base+0xfc := by simp [u,chopped,pc,BitVec.add_assoc]
   have b := scalar_imm (s := u) (ret := ret) (off := 0xfc) false 15 7 1
@@ -66,7 +68,7 @@ theorem decode_long_guard {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     by_cases sink : dst = 31#5
     · subst dst; rfl
     simp [reg_write_gpr,zr,sink,different]
-  refine ⟨_,_,((a.append b).append c).append d,by change (5:Nat) ≤ 5; decide,?_,
+  refine ⟨_,_,((a.append b).append c).append d,by change (5:Nat) ≤ 5; decide,by simp [longGuardEvents,chopped,pc,uPC,vPC,wPC,addr,decodeStraight,BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl,?_,
     fun _ => (saved 15 16 v _ (by decide)).trans v15,
     fun r h1 h2 => (saved r 16 v _ h2).trans (saved r 15 u _ h1),rfl,rfl,rfl,rfl⟩
   change (if w.readReg64 (.gpr 16) = 0 then w.pc+0x128 else w.pc+4) =

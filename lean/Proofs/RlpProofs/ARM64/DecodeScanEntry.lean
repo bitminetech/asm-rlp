@@ -27,9 +27,11 @@ theorem decode_nonempty_scan {encoded items : Region} {off : Nat} {bytes : ByteA
     (entry : Rlp.Baseline.Entry target .decode (.decode encoded items off bytes) p auth s)
     (positive : 0 < bytes.size) :
     ScanExecution (decodeWorld entry) s (rlp_decode bytes items.bytes) (14+128*(1+bytes.size))
-      (scanWrites bytes (recordsThatFit items.bytes) 0 bytes.size (by rfl) [] 0) := by
+      (scanWrites bytes (recordsThatFit items.bytes) 0 bytes.size (by rfl) [] 0)
+      (entryEvents p.code.base s.sp encoded.base items.base ++
+       scanEvents (decodeWorld entry).addresses bytes (recordsThatFit items.bytes) 0 bytes.size (by rfl) [] 0) := by
   let w := decodeWorld entry
-  obtain ⟨t,tr,path,steps,pc,live,out,source,_,table,cap,count,cursor,stop,parent,first,mem,sp,saved,vectors⟩ :=
+  obtain ⟨t,tr,path,steps,shape,pc,live,out,source,_,table,cap,count,cursor,stop,parent,first,mem,sp,saved,vectors⟩ :=
     decode_nonempty_entry entry positive
   have frame : ScanFrame w t := ⟨mem.symm ▸ decode_arena_of_entry entry,
     mem.symm ▸ entry.2.2.2.2.loaded,live,out,source,table,cap,sp,saved,vectors,
@@ -39,7 +41,9 @@ theorem decode_nonempty_scan {encoded items : Region} {off : Nat} {bytes : ByteA
   have mode : ScanStart w t 0 bytes.size [] #[] := .start pc positive (by simp [first])
   have run := decode_scan w t 0 bytes.size (by rfl) (Nat.zero_le _) [] #[] #[] pos mode
   rw [rlp_decode,if_neg (by omega)]
-  apply run.prepend_readonly path mem
+  have approach : scanApproach w.addresses t.pc = [] := by rw [pc]; exact scanApproach_start _
+  simp only [approach,List.nil_append] at run
+  apply run.prepend_readonly path mem (by rw [shape]; rfl)
   simp [steps,scanBudget,w,decodeWorld]
 
 end Rlp.ARM64

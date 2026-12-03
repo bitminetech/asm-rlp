@@ -78,9 +78,9 @@ theorem encode_size_public_output_field :
   obtain ⟨items', source', scratch', out', io', bo', rs', b, rfl⟩ := encode_size_call right.1
   simp only [Call.samePublic, Prod.mk.injEq] at same
   obtain ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩, shape⟩ := same
-  obtain ⟨x', _, leftActual, _, _, leftResult, _, _, _, _, wordsL, untouchedL, failedL⟩ :=
+  obtain ⟨x', _, leftActual, _, _, leftResult, _, _, _, _, wordsL, untouchedL, failedL, _⟩ :=
     encode_size_execution left.2.1 left.2.2.1 left.2.2.2.2 left.2.2.2.1 keepL
-  obtain ⟨y', _, rightActual, _, _, rightResult, _, _, _, _, wordsR, untouchedR, failedR⟩ :=
+  obtain ⟨y', _, rightActual, _, _, rightResult, _, _, _, _, wordsR, untouchedR, failedR, _⟩ :=
     encode_size_execution right.2.1 right.2.2.1 right.2.2.2.2 right.2.2.2.1 keepR
   have xEq : x = x' := congrArg Prod.fst (Option.some.inj (ranL.symm.trans leftActual))
   have yEq : y = y' := congrArg Prod.fst (Option.some.inj (ranR.symm.trans rightActual))

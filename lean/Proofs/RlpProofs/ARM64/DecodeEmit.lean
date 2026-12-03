@@ -11,6 +11,14 @@ set_option maxHeartbeats 2500000
 private theorem reg_eq {s t : Arm64.State} (eq : t.regs = s.regs) (sp : t.sp = s.sp) (r : Arm64.Reg) :
     t.readReg64 r = s.readReg64 r := by cases r <;> simp [Arm64.State.readReg64,eq,sp]
 
+def emitEvents (base sp items : Addr) (k : Kind) (count : Nat) :=
+  let store := base+BitVec.ofNat 64 (recordStoresAt k)
+  let dest := items+BitVec.ofNat 64 (slotOffset count)
+  ((decodeStraight (base+BitVec.ofNat 64 (slotGuardAt k)) sp 2 ++
+      decodeStraight (base+BitVec.ofNat 64 (slotGuardAt k+8)) sp (if k = .bytes then 3 else 2)) ++
+    [pairStoreEvent store sp dest,pairStoreEvent (store+4) sp (dest+16)]) ++
+    decodeStraight (base+BitVec.ofNat 64 (recordStoresAt k+8)) sp (if k = .bytes then 3 else 4)
+
 /-- Retires an entire available record slot for either kind. The trace includes
 the capacity check, exact two stores, and entry to the list closing code. -/
 theorem decode_emit {P : Addr → Prop} {base ret items : Addr} {s : Arm64.State} (r : Record)
@@ -25,7 +33,7 @@ theorem decode_emit {P : Addr → Prop} {base ret items : Addr} {s : Arm64.State
     (write : ∀ j ∈ [0,8,16,24], s.mem.canWrite ((items+BitVec.ofNat 64 (slotOffset rows.size))+j) 8 = true)
     (own : ∀ j ∈ [0,8,16,24], ∀ lane, lane < 8 →
       P (((items+BitVec.ofNat 64 (slotOffset rows.size))+j)+BitVec.ofNat 64 lane)) :
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 11 ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 11 ∧ trace = emitEvents base s.sp items r.kind rows.size ∧
       t.pc = base+0x1b4 ∧ t.status = .Running ∧ (program base).CodeLoaded t.mem ∧
       t.mem = storeRecord s.mem items (slotOffset rows.size) r ∧ StoredRecords t.mem items (rows.push r) ∧
       t.readReg64 .x6 = BitVec.ofNat 64 (rows.size+1) ∧
@@ -34,12 +42,12 @@ theorem decode_emit {P : Addr → Prop} {base ret items : Addr} {s : Arm64.State
       t.readReg64 .x9 = (if r.kind = .bytes then s.readReg64 .x9 else BitVec.ofNat 64 rows.size) ∧
       t.sp = s.sp ∧ t.vregs = s.vregs ∧ ∀ k : BitVec 5, k ∉ [6,7,8,9,12,14,17] →
         t.readReg64 (.gpr k) = s.readReg64 (.gpr k) := by
-  obtain ⟨a,first,guardPath,lenA,branch,ag,am,asp,al,av⟩ := decode_slot_guard (ret := ret) r.kind pc mapped live code
+  obtain ⟨a,first,guardPath,lenA,q1,branch,ag,am,asp,al,av⟩ := decode_slot_guard (ret := ret) r.kind pc mapped live code
   have bound : rows.size < 2^64 := by unfold slotOffset at extent; omega
   have less : (s.readReg64 .x6).toNat < (s.readReg64 .x5).toNat := by
     simpa only [idx,BitVec.toNat_ofNat,Nat.mod_eq_of_lt bound] using fits
   rw [if_pos less] at branch
-  obtain ⟨b,second,location,lenB,atStores,B,bm,bl,bsp,bv⟩ := decode_slot_address (ret := ret) r.kind branch
+  obtain ⟨b,second,location,lenB,q2,atStores,B,bm,bl,bsp,bv⟩ := decode_slot_address (ret := ret) r.kind branch
     (am.symm ▸ mapped) (al.trans live) code
   have b17 : b.readReg64 .x17 = items+BitVec.ofNat 64 (slotOffset rows.size) := by
     rw [B.address,reg_eq ag asp,reg_eq ag asp,tablePtr,idx,BitVec.shiftLeft_eq_mul_twoPow]
@@ -53,7 +61,7 @@ theorem decode_emit {P : Addr → Prop} {base ret items : Addr} {s : Arm64.State
   obtain ⟨c,stores,cpc,cm,cg,csp,cv,cl,codeC⟩ := decode_record_stores (ret := ret) (slotOffset rows.size) r
     atStores ((bm.trans am).symm ▸ mapped) bl code b17 B.kind ((sameB 15 (by decide)).trans start)
     ((sameB 13 (by decide)).trans length) bCount (by rw [bm,am]; exact write) own
-  obtain ⟨t,last,advance,lastLen,close,T,tm,tl⟩ := decode_after_store (ret := ret) r.kind cpc codeC (cl.trans bl) code
+  obtain ⟨t,last,advance,lastLen,q4,close,T,tm,tl⟩ := decode_after_store (ret := ret) r.kind cpc codeC (cl.trans bl) code
   have memory : t.mem = storeRecord s.mem items (slotOffset rows.size) r := by rw [tm,cm,bm,am]
   have sc (k : BitVec 5) (h : k ∉ [12,14,17]) :
       c.readReg64 (.gpr k) = s.readReg64 (.gpr k) := (reg_eq cg csp _).trans (sameB k h)
@@ -64,7 +72,7 @@ theorem decode_emit {P : Addr → Prop} {base ret items : Addr} {s : Arm64.State
   have c15 : c.readReg64 .x15 = BitVec.ofNat 64 r.offset := (sc 15 (by decide)).trans start
   have c16 : c.readReg64 .x16 = s.readReg64 .x16 := sc 16 (by decide)
   have path := ((guardPath.append location).append stores).append advance
-  refine ⟨t,_,path,by simp [lenA]; omega,close,tl,tm.symm ▸ codeC,memory,
+  refine ⟨t,_,path,by simp [lenA]; omega,by simp only [emitEvents,q1,q2,q4,pc,branch,atStores,cpc,csp,bsp,asp],close,tl,tm.symm ▸ codeC,memory,
     memory.symm ▸ table.append r extent offBound lenBound countBound,?_,?_,?_,?_,
     T.stack.trans (csp.trans (bsp.trans asp)),T.vectors.trans (cv.trans (bv.trans av)),?_⟩
   · rw [T.records,c6,BitVec.ofNat_add]; rfl

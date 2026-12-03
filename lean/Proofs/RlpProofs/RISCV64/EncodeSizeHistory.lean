@@ -89,7 +89,7 @@ theorem encode_size_read_history {items input scratch out : Region} {io bo : Nat
           · exact ⟨measured, h, by simpa [MeasureEventSite.atBase, readSite] using read⟩
           · rcases rest with rfl | rfl | rfl | rest
             all_goals
-              first | simp [MeasureEventSite.atBase, writeSite] at read
+              first | (simp [MeasureEventSite.atBase, writeSite] at read; done)
               | rcases rest with rfl | rfl <;> simp [MeasureEventSite.atBase, writeSite] at read
     obtain ⟨measured, success, span⟩ := root
     exact Or.inr (Or.inr (Or.inr (projected_write inner

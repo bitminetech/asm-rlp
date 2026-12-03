@@ -1,6 +1,4 @@
-import RlpProofs.RISCV64.EncodeSizeInnerEntry
-import RlpProofs.RISCV64.EncodeSizeWrapperControl
-import RlpProofs.RISCV64.EncodeSizeContinuation
+import RlpProofs.RISCV64.EncodeSizeSerialState
 import Proofs.ARM64.ImportedEntryInterference
 
 namespace Rlp.RISCV64
@@ -39,37 +37,6 @@ private theorem written_measure_byte {scratch : Region} {rs : Array Record} {dat
   unfold scratchSize at fit
   exact Crypto.ARM64.Imported.caller_region_contains_offset scratch valid _ (by omega)
 
-structure EncodeSizeSerial (p : Placement) (c : Call) (source : CPU) where
-  beforeMeasure : CPU
-  afterMeasure : CPU
-  beforeRestore : CPU
-  beforeReturn : CPU
-  final : CPU
-  startRows : List (CPU × Op)
-  measureRows : List (CPU × Op)
-  sizeRows : List (CPU × Op)
-  restoreRows : List (CPU × Op)
-  startPath : ControlPath .encodeSize p.code.base source startRows beforeMeasure
-  measurePath : ControlPath .measure p.code.base beforeMeasure measureRows afterMeasure
-  sizePath : ControlPath .encodeSize p.code.base afterMeasure sizeRows beforeRestore
-  restorePath : ControlPath .encodeSize p.code.base beforeRestore restoreRows beforeReturn
-  startGrant : AuthorizedRows c p startRows
-  measureGrant : AuthorizedRows c p measureRows
-  sizeGrant : AuthorizedRows c p sizeRows
-  restoreGrant : AuthorizedRows c p restoreRows
-  reachedMeasure : beforeMeasure.pc = Routine.measure.address p.code.base
-  reachedContinuation : afterMeasure.pc = encodeSizeContinuation p.code.base
-  reachedRestore : beforeRestore.pc = Routine.encodeSize.address p.code.base + 0x26#64
-  returnsAt : beforeReturn.pc = Routine.encodeSize.address p.code.base + 0x2e#64
-  actualReturn : final = measureRet.step beforeReturn
-  exits : final.pc = p.returnAddress
-  work : startRows.length + measureRows.length + sizeRows.length + restoreRows.length + 1 ≤ c.instructionBound
-
-noncomputable def EncodeSizeSerial.events {p c source} (path : EncodeSizeSerial p c source) : List Event :=
-  path.startRows.map (fun row => observation row.2 row.1) ++
-    (path.measureRows.map (fun row => observation row.2 row.1) ++
-      (path.sizeRows.map (fun row => observation row.2 row.1) ++
-        (path.restoreRows.map (fun row => observation row.2 row.1) ++ [observation measureRet path.beforeReturn])))
 
 theorem encode_size_serial {p : Placement} {auth : Authority} {state : State}
     {items data scratch out : Region} {ioff doff : Nat} {rs : Array Record} {payload : ByteArray}
@@ -88,7 +55,8 @@ theorem encode_size_serial {p : Placement} {auth : Authority} {state : State}
         path.final.mem.cells a = state.cpu.mem.cells a) ∧
       MeasuredSuffix path.final scratch.base rs payload (measureCallCutoff rs payload scratch.bytes) ∧
       (∀ err, rlp_encode_size rs payload scratch.bytes = .error err →
-        ∀ a, out.Contains a → path.final.mem.cells a = state.cpu.mem.cells a) := by
+        ∀ a, out.Contains a → path.final.mem.cells a = state.cpu.mem.cells a) ∧
+      EncodeSizeTraceWitness path := by
   let call := Call.encodeSize items data scratch out ioff doff rs payload
   let start := runEncodeSizePrologue state.cpu
   obtain ⟨nested, nestedLayout, stSP, stScratch, stOut, stFrame, savedRA, savedS1, savedS2⟩ :=
@@ -167,7 +135,7 @@ theorem encode_size_serial {p : Placement} {auth : Authority} {state : State}
       work := by
         change 7 + measureRows.length + tailRows.length + 4 + 1 ≤ 2048 * (1 + rs.size)
         omega }
-  refine ⟨serial, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨serial, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · simp only [call, Call.resultAt, serial, finalStatus, finalMem]
     cases outputEq : rlp_encode_size rs payload scratch.bytes with
     | ok expected =>
@@ -178,11 +146,14 @@ theorem encode_size_serial {p : Placement} {auth : Authority} {state : State}
         have enough : scratchSize rs.size ≤ scratch.bytes := by
           by_contra short
           have err : rlp_encode_size rs payload scratch.bytes = .error .bufferTooSmall := by
-            simp [rlp_encode_size, measure_short rs payload _ (by omega), Except.bind, bind]
+            rw [rlp_encode_size, measure_short rs payload scratch.bytes (by omega)]
+            rfl
           rw [err] at outputEq
           cases outputEq
         have formula := encode_size_exact rs payload scratch.bytes enough
         rw [formula] at outputEq
+        change (if wordLimit ≤ 24 + subtreeLength rs payload 0 then Except.error Status.lengthOverflow
+          else Except.ok (24 + subtreeLength rs payload 0)) = Except.ok expected at outputEq
         split at outputEq
         · cases outputEq
         · rename_i fits
@@ -198,7 +169,6 @@ theorem encode_size_serial {p : Placement} {auth : Authority} {state : State}
     by_cases r2 : reg = 2#5
     · subst reg
       rw [finalSP, sp, entry.sp, stackBytes]
-      rfl
     by_cases r9 : reg = 9#5
     · subst reg
       exact finalS1
@@ -224,11 +194,14 @@ theorem encode_size_serial {p : Placement} {auth : Authority} {state : State}
     rcases before with ⟨bounded, bytes⟩
     refine ⟨bounded, ?_⟩
     intro lane
-    have inside : scratch.Contains (scratch.base + BitVec.ofNat 64 (8 + i * 8 + lane.val)) :=
+    have inside : scratch.Contains (scratch.base + BitVec.ofNat 64 (8 + 8 * i + lane.val)) :=
       written_measure_byte sized.1 ⟨i, lower, upper, lane.val, lane.isLt, rfl⟩
-    have eq := tailFrame _ (fun h => scratchOut _ ⟨inside,h⟩)
-    rw [← finalMem] at eq
-    exact (read8_of_cell _ eq).trans (bytes lane)
+    let addr := scratch.base + BitVec.ofNat 64 (8 + 8 * i + lane.val)
+    have eq : serial.final.mem.cells addr = measured.mem.cells addr := by
+      change (runEncodeSizeEpilogue beforeRestore).mem.cells addr = _
+      rw [finalMem]
+      exact tailFrame _ (fun h => scratchOut _ ⟨inside,h⟩)
+    exact (read8_of_cell addr eq).trans (bytes lane)
   · intro err errEq a inside
     change (runEncodeSizeEpilogue beforeRestore).mem.cells a = _
     rw [finalMem]
@@ -236,6 +209,9 @@ theorem encode_size_serial {p : Placement} {auth : Authority} {state : State}
     rw [answer.2]
     exact (untouched a (fun h => scratchOut a ⟨written_measure_byte sized.1 h,inside⟩)).trans
       (stFrame a (fun h => stackOut a ⟨h,inside⟩))
+
+  · exact ⟨rfl,rfl,rfl,startBase,stSP,sp,history,trace,measuredWords,measuredStatus,
+      (nestedFixed 9#5 (by decide)).trans stScratch, (nestedFixed 18#5 (by decide)).trans stOut, tailForm⟩
 
 #print axioms encode_size_serial
 

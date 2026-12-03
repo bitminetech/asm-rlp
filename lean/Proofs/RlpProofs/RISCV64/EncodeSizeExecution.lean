@@ -1,5 +1,6 @@
 import RlpProofs.RISCV64.EncodeSizeNative
 import RlpProofs.LayoutTransport
+import RlpProofs.RISCV64.EncodeSizeCanonical
 
 namespace Rlp.RISCV64
 
@@ -37,9 +38,13 @@ theorem encode_size_execution {p : Placement} {auth : Authority} {state : State}
         ¬writtenSlotRange scratch.base (measureCallCutoff rs payload scratch.bytes) rs.size a →
         final.cpu.mem.read8 a = state.cpu.mem.read8 a) ∧
       (∀ err, rlp_encode_size rs payload scratch.bytes = .error err →
-        ∀ a, out.Contains a → final.cpu.mem.read8 a = state.cpu.mem.read8 a) := by
+        ∀ a, out.Contains a → final.cpu.mem.read8 a = state.cpu.mem.read8 a) ∧
+      trace.map stripEvent = encodeSizeTraceModel p items data scratch out ioff doff rs payload ∧
+      trace.map Rlp.Baseline.Event.sp = (p.stack.base + 32#64) ::
+        (List.replicate (trace.length - 2) p.stack.base ++ [p.stack.base + 32#64]) ∧
+      Rlp.Baseline.SafeTrace call p auth [] trace := by
   let call := Call.encodeSize items data scratch out ioff doff rs payload
-  obtain ⟨serial, result, saved, frame, scratchFrame, scratchResult, refusedFrame⟩ := encode_size_serial valid place entry stackBytes
+  obtain ⟨serial, result, saved, frame, scratchFrame, scratchResult, refusedFrame, parts⟩ := encode_size_serial valid place entry stackBytes
   obtain ⟨final, actual, related, matched, calls, timing⟩ := serial.runSail entry place rfl keep
   have work : serial.events.length ≤ call.instructionBound := by
     have total := serial.work
@@ -50,7 +55,9 @@ theorem encode_size_execution {p : Placement} {auth : Authority} {state : State}
     ⟨scratch, by simp [call, Call.inputs, Call.mutableRegions], within⟩
   have holdOut (a : Addr) (within : out.Contains a) : p.footprint call a :=
     ⟨out, by simp [call, Call.inputs, Call.mutableRegions], within⟩
-  refine ⟨final, serial.events, actual, work, ?_, ?_, calls, timing, ?_, ?_, ?_, ?_, ?_⟩
+  obtain ⟨canonical, stackPath, safe⟩ := parts.details entry valid place stackBytes
+  refine ⟨final, serial.events, actual, work, ?_, ?_, calls, timing, ?_, ?_, ?_, ?_, ?_,
+    canonical, stackPath, safe⟩
   · constructor
     · rw [matched.regs.pc, ← related.pc, serial.exits]
     · intro r kept

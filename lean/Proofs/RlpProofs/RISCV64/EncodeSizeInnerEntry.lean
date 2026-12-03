@@ -34,8 +34,8 @@ theorem encode_size_continuation_outside_measure (base : Addr) {off : Nat}
 theorem encode_size_stack_base {c : Call} {p : Placement} {auth : Authority} {s : State}
     (entry : Entry c p auth s) (size : p.stack.bytes = 32) :
     s.cpu.reg 2#5 - 32#64 = p.stack.base ∧ p.stack.base.toNat % 8 = 0 := by
-  have source : s.cpu.reg 2#5 = p.stack.base + 32#64 := by rw [entry.sp, size]; rfl
-  refine ⟨by rw [source, BitVec.add_comm p.stack.base, BitVec.add_sub_cancel], ?_⟩
+  have source : s.cpu.reg 2#5 = p.stack.base + 32#64 := by rw [entry.sp, size]
+  refine ⟨by rw [source, BitVec.add_sub_cancel], ?_⟩
   have aligned := entry.stackAligned
   rw [source, BitVec.toNat_add] at aligned
   change ((p.stack.base.toNat + 32) % (2^64)) % 16 = 0 at aligned

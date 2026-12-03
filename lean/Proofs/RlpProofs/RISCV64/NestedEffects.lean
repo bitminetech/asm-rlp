@@ -49,6 +49,7 @@ theorem ControlPath.timing_from_image {r : Routine} {p : Placement} {state : Sta
     have same := congrArg byteLength loc.partition
     have pos : off = byteLength loc.before := by simpa using loc.address
     simpa [byteLength, pos, Nat.add_assoc] using same
+  have minimum : 2 ≤ loc.bytes.size := by unfold ChunkPacked at packed; split at packed <;> omega
   have executable (j : Nat) (inside : j < 2) : (source.mem.perm (row.1.pc + BitVec.ofNat 64 j)).x = true := by
     rw [pc, BitVec.add_assoc, ← BitVec.ofNat_add]
     exact (allPerm_true_iff _ (·.x) _ _).mp (current.executable r) (off + j) (by omega)

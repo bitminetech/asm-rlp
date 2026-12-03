@@ -54,7 +54,7 @@ list the new slot becomes the active parent and sets the nested extent. -/
 theorem decode_after_store {P : Addr → Prop} {base ret : Addr} {s : Arm64.State} (k : Kind)
     (pc : s.pc = base+BitVec.ofNat 64 (recordStoresAt k+8)) (mapped : (program base).CodeLoaded s.mem)
     (live : s.status = .Running) (code : CodeProtected P base) :
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 4 ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 4 ∧ trace = decodeStraight s.pc s.sp (if k = .bytes then 3 else 4) ∧
       t.pc = base+0x1b4 ∧ Advanced k s t ∧ t.mem = s.mem ∧ t.status = .Running := by
   have permitted : ∀ i ∈ advanceOps k, instructionClass i = true ∧
       (∀ a, dataAccesses i a = []) ∧ (∀ a, returnsTo i a ret = false) := by
@@ -62,17 +62,17 @@ theorem decode_after_store {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
     cases k <;> simp only [advanceOps,List.mem_cons,List.not_mem_nil,or_false] at member
     · rcases member with rfl|rfl <;> exact ⟨rfl,fun _ => rfl,fun _ => rfl⟩
     · rcases member with rfl|rfl|rfl|rfl <;> exact ⟨rfl,fun _ => rfl,fun _ => rfl⟩
-  obtain ⟨trace,path,length,_,_⟩ := (advance_checked k).trace (by cases k <;> decide) permitted pc mapped live code
+  obtain ⟨trace,path,length,_,shape⟩ := (advance_checked k).trace (by cases k <;> decide) permitted pc mapped live code
   obtain ⟨_,mem,running,after⟩ := (advance_checked k).executes pc mapped live
   have values := advance_values base s k
   cases k with
-  | list => exact ⟨_,_,path,by rw [length]; decide,after,values,mem,running⟩
+  | list => exact ⟨_,_,path,by rw [length]; decide,by rw [shape]; rfl,after,values,mem,running⟩
   | bytes =>
     let mid := executeFragment (program base) s (advanceOps .bytes)
     have branchPC : mid.pc = base+0x188 := after
     have jump := unconditional_branch (off := 0x188) (ret := ret) 0x2c (by decide) (by decide +kernel)
       branchPC (mem.symm ▸ mapped) running code
-    refine ⟨_,_,path.append jump,by simp [length,advanceOps],?_,?_,mem,running⟩
+    refine ⟨_,_,path.append jump,by simp [length,advanceOps],by rw [shape]; rfl,?_,?_,mem,running⟩
     · change mid.pc+0x2c = _
       simp [branchPC,BitVec.add_assoc]
     · exact ⟨values.records,values.cursor,values.limit,values.parent,values.saved,values.stack,values.vectors⟩

@@ -1,5 +1,7 @@
 import RlpProofs.ARM64.DecodeBranch
 
+import RlpProofs.ARM64.DecodeEvents
+
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
 open Rlp.Baseline (Event)
@@ -56,7 +58,7 @@ a list can be followed by siblings. The original error path returns code five. -
 theorem literal_guard {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     (pc : s.pc = base+0x48) (mapped : (program base).CodeLoaded s.mem)
     (live : s.status = .Running) (code : CodeProtected P base) :
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 3 ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 3 ∧ trace = literalGuardEvents base s.sp (s.readReg64 .x10 != 0) ∧
       t.pc = (if s.readReg64 .x10 ≠ 0 ∧ s.readReg64 .x11 ≠ 1 then base+0x224 else base+0x54) ∧
       t.regs = s.regs ∧ t.mem = s.mem ∧ t.status = s.status ∧ t.sp = s.sp ∧ t.vregs = s.vregs := by
   have first := zero_branch (s := s) (ret := ret) (off := 0x48) 10 0xc (by decide)
@@ -65,7 +67,7 @@ theorem literal_guard {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
   · change s.readReg64 (.gpr 10) = 0 at nested
     rw [if_pos nested] at first
     have z : s.readReg64 .x10 = 0#64 := nested
-    exact ⟨_,_,first,by change (1:Nat) ≤ 3; decide,by simp [z,pc,BitVec.add_assoc],
+    exact ⟨_,_,first,by change (1:Nat) ≤ 3; decide,by simp [literalGuardEvents,z,decodeStraight,pc,BitVec.add_assoc],by simp [z,pc,BitVec.add_assoc],
       rfl,rfl,rfl,rfl,rfl⟩
   · change s.readReg64 (.gpr 10) ≠ 0 at nested
     rw [if_neg nested] at first
@@ -73,7 +75,7 @@ theorem literal_guard {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     have atCmp : mid.pc = base+0x4c := by simp [mid,pc,BitVec.add_assoc]
     have next := compare_branch (s := mid) (ret := ret) (off := 0x4c) 11 (.imm 1) .ne 0x1d4
       (by decide) (by decide +kernel) (by decide +kernel) atCmp mapped live code
-    refine ⟨_,_,first.append next,by change (3:Nat) ≤ 3; decide,?_,rfl,rfl,rfl,rfl,rfl⟩
+    refine ⟨_,_,first.append next,by change (3:Nat) ≤ 3; decide,by have nz : s.readReg64 .x10 ≠ 0#64 := nested; simp [literalGuardEvents,decodeStraight,nz,pc,mid,BitVec.add_assoc],?_,rfl,rfl,rfl,rfl,rfl⟩
     change (if UnsignedTest.ne.test (s.readReg64 .x11) (1#64) then mid.pc+4+0x1d4 else mid.pc+8) = _
     have root : s.readReg64 .x10 ≠ 0#64 := nested
     by_cases one : s.readReg64 .x11 = 1#64
@@ -86,7 +88,7 @@ wire position and a one-byte payload. -/
 theorem literal_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     (pc : s.pc = base+0x54) (mapped : (program base).CodeLoaded s.mem)
     (live : s.status = .Running) (code : CodeProtected P base) :
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 4 ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 4 ∧ trace = decodeStraight (base+0x54) s.sp 4 ∧
       t.pc = base+0x164 ∧ LiteralHead s t := by
   have admitted : ∀ inst ∈ literalOps, instructionClass inst = true ∧
       (∀ q, dataAccesses inst q = []) ∧ (∀ q, returnsTo inst q ret = false) := by
@@ -94,12 +96,14 @@ theorem literal_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
     simp only [literalOps,List.mem_cons,List.not_mem_nil,or_false] at member
     rcases member with rfl | rfl | rfl <;> exact ⟨rfl,fun _ => rfl,fun _ => rfl⟩
   let mid := executeFragment (program base) s literalOps
-  have ⟨events,headPath,length,_,_⟩ := literal_checked.trace (by decide) admitted pc mapped live code
+  have ⟨events,headPath,length,_,shape⟩ := literal_checked.trace (by decide) admitted pc mapped live code
   have ⟨_,mem,status,after⟩ := literal_checked.executes pc mapped live
   have atBranch : mid.pc = base+0x60 := after
   have last := unconditional_branch (s := mid) (ret := ret) (off := 0x60) 0x104 (by decide)
     (by decide +kernel) atBranch (mem.symm ▸ mapped) status code
-  refine ⟨_,_,headPath.append last,by simp [length,literalOps],?_,?_⟩
+  refine ⟨_,_,headPath.append last,by simp [length,literalOps],?_,?_,?_⟩
+  · rw [shape,←pc]
+    rfl
   · change mid.pc+0x104 = _
     simp [atBranch,BitVec.add_assoc]
   · have h := literal_values base s

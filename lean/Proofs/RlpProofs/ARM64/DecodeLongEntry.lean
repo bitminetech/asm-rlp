@@ -1,6 +1,8 @@
 import RlpProofs.ARM64.DecodeLiteral
 import RlpReference.Decode
 
+import RlpProofs.ARM64.DecodeEvents
+
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
 open Rlp.Reference
@@ -59,24 +61,24 @@ theorem decode_long_entry {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     (tag : s.readReg64 .x12 = BitVec.ofNat 64 (longBias k + w))
     (pc : s.pc = base+BitVec.ofNat 64 (longEntry k)) (mapped : (program base).CodeLoaded s.mem)
     (live : s.status = .Running) (code : CodeProtected P base) :
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 3 ∧ t.pc = base+0xf4 ∧ LongPrefixRegs s t w k := by
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 3 ∧ trace = decodeStraight s.pc s.sp (if k = .bytes then 3 else 2) ∧ t.pc = base+0xf4 ∧ LongPrefixRegs s t w k := by
   have admitted : ∀ op ∈ longOps k, instructionClass op = true ∧
       (∀ q, dataAccesses op q = []) ∧ (∀ q, returnsTo op q ret = false) := by
     intro op member
     simp only [longOps,List.mem_cons,List.not_mem_nil,or_false] at member
     rcases member with rfl | rfl <;> exact ⟨rfl,fun _ => rfl,fun _ => rfl⟩
-  obtain ⟨events,path,n,_,_⟩ := (long_checked k).trace (by cases k <;> decide) admitted pc mapped live code
+  obtain ⟨events,path,n,_,shape⟩ := (long_checked k).trace (by cases k <;> decide) admitted pc mapped live code
   obtain ⟨_,mem,running,next⟩ := (long_checked k).executes pc mapped live
   have regs := long_regs s base k w tag
   cases k with
   | list =>
-    exact ⟨_,_,path,by simp [n,longOps],next,regs⟩
+    exact ⟨_,_,path,by simp [n,longOps],by rw [shape]; rfl,next,regs⟩
   | bytes =>
     let m := executeFragment (program base) s (longOps .bytes)
     have atB : m.pc = base+0xbc := next
     have last := unconditional_branch (s := m) (ret := ret) (off := 0xbc) 0x38
       (by decide) (by decide +kernel) atB (mem.symm ▸ mapped) running code
-    refine ⟨_,_,path.append last,by simp [n,longOps],?_,?_⟩
+    refine ⟨_,_,path.append last,by simp [n,longOps],by rw [shape]; rfl,?_,?_⟩
     · change m.pc+0x38 = _
       simp [atB,BitVec.add_assoc]
     · exact ⟨regs.width,regs.kind,regs.unchanged,regs.memory,regs.stack,regs.vectors,regs.live⟩

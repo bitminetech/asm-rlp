@@ -59,3 +59,5 @@ audit_rlp_axioms Rlp.ARM64.HeaderSite.execute
   Rlp.ARM64.decode_frame_field
   Rlp.ARM64.decode_public_status
   Rlp.ARM64.decode_public_output_field
+  Rlp.ARM64.decode_public_trace_field
+  Rlp.ARM64.rlp_decode.equal
