@@ -25,10 +25,9 @@ theorem decodePC_pc (s : CPU) (pc : Addr) : (decodePC s pc).pc = pc := rfl
 theorem decodePC_mem (s : CPU) (pc : Addr) : (decodePC s pc).mem = s.mem := rfl
 theorem decode_zero_reg (s : CPU) : s.reg 0#5 = 0#64 := rfl
 
-macro "check_decode_block" : tactic =>
+macro "check_decode_field" : tactic =>
   `(tactic|
-    (constructor
-     all_goals try intro r
+    (try intro r
      all_goals simp only [DecodePart.rows, DecodePart.instructions, DecodePart.offset, DecodeBlock.sites,
        applySites, positionRows, blockObservations, List.foldl_cons, List.foldl_nil, List.map_cons, List.map_nil,
        DecodeBlock.liftOp, Op.step, Crypto.Poly1305.RISCV64.Op.step, Crypto.ChaCha20.RISCV64.Op.step,
@@ -42,5 +41,7 @@ macro "check_decode_block" : tactic =>
        | (by_cases zero : r = 0#5 <;> simp_all [decode_zero_reg])
        | rfl))
 
+macro "check_decode_block" : tactic =>
+  `(tactic| (constructor <;> check_decode_field))
 
 end Rlp.RISCV64

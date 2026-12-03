@@ -1,4 +1,4 @@
-import RlpProofs.RISCV64.DecodeWalk
+import RlpProofs.RISCV64.DecodeWalkCore
 import RlpProofs.RISCV64.DecodeReturn
 import RlpProofs.RISCV64.DecodeHeaderPlan
 import RlpProofs.DecodeHeaderResult
@@ -30,25 +30,6 @@ theorem decodeRegister_frame (s : CPU) (r : Reg) (updates : List (Reg × Addr))
   | cons pair rest ih =>
     simp only [List.map_cons,List.mem_cons,not_or] at keep
     simp [decodeRegister,keep.1,ih keep.2]
-
-theorem DecodePart.header_frame (p : DecodePart) (s : CPU) (header : p.isHeader = true) :
-    DecodeHeaderFrame s (p.after s) := by
-  constructor
-  · rw [DecodePart.after_mem]
-    cases p <;> first | rfl | contradiction
-  · intro r saved
-    rw [DecodePart.after_reg]
-    apply decodeRegister_frame
-    simp [DecodeHeaderSaved] at saved
-    cases p <;> first | contradiction | simp_all [DecodePart.summary,List.map]
-
-theorem decode_walk_header_frame (s : CPU) (parts : List DecodePart)
-    (header : ∀ p ∈ parts, p.isHeader = true) : DecodeHeaderFrame s (decodeWalk s parts) := by
-  induction parts generalizing s with
-  | nil => exact .refl _
-  | cons p _ ih =>
-    exact (p.header_frame s (header _ List.mem_cons_self)).trans
-      (ih _ (fun q h => header _ (List.mem_cons_of_mem _ h)))
 
 def DecodeHeaderExit : HeaderError → DecodeExit
   | .truncated => .truncated | .negativeLength => .negative
