@@ -15,9 +15,9 @@ Standard: [asm-standard@0db3e07](https://github.com/bitminetech/asm-standard/blo
 <!-- CI generates the verification heatmap here. -->
 <table><tr><td>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/heatmap/header-dark.svg"><img src="docs/heatmap/header-light.svg" alt="asm-rlp formal verification: 0 of 4 functions proved"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/heatmap/header-dark.svg"><img src="docs/heatmap/header-light.svg" alt="asm-rlp formal verification: 4 of 4 functions proved"></picture>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/heatmap/label-rlp-dark.svg"><img src="docs/heatmap/label-rlp-light.svg" alt="rlp"></picture><a href="docs/reference/rlp.md#function-rlp_decode"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/heatmap/cell-0-dark.svg"><img src="docs/heatmap/cell-0-light.svg" alt="rlp_decode" title="rlp_decode: Not proved"></picture></a><a href="docs/reference/rlp.md#function-rlp_encode_size"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/heatmap/cell-0-dark.svg"><img src="docs/heatmap/cell-0-light.svg" alt="rlp_encode_size" title="rlp_encode_size: Not proved"></picture></a><a href="docs/reference/rlp.md#function-rlp_encode"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/heatmap/cell-0-dark.svg"><img src="docs/heatmap/cell-0-light.svg" alt="rlp_encode" title="rlp_encode: Not proved"></picture></a><a href="docs/reference/rlp.md#function-rlp_measure"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/heatmap/cell-0-dark.svg"><img src="docs/heatmap/cell-0-light.svg" alt="rlp_measure" title="rlp_measure: Not proved"></picture></a>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/heatmap/label-rlp-dark.svg"><img src="docs/heatmap/label-rlp-light.svg" alt="rlp"></picture><a href="docs/reference/rlp.md#function-rlp_decode"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/heatmap/cell-3-dark.svg"><img src="docs/heatmap/cell-3-light.svg" alt="rlp_decode" title="rlp_decode: All 3 ISAs"></picture></a><a href="docs/reference/rlp.md#function-rlp_encode_size"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/heatmap/cell-3-dark.svg"><img src="docs/heatmap/cell-3-light.svg" alt="rlp_encode_size" title="rlp_encode_size: All 3 ISAs"></picture></a><a href="docs/reference/rlp.md#function-rlp_encode"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/heatmap/cell-3-dark.svg"><img src="docs/heatmap/cell-3-light.svg" alt="rlp_encode" title="rlp_encode: All 3 ISAs"></picture></a><a href="docs/reference/rlp.md#function-rlp_measure"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/heatmap/cell-3-dark.svg"><img src="docs/heatmap/cell-3-light.svg" alt="rlp_measure" title="rlp_measure: All 3 ISAs"></picture></a>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/heatmap/legend-dark.svg"><img src="docs/heatmap/legend-light.svg" alt="Legend"></picture>
 
@@ -27,7 +27,7 @@ Standard: [asm-standard@0db3e07](https://github.com/bitminetech/asm-standard/blo
 <!-- CI generates the CI panel here. -->
 <table><tr><td>
 
-<a href="https://github.com/bitminetech/asm-rlp/actions/runs/45823090749"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/ci-dark.svg"><img src="docs/readme/ci-light.svg" alt="Latest CI run passed: 8 of 8 jobs passed"></picture></a>
+<a href="https://github.com/bitminetech/asm-rlp/actions/runs/47172504946"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/ci-dark.svg"><img src="docs/readme/ci-light.svg" alt="Latest CI run passed: 13 of 13 jobs passed"></picture></a>
 
 </td></tr></table>
 <!-- End of the CI panel. -->
