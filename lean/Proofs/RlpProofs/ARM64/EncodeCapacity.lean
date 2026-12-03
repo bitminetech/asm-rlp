@@ -67,7 +67,7 @@ theorem encode_capacity_branch {P : Addr → Prop} {base ret : Addr} {s : Arm64.
         timingInputs, measureEvent, BitVec.add_zero]
       exact ⟨rfl, rfl⟩
     have sameSP : found.sp = s.sp := rfl
-    rw [event, sameSP, buffer, pc, next]
+    rw [event, sameSP, buffer, pc, next, BitVec.add_assoc]
     rfl
 
 end Rlp.ARM64

@@ -59,7 +59,7 @@ private theorem epilogue_access (call : Call) (base sp : Addr) (stack : Region)
     AccessTrace (fun a => call.inputReadable a ∨ call.headerReadable a)
       (wrapperWritable call stack) prior (encodeSizeExitEvents base sp stack.base) := by
   apply AccessTrace.of_bounds
-  · apply ReadsFrom.of_flatMap (exit_reads base sp stack.base)
+  · refine ReadsFrom.of_flatMap (exit_reads base sp stack.base) ?_
     intro a member
     apply Or.inr (kept a ?_)
     rw [entry_writes]
@@ -80,13 +80,11 @@ private theorem result_access (call : Call) (base frame : Addr) (stack scratch o
   · simp [AccessTrace, measureEvent]
   next reaches =>
     apply AccessTrace.of_bounds
-    · apply ReadsFrom.of_flatMap (show (_ : List Event).flatMap (·.reads) =
-          measureByteRange (scratch.base + 8#64) 8 by
-        split <;> rfl)
-      exact fun a member => .inr (initialized reaches a member)
+    · refine ReadsFrom.of_flatMap ?_ (fun a member => .inr (initialized reaches a member))
+      split <;> rfl
     · split
       · exact .of_flatMap (by rfl : (_ : List Event).flatMap (·.writes) = []) (by simp)
-      · apply WritesTo.of_flatMap (show (_ : List Event).flatMap (·.writes) = measureByteRange out.base 8 by rfl)
+      · refine WritesTo.of_flatMap (addresses := measureByteRange out.base 8) rfl ?_
         intro a member
         exact .inr ⟨out, outMut, range8_region (offset := 0) outValid (by omega)
           (by simpa only [show BitVec.ofNat 64 0 = 0#64 from rfl, BitVec.add_zero] using member)⟩
@@ -171,8 +169,12 @@ theorem encode_size_stack_trace {stack : Region} {middle body : List Event} {bas
   simp only [encodeSizeEntryEvents, encodeSizeExitEvents, List.cons_append, List.nil_append, StackTrace]
   refine ⟨?_, mid_stack_access rfl, mid_stack_access rfl, mid_stack_access rfl,
     mid_stack_access rfl, mid_stack_access rfl, ?_⟩
-  · simp [StackAccess, encodeSizeSavePair, measureEvent, topOffset, size]
-  · apply mid_stack_all mid
+  · have bottom : (stack.base - stack.base).toNat = 0 := by simp
+    simp only [StackAccess, encodeSizeSavePair, measureEvent, topOffset, size,
+      List.head?_cons, Option.map_some, Option.getD_some, bottom, Nat.min_zero,
+      Nat.le_refl, Nat.zero_le, implies_true, and_self]
+  · rw [List.append_assoc]
+    apply mid_stack_all mid
     apply mid_stack_all post
     exact ⟨mid_stack_access rfl, mid_stack_access rfl, last⟩
 
@@ -299,7 +301,7 @@ theorem encode_size_compute_writes (base frame : Addr) (scratch output : Region)
         (if wordLimit ≤ 24 + subtreeLength records bytes 0 then .error .lengthOverflow
           else .ok (24 + subtreeLength records bytes 0)) at result
       rw [if_neg (by omega)] at result
-      apply WritesTo.of_flatMap (show (_ : List Event).flatMap (·.writes) = measureByteRange output.base 8 by rfl)
+      refine WritesTo.of_flatMap (addresses := measureByteRange output.base 8) rfl ?_
       intro addr member
       exact ⟨_, result, range8_region (offset := 0) valid (by omega)
         (by simpa only [show BitVec.ofNat 64 0 = 0#64 from rfl, BitVec.add_zero] using member)⟩

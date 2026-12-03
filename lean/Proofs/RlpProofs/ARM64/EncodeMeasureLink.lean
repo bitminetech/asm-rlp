@@ -41,7 +41,7 @@ theorem encode_measure_link {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     intro inst member
     simp only [encodeSaveArguments, List.mem_cons, List.not_mem_nil, or_false] at member
     rcases member with rfl | rfl | rfl | rfl <;> exact ⟨rfl, fun _ => rfl, fun _ => rfl⟩
-  obtain ⟨prefixEvents, prefix, count, _, _⟩ := encodeSaveArguments_checked.trace
+  obtain ⟨prefixEvents, lead, count, _, _⟩ := encodeSaveArguments_checked.trace
     (ret := ret) (by rw [imageBytes_eq]; decide) allowed pc mapped live code
   have savedPC : saved.pc = base + BitVec.ofNat 64 0x3b0 := atBranch
   let call : Arm64.Instr := .bl (-0x170#64)
@@ -57,7 +57,7 @@ theorem encode_measure_link {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
   have one := ProtectedRetirement.of_step (by decide) decoded savedPC (savedMem.symm ▸ mapped) active
     (by exact active) step rfl (fetch_protected code (by rw [imageBytes_eq]; decide) savedPC)
     (by simp [ProtectedAccesses, dataAccesses, call])
-  refine ⟨_, prefix.append (.next one rfl (.empty _)), by simp [count, encodeSaveArguments], rfl, ?_,
+  refine ⟨_, lead.append (.next one rfl (.empty _)), by simp [count, encodeSaveArguments], rfl, ?_,
     active, savedMem⟩
   change (saved.writeReg64 .x30 (base + 0x3b4#64)).readReg64 .x30 = _
   simp [Arm64.Reg.x30]
