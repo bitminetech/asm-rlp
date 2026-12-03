@@ -79,7 +79,7 @@ theorem EncodeSizeSerial.runSailUnder {c : Call} {p : Placement} {auth : Authori
     exact ⟨aligned, allowed, fun a mem j fit => covers _ (within a mem j fit),
       fun j fit => covers _ (fetch j fit), moves⟩
   obtain ⟨logical, replay, copied⟩ :=
-    path.startPath.borrowed_return keep (widen stage1) (BorrowAgreement.refl P state.cpu)
+    path.startPath.borrowed_return keep (widen stage1) (tick := 0) (BorrowAgreement.refl P state.cpu)
       (fun tick s h => path.measurePath.borrowed_return keep (widen stage2) h
         (fun tick' s' h' => path.sizePath.borrowed_return keep (widen stage3) h'
           (fun tick'' s'' h'' => path.restorePath.borrowed_return keep (widen stage4) h'' closing)))
@@ -109,7 +109,8 @@ theorem EncodeSizeSerial.runSailUnder {c : Call} {p : Placement} {auth : Authori
     intro row seen
     obtain rfl := List.mem_singleton.mp seen
     change ([Access.fetch path.beforeReturn.pc 2].all (Access.permitted path.beforeReturn.mem)) = true
-    simp [returnReady.2.1]
+    simp only [List.all_cons, List.all_nil, Bool.and_true]
+    exact returnReady.2.1
   refine ⟨⟨logical,m⟩, executed, copied, matchedView, ?_, ?_⟩
   · intro e observed
     simp only [EncodeSizeSerial.events, List.mem_append, List.mem_singleton] at observed

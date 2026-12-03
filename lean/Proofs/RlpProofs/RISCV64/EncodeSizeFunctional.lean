@@ -43,6 +43,7 @@ theorem encode_size_functional {p : Placement} {auth : Authority} {state : State
   obtain ⟨serial, result, saved, frame, scratchFrame, scratchResult, refusedFrame, parts⟩ := encode_size_serial valid place entry stackBytes
   obtain ⟨final, actual, related, matched, calls, timing⟩ := serial.runSail entry place rfl keep
   have work : serial.events.length ≤ call.instructionBound := by
+    change serial.events.length ≤ (Call.encodeSize items data scratch out ioff doff rs payload).instructionBound
     have total := serial.work
     simp only [EncodeSizeSerial.events, List.length_append, List.length_map, List.length_singleton]
     omega
