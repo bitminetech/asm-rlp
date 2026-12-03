@@ -94,12 +94,11 @@ theorem encode_size_compute_success {P : Addr → Prop} {base ret scratch output
         rw [rootExact]
         simp [check, readWordResult, nv_setpc]
   have rootVectors : rootState.vregs = s.vregs := by rw [rootExact]; rfl
-  exact ⟨_, _, ((branch.append load).append add).append write, by simp [two], done, active,
+  refine ⟨_, _, ((branch.append load).append add).append write, by simp [two], done, active,
     sp.trans rootSP, preservedCode, congrArg (fun m => m.write64 output (BitVec.ofNat 64 (root+24))) sameMem,
     bytes, by rw [nv_advance, nv_setmem]; exact preserved,
     (vectors_setmem_advance sum _).trans (vectors.trans rootVectors), ?_⟩
-  rw [statusEvent, pc, fetchEvent, carryEvents, storeEvent, sp.trans rootSP, rootSP]
-  rfl
+  rw [statusEvent, pc, fetchEvent, carryEvents, storeEvent, sp.trans rootSP, rootSP] <;> rfl
 
 set_option maxRecDepth 4096 in
 /-- If the measured root plus the header does not fit, the actual carry branch
@@ -161,10 +160,9 @@ theorem encode_size_compute_overflow {P : Addr → Prop} {base ret scratch : Add
   have finalVectors : after.vregs = s.vregs := by
     rw [finish]
     exact vectors.trans rootVectors
-  exact ⟨_, _, ((branch.append load).append add).append fail, by simp [tailCount, two],
+  refine ⟨_, _, ((branch.append load).append add).append fail, by simp [tailCount, two],
     pcDone, running, stack.trans (sp.trans rootSP), status, unchanged.trans sameMem,
     finalPreserved, finalVectors, ?_⟩
-  rw [statusEvent, pc, fetchEvent, carryEvents, overflowEvents, sp.trans rootSP, rootSP]
-  rfl
+  rw [statusEvent, pc, fetchEvent, carryEvents, overflowEvents, sp.trans rootSP, rootSP] <;> rfl
 
 end Rlp.ARM64

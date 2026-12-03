@@ -1,5 +1,7 @@
 import RlpProofs.ARM64.DecodeShortHeader
 
+import RlpProofs.ARM64.DecodeEvents
+
 namespace Rlp.ARM64
 open Crypto.ARM64.Imported
 open Rlp.Reference Rlp.Layout
@@ -12,7 +14,7 @@ theorem decode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     (pc : s.pc = base+0x150) (mapped : (program base).CodeLoaded s.mem) (live : s.status = .Running)
     (code : CodeProtected P base) (kind : s.readReg64 .x17 = if k = .bytes then 1 else 2)
     (offset : s.readReg64 .x15 = BitVec.ofNat 64 start) (length : (s.readReg64 .x13).toNat = n) :
-    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 5 ∧
+    ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length ≤ 5 ∧ trace = longPayloadEvents base s.sp k n ∧
       DecodedHead base t (if n < 56 then .error .nonCanonical else .item k start n) ∧ HeaderPreserved s t := by
   have a := compare_branch (s := s) (ret := ret) (off := 0x150) 13 (.imm 56) .lt 0xd8
     (by decide) (by decide +kernel) (by decide +kernel) pc mapped live code
@@ -21,7 +23,7 @@ theorem decode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
   change ProtectedPrefix P base ret s _ u at a
   by_cases short : n < 56
   · rw [if_pos short]
-    refine ⟨u,_,a,by change (2:Nat) ≤ 5; decide,?_,⟨fun _ _ => rfl,rfl,rfl,rfl,rfl⟩⟩
+    refine ⟨u,_,a,by change (2:Nat) ≤ 5; decide,by simp [longPayloadEvents,short,pc,decodeStraight,BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl,?_,⟨fun _ _ => rfl,rfl,rfl,rfl,rfl⟩⟩
     change u.pc = base+0x22c
     simp [u,length,short,pc,BitVec.add_assoc]
   rw [if_neg short]
@@ -35,7 +37,7 @@ theorem decode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
   cases k with
   | list =>
     have branch : v.pc = base+0x18c := by simp [v,uPC,u17,kind,BitVec.add_assoc]
-    exact ⟨v,_,a.append b,by change (4:Nat) ≤ 5; decide,
+    exact ⟨v,_,a.append b,by change (4:Nat) ≤ 5; decide,by simp [longPayloadEvents,short,pc,uPC,decodeStraight,BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl,
       ⟨branch,val,offset,by simp⟩,⟨fun _ _ => rfl,rfl,rfl,rfl,rfl⟩⟩
   | bytes =>
     have vPC : v.pc = base+0x160 := by simp [v,uPC,u17,kind,BitVec.add_assoc]
@@ -48,7 +50,7 @@ theorem decode_long_payload {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
       change (v.writeReg64 (.gpr 16) _).readReg64 (.gpr r) = _
       simp [reg_write_gpr,zr,unused]
       rfl
-    refine ⟨_,_,(a.append b).append c,by change (5:Nat) ≤ 5; decide,
+    refine ⟨_,_,(a.append b).append c,by change (5:Nat) ≤ 5; decide,by simp [longPayloadEvents,short,pc,uPC,vPC,decodeStraight,BitVec.add_assoc] <;> repeat' first | apply And.intro | rfl,
       ⟨?_,(saved 13 (by decide)).trans val,(saved 15 (by decide)).trans offset,?_⟩,
       ⟨fun r h => saved r (by simp at h; tauto),rfl,rfl,rfl,rfl⟩⟩
     · change w.pc = base+0x164

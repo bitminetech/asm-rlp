@@ -42,6 +42,7 @@ theorem decode_long_length {P : Addr → Prop} {base ret source : Addr} {s : Arm
     (baseReg : s.readReg64 .x2 = source) (startReg : s.readReg64 .x15 = BitVec.ofNat 64 pos)
     (widthReg : s.readReg64 .x14 = BitVec.ofNat 64 width) :
     ∃ t trace, ProtectedPrefix P base ret s trace t ∧ trace.length = 3+5*width ∧
+      trace = decodeStraight (base+0x108) s.sp 3 ++ lengthEvents base s.sp source pos width ∧
       t.pc = base+0x128 ∧ (t.readReg64 .x13).toNat = EthLib.Serialization.Rlp.readBigEndian input pos width 0 room ∧
       t.mem = s.mem ∧ t.status = .Running ∧ t.sp = s.sp ∧ t.vregs = s.vregs ∧
       ∀ r : BitVec 5, r ∉ [0,12,13,16] → t.readReg64 (.gpr r) = s.readReg64 (.gpr r) := by
@@ -50,17 +51,17 @@ theorem decode_long_length {P : Addr → Prop} {base ret source : Addr} {s : Arm
     intro op h
     simp only [initOps,List.mem_cons,List.not_mem_nil,or_false] at h
     rcases h with rfl | rfl | rfl <;> exact ⟨rfl,fun _ => rfl,fun _ => rfl⟩
-  obtain ⟨events,head,count,_,_⟩ := init_checked.trace (by decide) admitted pc mapped live code
+  obtain ⟨events,head,count,_,headEvents⟩ := init_checked.trace (by decide) admitted pc mapped live code
   obtain ⟨_,_,_,after⟩ := init_checked.executes pc mapped live
   rw [length_state] at head after
   have uPC : (lengthState s).pc = base+0x114 := after
   have regs : (lengthState s).readReg64 .x12 = BitVec.ofNat 64 width ∧
       (lengthState s).readReg64 .x16 = source+BitVec.ofNat 64 pos ∧ (lengthState s).readReg64 .x13 = 0 := by
     simp [lengthState,Arm64.Reg.x12,Arm64.Reg.x13,Arm64.Reg.x16,baseReg,startReg,widthReg]
-  obtain ⟨t,tail,path,length,atExit,val,_,_,mem,run,sp,v,kept⟩ := decode_length_loop base ret source input code own
+  obtain ⟨t,tail,path,length,tailEvents,atExit,val,_,_,mem,run,sp,v,kept⟩ := decode_length_loop base ret source input code own
     width positive small pos room (lengthState s) uPC mapped live read wire regs.1 regs.2.1
   have n : events.length = 3 := count
-  refine ⟨t,_,head.append path,by simp [n,length],atExit,?_,mem,run,sp,v,?_⟩
+  refine ⟨t,_,head.append path,by simp [n,length],by rw [headEvents,tailEvents,←pc]; rfl,atExit,?_,mem,run,sp,v,?_⟩
   · rw [val,regs.2.2]
     exact readLengthWord_toNat input pos width room small
   · intro r h

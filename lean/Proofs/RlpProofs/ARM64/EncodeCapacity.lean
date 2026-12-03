@@ -48,11 +48,14 @@ theorem encode_capacity_branch {P : Addr → Prop} {base ret : Addr} {s : Arm64.
   have retained : found.readReg64 .x10 = BitVec.ofNat 64 required := by
     simpa (config := {decide := true}) [found, readWordResult, Arm64.Reg.x10, Arm64.Reg.x11] using size
   have outFits : out.bytes < 2 ^ 64 := header.2.2.2.1
+  have left : out.bytes % 18446744073709551616 = out.bytes := Nat.mod_eq_of_lt outFits
+  have right : required % 18446744073709551616 = required := Nat.mod_eq_of_lt fits
   have branch : ProtectedPrefix P base ret found [measureEvent found.pc found.sp, measureEvent (found.pc + 4) found.sp] after := by
     simpa [after, finalPC, UnsignedTest.test, CompareOperand.value, Arm64.Reg.x10, Arm64.Reg.x11,
       capValue, retained, BitVec.toNat_ofNat, Nat.mod_eq_of_lt outFits,
-      Nat.mod_eq_of_lt (show required < 2^64 from fits), next, BitVec.add_assoc] using comparison
-  refine ⟨after, _, (.next checked rfl (.empty _)).append branch, rfl, ?_, running, rfl, rfl, ?_, rfl, ?_⟩
+      Nat.mod_eq_of_lt (show required < 2^64 from fits), left, right, next, BitVec.add_assoc] using comparison
+  have first : ProtectedPrefix P base ret s [observation inst s] found := .next checked rfl (.empty _)
+  refine ⟨after, _, first.append branch, rfl, ?_, running, rfl, rfl, ?_, rfl, ?_⟩
   · change finalPC = _
     rfl
   · have preserved : nonvolatile found = nonvolatile s := by

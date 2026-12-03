@@ -28,7 +28,7 @@ theorem encode_size_install_fp {P : Addr → Prop} {base ret : Addr} {s : Arm64.
   have one := ProtectedRetirement.of_step (by decide) decoded pc loaded running (by exact running)
     move rfl (fetch_protected code (by decide) pc)
     (by simp [ProtectedAccesses, dataAccesses, installFrame])
-  exact ⟨_, .next one rfl (.empty _), rfl, by simp [after, pc, BitVec.add_assoc], ?_⟩
+  refine ⟨_, .next one rfl (.empty _), rfl, by simp [after, pc, BitVec.add_assoc], ?_⟩
   change [measureEvent s.pc s.sp] = _
   rw [pc]
 
@@ -131,9 +131,10 @@ theorem encode_size_save_arguments {P : Addr → Prop} {base ret : Addr} {s : Ar
   have afterLoaded : (program base).CodeLoaded (saveArgumentMemory s) := by
     exact codeLoaded_writeSized kept .X64 (s.sp + 24#64) (s.readReg64 .x20) (by
       simpa only [canWrite_writeSized] using w24)
-  exact ⟨_, .next checked rfl (.empty _), rfl, by simp [after, Arm64.State.setMem, pc, BitVec.add_assoc],
+  refine ⟨_, .next checked rfl (.empty _), rfl, by simp [after, Arm64.State.setMem, pc, BitVec.add_assoc],
     afterLoaded, ?_⟩
-  change [encodeSizeSavePair s.pc s.sp (s.sp + 16#64)] = _
-  rw [pc]
+  simp [encodeSizeSavePair, observation, saveArgumentRegisters, dataAccesses,
+    Arm64.evalAddrMode, Arm64.MemWidth.bytes, BitVec.add_assoc, measureEvent, timingInputs, pc]
+  exact ⟨rfl, rfl⟩
 
 end Rlp.ARM64

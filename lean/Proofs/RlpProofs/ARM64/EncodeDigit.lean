@@ -21,7 +21,8 @@ theorem encode_length_digit {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     let after := ((shifted.setMem (s.mem.write8 (s.readReg64 .x11) digit)).writeReg64
       .x11 (s.readReg64 .x11 + 1#64)).advancePC
     ProtectedPrefix P base ret s
-      [measureEvent s.pc s.sp, encodeByteEvent (s.pc + 4#64) s.sp (s.readReg64 .x11)] after ∧
+      [observation (.dataProc2 .W64 .LSRV (.gpr dst) (.gpr value) (.gpr shift)) s,
+        encodeByteEvent (s.pc + 4#64) s.sp (s.readReg64 .x11)] after ∧
       (program base).CodeLoaded after.mem ∧ after.mem.read8 (s.readReg64 .x11) = digit := by
   let bits := s.readReg64 (.gpr value) >>> (s.readReg64 (.gpr shift)).toNat
   let shifted := (s.writeReg64 (.gpr dst) bits).advancePC
@@ -34,7 +35,8 @@ theorem encode_length_digit {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
     exact actual
   have checked := ProtectedRetirement.of_step small decodedShift pc loaded live (by exact live)
     computed rfl (fetch_protected code (by omega) pc) (by simp [ProtectedAccesses, dataAccesses])
-  have lead : ProtectedPrefix P base ret s [measureEvent s.pc s.sp] shifted := .next checked rfl (.empty _)
+  have lead : ProtectedPrefix P base ret s
+      [observation (.dataProc2 .W64 .LSRV (.gpr dst) (.gpr value) (.gpr shift)) s] shifted := .next checked rfl (.empty _)
   have next : shifted.pc = base + BitVec.ofNat 64 (off + 4) := by
     simp [shifted, pc, BitVec.ofNat_add, BitVec.add_assoc]
   have destination : shifted.readReg64 .x11 = s.readReg64 .x11 := by

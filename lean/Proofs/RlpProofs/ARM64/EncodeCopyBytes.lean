@@ -8,8 +8,43 @@ private theorem read64_byte (memory : Arm64.Memory) (source : Addr) (lane : Fin 
     (memory.read64 source).extractLsb' (8 * lane.val) 8 =
       memory.read8 (source + BitVec.ofNat 64 lane.val) := by
   obtain ⟨k, bound⟩ := lane
-  interval_cases k <;> simp (disch := decide) [Arm64.Memory.read64,
-    BitVec.extractLsb'_append_eq_of_le, BitVec.extractLsb'_append_eq_of_add_le, BitVec.extractLsb'_eq_self]
+  interval_cases k <;> simp only [Arm64.Memory.read64, Nat.reduceMul, BitVec.add_zero]
+  · exact BitVec.extractLsb'_append_eq_right
+  · rw [BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 8), Nat.reduceSub]
+    exact BitVec.extractLsb'_append_eq_right
+  · rw [BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 16), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 8), Nat.reduceSub]
+    exact BitVec.extractLsb'_append_eq_right
+  · rw [BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 24), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 16), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 8), Nat.reduceSub]
+    exact BitVec.extractLsb'_append_eq_right
+  · rw [BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 32), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 24), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 16), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 8), Nat.reduceSub]
+    exact BitVec.extractLsb'_append_eq_right
+  · rw [BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 40), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 32), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 24), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 16), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 8), Nat.reduceSub]
+    exact BitVec.extractLsb'_append_eq_right
+  · rw [BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 48), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 40), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 32), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 24), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 16), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 8), Nat.reduceSub]
+    exact BitVec.extractLsb'_append_eq_right
+  · rw [BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 56), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 48), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 40), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 32), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 24), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 16), Nat.reduceSub,
+      BitVec.extractLsb'_append_eq_of_le (by decide : 8 ≤ 8), Nat.reduceSub]
+    exact BitVec.extractLsb'_eq_self
 
 /-- At each emitted lane the physical load and store reproduce the original
 input byte, including all eight little-endian lanes of a word transfer. -/

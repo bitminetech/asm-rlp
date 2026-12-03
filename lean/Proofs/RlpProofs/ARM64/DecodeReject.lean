@@ -62,7 +62,7 @@ theorem decode_root_literal_error {encoded items : Region} {off : Nat} {bytes : 
       ∀ a, p.footprint (.decode encoded items off bytes) a → out.mem.cells a = s.mem.cells a := by
   have E := entry
   obtain ⟨_,⟨input,_⟩,place,_,native⟩ := E
-  obtain ⟨a,pre,prePath,preLen,apc,alive,_,src,_,_,_,_,pos,limit,_,root,amem,asp,areg,avec⟩ :=
+  obtain ⟨a,pre,prePath,preLen,_,apc,alive,_,src,_,_,_,_,pos,limit,_,root,amem,asp,areg,avec⟩ :=
     decode_nonempty_entry entry (by omega)
   have ⟨values,perm⟩ := decode_wire_of_entry entry
   have ⟨own,read,_⟩ := perm 0 (by omega)
@@ -77,7 +77,7 @@ theorem decode_root_literal_error {encoded items : Region} {off : Nat} {bytes : 
       (by simpa [zero] using own) (by simpa [amem,zero] using read)
   have low : (a.mem.read8 (a.readReg64 .x2+a.readReg64 .x7)).toNat < 128 := by rw [byte]; exact literal
   rw [if_pos low] at bpc
-  obtain ⟨u,check,guardPath,guardLen,upc,uregs,umem,ulive,usp,uvec⟩ :=
+  obtain ⟨u,check,guardPath,guardLen,_,upc,uregs,umem,ulive,usp,uvec⟩ :=
     literal_guard (ret := p.returnAddress) bpc ((bmem.trans amem).symm ▸ native.loaded) blive code
   have root1 : b.readReg64 .x10 = 1 := (kept 10 (by decide)).trans root
   have enough : bytes.size < 2^64 := input.1.2.2.2.2.2.1

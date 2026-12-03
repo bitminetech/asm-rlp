@@ -15,7 +15,7 @@ theorem decode_length_loop {P : Addr → Prop} (base ret source : Addr) (input :
     (read : ∀ i, i < input.size → s.mem.canRead (source+BitVec.ofNat 64 i) 1 = true)
     (data : BytesAt s.mem.read8 source 0 input)
     (left : s.readReg64 .x12 = BitVec.ofNat 64 width) (cursor : s.readReg64 .x16 = source+BitVec.ofNat 64 pos) :
-    ∃ out trace, ProtectedPrefix P base ret s trace out ∧ trace.length = 5*width ∧
+    ∃ out trace, ProtectedPrefix P base ret s trace out ∧ trace.length = 5*width ∧ trace = lengthEvents base s.sp source pos width ∧
       out.pc = base+0x128 ∧ out.readReg64 .x13 = readLengthWord input pos width (s.readReg64 .x13) bound ∧
       out.readReg64 .x12 = 0 ∧ out.readReg64 .x16 = source+BitVec.ofNat 64 (pos+width) ∧
       out.mem = s.mem ∧ out.status = .Running ∧ out.sp = s.sp ∧ out.vregs = s.vregs ∧
@@ -37,7 +37,7 @@ theorem decode_length_loop {P : Addr → Prop} (base ret source : Addr) (input :
     cases k with
     | zero =>
       have last : s.readReg64 .x12 = 1 := left
-      exact ⟨mid,first,step.path,step.count,by simpa [last] using step.pc,step.acc,restCount,
+      exact ⟨mid,first,step.path,step.count,by simp [lengthEvents,step.events,cursor],by simpa [last] using step.pc,step.acc,restCount,
         nextPtr,step.memory,step.running.trans live,step.sp,step.vectors,step.saved⟩
     | succ n =>
       have notLast : s.readReg64 .x12 ≠ 1 := by
@@ -49,12 +49,12 @@ theorem decode_length_loop {P : Addr → Prop} (base ret source : Addr) (input :
         omega
       have nextPC := step.pc
       rw [if_neg notLast] at nextPC
-      obtain ⟨out,tail,path,length,exitPC,value,zero,ptr,mem,status,stack,vectors,kept⟩ :=
+      obtain ⟨out,tail,path,length,restEvents,exitPC,value,zero,ptr,mem,status,stack,vectors,kept⟩ :=
         ih (by omega) (by omega) (pos+1) (by omega) mid nextPC
           (step.memory.symm ▸ mapped) (step.running.trans live) (step.memory.symm ▸ read)
           (step.memory.symm ▸ data) restCount nextPtr
       refine ⟨out,first++tail,step.path.append path,by simp [step.count,length]; omega,
-        exitPC,?_,zero,?_,mem.trans step.memory,status,stack.trans step.sp,vectors.trans step.vectors,
+        by simpa only [lengthEvents,step.events,cursor,restEvents,step.sp],exitPC,?_,zero,?_,mem.trans step.memory,status,stack.trans step.sp,vectors.trans step.vectors,
         fun r h => (kept r h).trans (step.saved r h)⟩
       · rw [readLengthWord, ← step.acc]
         exact value

@@ -76,7 +76,7 @@ theorem encode_record_kind_offset {P : Addr → Prop} {base ret : Addr} {s : Arm
         measureByteRange (s.readReg64 .x17 + 8#64) 8) := by
     simp [recordPairInst, observation, dataAccesses, Arm64.evalAddrMode, Arm64.MemWidth.bytes,
       timingInputs, measureEvent]
-    rfl
+    exact ⟨rfl, rfl⟩
   rw [← event]
   exact .next checked rfl (.empty _)
 
