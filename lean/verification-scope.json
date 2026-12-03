@@ -156,5 +156,32 @@
       "expected": "Rlp.RISCV64.Expected.rlp_encode",
       "theorem": "Rlp.RISCV64.rlp_encode.equal"
     }
-  ]
+  ],
+  "statementModules": {
+    "ARM64": [
+      "RlpProofs.ARM64.Expected",
+      "RlpProofs.ARM64.Fetch",
+      "RlpProofs.ARM64.Native",
+      "RlpProofs.Baseline"
+    ],
+    "RISCV64": [
+      "RlpProofs.Baseline",
+      "RlpProofs.RISCV64.Execution",
+      "RlpProofs.RISCV64.Expected",
+      "RlpProofs.RISCV64.ImageProperties",
+      "RlpProofs.RISCV64.Schedule",
+      "RlpProofs.RISCV64.Target"
+    ],
+    "X86_64": [
+      "RlpProofs.Baseline",
+      "RlpProofs.X86_64.Expected",
+      "RlpProofs.X86_64.Native",
+      "RlpProofs.X86_64.Target"
+    ]
+  },
+  "providerSHA256": {
+    "ARM64": "3987e1ac82ba6d70a9c8a9391dd90d81472d02528df0c0717eb66881e3f5786a",
+    "RISCV64": "7114295b6149170a8fc6c4482c17dbc4dc0a38fcbb42833fa8d3017f6a403784",
+    "X86_64": "ab5aacd80d0db99fa513b58ee9f635631714b22edf14ccb7c8fa57e6f820cc2a"
+  }
 }

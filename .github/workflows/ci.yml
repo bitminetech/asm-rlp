@@ -76,6 +76,20 @@ jobs:
           fi
           lake build "${{ matrix.audit }}"
           python3 -I tests/runner/replay_lean.py "${{ matrix.replay }}"
+      - name: Compare compiled statements with the externally pinned sources
+        if: matrix.suite != 'reference'
+        env:
+          RLP_EXPECTED_COMMIT: ${{ vars.RLP_EXPECTED_COMMIT }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          [[ "$RLP_EXPECTED_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          trusted="$RUNNER_TEMP/rlp-expected"
+          git init --quiet "$trusted"
+          git -C "$trusted" fetch --no-tags --depth=1 https://github.com/bitminetech/asm-rlp.git "$RLP_EXPECTED_COMMIT"
+          git -C "$trusted" checkout --quiet --detach FETCH_HEAD
+          python3 -I "$trusted/tests/runner/check_expected_sources.py" \
+            --candidate "$GITHUB_WORKSPACE" --trusted "$trusted" \
+            --revision "$RLP_EXPECTED_COMMIT" --suite "${SUITE^^}"
       - name: Run RLP vectors against the Lean reference
         if: matrix.suite == 'reference'
         run: |
