@@ -26,6 +26,8 @@ structure EncodeRecordCursor (base : Addr) (items data scratch output : Region)
   outputBytes : Rlp.Layout.EncodedPrefix (machineMemory before) (machineMemory state) output records bytes i
   codeLoaded : (program base).CodeLoaded state.mem
   live : state.status = .Running
+  readable : ∀ a, items.Contains a ∨ data.Contains a ∨ scratch.Contains a → state.mem.canRead a 1 = true
+  writable : ∀ a, output.Contains a → state.mem.canWrite a 1 = true
 
 /-- Compose one protected execution fragment per preorder record, then use
 the fetched CMP and conditional branch to leave the loop at its real success gate. -/

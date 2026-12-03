@@ -27,6 +27,7 @@ private theorem cmp_fields (s : Arm64.State) (r : BitVec 5) (rhs : CompareOperan
   obtain ⟨mem, live, regs⟩ := fields ((Arm64.AddWithCarry64 (s.readReg64 (.gpr r)) (~~~rhs.value s) true).2)
   exact ⟨mem, live, regs, (copy_loop_flags_kept s _).trans (copy_loop_pc_kept _ _)⟩
 
+set_option maxRecDepth 16384 in
 private theorem select_prefixed {P : Addr → Prop} {base ret : Addr} {s : Arm64.State} {n : Nat}
     (pc : s.pc = base + 0x434#64) (mapped : (program base).CodeLoaded s.mem)
     (live : s.status = .Running) (code : CodeProtected P base)
@@ -37,9 +38,14 @@ private theorem select_prefixed {P : Addr → Prop} {base ret : Addr} {s : Arm64
   have actual := EncodeDispatch.longBytes.retire (ret := ret) pc mapped live code
   have measured : (s.readReg64 .x4).toNat = n := by
     rw [length, BitVec.toNat_ofNat, Nat.mod_eq_of_lt fits]
-  simpa [EncodeDispatch.test, EncodeDispatch.reg, EncodeDispatch.threshold, EncodeDispatch.displacement,
-    UnsignedTest.test, Arm64.Reg.x4, measured, pc, BitVec.add_assoc, ite_not,
-    show (¬56 ≤ n) ↔ n < 56 by omega] using actual
+  have actualNat : (s.readReg64 (.gpr (4#5))).toNat = n := measured
+  by_cases short : n < 56
+  · have other : ¬56 ≤ n := by omega
+    simpa [EncodeDispatch.test, EncodeDispatch.reg, EncodeDispatch.threshold, EncodeDispatch.displacement,
+      UnsignedTest.test, actualNat, pc, BitVec.add_assoc, short, other] using actual
+  · have other : 56 ≤ n := by omega
+    simpa [EncodeDispatch.test, EncodeDispatch.reg, EncodeDispatch.threshold, EncodeDispatch.displacement,
+      UnsignedTest.test, actualNat, pc, BitVec.add_assoc, short, other] using actual
 
 set_option maxRecDepth 16384 in
 /-- The real singleton test reads the input octet only for one-byte rows.
@@ -58,9 +64,11 @@ theorem encode_bytes_select {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
       after.readReg64 .x4 = s.readReg64 .x4 ∧ after.readReg64 .x11 = s.readReg64 .x11 ∧
       (route = .literal → (after.readReg64 .x5).truncate 8 = byte.toBitVec) ∧ CopyKeepsLoop s after := by
   have atByte := EncodeDispatch.single.retire (ret := ret) pc loaded running code
-  have nonunit : (s.readReg64 .x4 ≠ 1#64) ↔ n ≠ 1 := by
-    rw [extent, ← BitVec.toNat_inj, BitVec.toNat_ofNat, Nat.mod_eq_of_lt fits]
+  have unitEq : (s.readReg64 (.gpr (4#5)) = 1#64) ↔ n = 1 := by
+    rw [show s.readReg64 (.gpr (4#5)) = BitVec.ofNat 64 n from extent,
+      ← BitVec.toNat_inj, BitVec.toNat_ofNat, Nat.mod_eq_of_lt fits]
     rfl
+  have nonunit := not_congr unitEq
   have first : ProtectedPrefix P base ret s [measureEvent s.pc s.sp, measureEvent (s.pc+4#64) s.sp]
       ((comparedState s 4 (.imm 1)).setPC (if n = 1 then base+0x420#64 else base+0x434#64)) := by
     simpa [EncodeDispatch.test, EncodeDispatch.reg, EncodeDispatch.threshold, EncodeDispatch.displacement,
@@ -69,11 +77,14 @@ theorem encode_bytes_select {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
   · rw [if_pos unit] at first
     let atLoad := (comparedState s 4 (.imm 1)).setPC (base+0x420#64)
     obtain ⟨m, active, regs, keeps⟩ := cmp_fields s 4 (.imm 1) (base+0x420#64)
+    have atSource : atLoad.readReg64 .x3 = s.readReg64 .x3 := regs 3
     have load := encode_literal_load (s := atLoad) (ret := ret) rfl (m.symm ▸ loaded)
-      (active.trans running) code (by rw [m,regs 3]; exact read unit) (by rw [regs 3]; exact own unit)
+      (active.trans running) code (by rw [m,atSource]; exact read unit) (by rw [atSource]; exact own unit)
     have literal : atLoad.mem.read8 (atLoad.readReg64 .x3) = byte.toBitVec := by
-      rw [m,show atLoad.readReg64 .x3 = s.readReg64 .x3 from regs 3]
+      rw [m,atSource]
       exact firstByte unit
+    change ProtectedPrefix _ _ _ _ _
+      (atLoad.writeReg64 .x5 ((atLoad.mem.read8 (atLoad.readReg64 .x3)).zeroExtend 64)).advancePC at load
     rw [literal] at load
     let sampled := (atLoad.writeReg64 .x5 (byte.toBitVec.zeroExtend 64)).advancePC
     have source : sampled.readReg64 .x3 = s.readReg64 .x3 := by

@@ -59,6 +59,8 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
     (live : s.status = .Running) (code : CodeProtected P base)
     (readItems : ∀ a, items.Contains a → s.mem.canRead a 1 = true)
     (readData : ∀ a, data.Contains a → s.mem.canRead a 1 = true)
+    (readScratch : ∀ a, scratch.Contains a → s.mem.canRead a 1 = true)
+    (writeOut : ∀ a, out.Contains a → s.mem.canWrite a 1 = true)
     (ownItems : ∀ a, items.Contains a → P a) (ownData : ∀ a, data.Contains a → P a) :
     ∃ after trace, ProtectedPrefix P base ret s trace after ∧ trace.length = 8 ∧
       after.mem = s.mem ∧ EncodeRecordCursor base items data scratch out itemsOffset dataOffset
@@ -67,15 +69,15 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   have p1 : ProtectedPrefix P base ret s [measureEvent s.pc s.sp] s1 := by
     have actual := scalar_imm (ret := ret) false 11 22 24#12
       (by rw [imageBytes_eq]; decide) (by decide +kernel) pc mapped live code
-    have raw : s.readReg64 (.gpr 22) = out.base := outPtr
+    have raw : s.readReg64 (.gpr (22#5)) = out.base := outPtr
     change ProtectedPrefix _ _ _ _ _ (writeNext s 11 (s.readReg64 (.gpr (22#5))+24#64)) at actual
     rw [raw] at actual
     exact actual
   obtain ⟨m1, l1, pc1⟩ := writeNext_facts s 11 (out.base+24#64)
   have at1 : s1.pc = base+0x3dc#64 := by rw [show s1.pc = _ from pc1, pc, BitVec.add_assoc]; rfl
-  have i1 : s1.readReg64 (.gpr 19) = items.base :=
+  have i1 : s1.readReg64 (.gpr (19#5)) = items.base :=
     (writeNext_other s 11 19 _ (by decide)).trans itemPtr
-  have itemWord : s1.mem.read64 (s1.readReg64 (.gpr 19) + 8#64) = BitVec.ofNat 64 itemsOffset := by
+  have itemWord : s1.mem.read64 (s1.readReg64 (.gpr (19#5)) + 8#64) = BitVec.ofNat 64 itemsOffset := by
     rw [i1, show s1.mem = s.mem from m1]
     exact read_word_at table.1.2.2.2.2.1
   have itemHeader (off : Nat) (fits : off+8 ≤ 24) :
@@ -93,9 +95,9 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   have m2 : s2.mem = s.mem := m2'.trans m1
   have l2 : s2.status = .Running := l2'.trans (l1.trans live)
   have at2 : s2.pc = base+0x3e0#64 := by rw [show s2.pc = _ from pc2, at1, BitVec.add_assoc]; rfl
-  have i2 : s2.readReg64 (.gpr 19) = items.base :=
+  have i2 : s2.readReg64 (.gpr (19#5)) = items.base :=
     (writeNext_other s1 12 19 _ (by decide)).trans i1
-  have off2 : s2.readReg64 (.gpr 12) = BitVec.ofNat 64 itemsOffset :=
+  have off2 : s2.readReg64 (.gpr (12#5)) = BitVec.ofNat 64 itemsOffset :=
     writeNext_reg s1 12 _ (by decide)
   let s3 := writeNext s2 12 (items.base+BitVec.ofNat 64 itemsOffset)
   have p3 : ProtectedPrefix P base ret s2 [measureEvent s2.pc s2.sp] s3 := by
@@ -109,9 +111,9 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   have m3 : s3.mem = s.mem := m3'.trans m2
   have l3 : s3.status = .Running := l3'.trans l2
   have at3 : s3.pc = base+0x3e4#64 := by rw [show s3.pc = _ from pc3, at2, BitVec.add_assoc]; rfl
-  have i3 : s3.readReg64 (.gpr 19) = items.base :=
+  have i3 : s3.readReg64 (.gpr (19#5)) = items.base :=
     (writeNext_other s2 12 19 _ (by decide)).trans i2
-  have itemCount : s3.mem.read64 (s3.readReg64 (.gpr 19) + 16#64) = BitVec.ofNat 64 records.size := by
+  have itemCount : s3.mem.read64 (s3.readReg64 (.gpr (19#5)) + 16#64) = BitVec.ofNat 64 records.size := by
     rw [i3, m3]
     exact read_word_at table.1.2.2.2.2.2
   let s4 := writeNext s3 13 (BitVec.ofNat 64 records.size)
@@ -122,12 +124,12 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   have m4 : s4.mem = s.mem := m4'.trans m3
   have l4 : s4.status = .Running := l4'.trans l3
   have at4 : s4.pc = base+0x3e8#64 := by rw [show s4.pc = _ from pc4, at3, BitVec.add_assoc]; rfl
-  have d4 : s4.readReg64 (.gpr 20) = data.base :=
+  have d4 : s4.readReg64 (.gpr (20#5)) = data.base :=
     (writeNext_other s3 13 20 _ (by decide)).trans
       ((writeNext_other s2 12 20 _ (by decide)).trans
         ((writeNext_other s1 12 20 _ (by decide)).trans
           ((writeNext_other s 11 20 _ (by decide)).trans dataPtr)))
-  have dataWord : s4.mem.read64 (s4.readReg64 (.gpr 20)+8#64) = BitVec.ofNat 64 dataOffset := by
+  have dataWord : s4.mem.read64 (s4.readReg64 (.gpr (20#5))+8#64) = BitVec.ofNat 64 dataOffset := by
     rw [d4,m4]
     exact read_word_at payload.1.2.2.2.2.1
   let s5 := writeNext s4 14 (BitVec.ofNat 64 dataOffset)
@@ -144,8 +146,8 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   have m5 : s5.mem = s.mem := m5'.trans m4
   have l5 : s5.status = .Running := l5'.trans l4
   have at5 : s5.pc = base+0x3ec#64 := by rw [show s5.pc = _ from pc5, at4, BitVec.add_assoc]; rfl
-  have d5 : s5.readReg64 (.gpr 20) = data.base := (writeNext_other s4 14 20 _ (by decide)).trans d4
-  have off5 : s5.readReg64 (.gpr 14) = BitVec.ofNat 64 dataOffset := writeNext_reg s4 14 _ (by decide)
+  have d5 : s5.readReg64 (.gpr (20#5)) = data.base := (writeNext_other s4 14 20 _ (by decide)).trans d4
+  have off5 : s5.readReg64 (.gpr (14#5)) = BitVec.ofNat 64 dataOffset := writeNext_reg s4 14 _ (by decide)
   let s6 := writeNext s5 14 (data.base+BitVec.ofNat 64 dataOffset)
   have p6 : ProtectedPrefix P base ret s5 [measureEvent s5.pc s5.sp] s6 := by
     have actual := scalar_add (s := s5) (ret := ret) 14 20 14
@@ -158,7 +160,7 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   have m6 : s6.mem = s.mem := m6'.trans m5
   have l6 : s6.status = .Running := l6'.trans l5
   have at6 : s6.pc = base+0x3f0#64 := by rw [show s6.pc = _ from pc6, at5, BitVec.add_assoc]; rfl
-  have scratch6 : s6.readReg64 (.gpr 21) = scratch.base := by
+  have scratch6 : s6.readReg64 (.gpr (21#5)) = scratch.base := by
     simp [s6,s5,s4,s3,s2,s1,writeNext,scratchPtr,Arm64.Reg.x21]
   let s7 := writeNext s6 15 (scratch.base+8#64)
   have p7 : ProtectedPrefix P base ret s6 [measureEvent s6.pc s6.sp] s7 := by
@@ -185,11 +187,17 @@ theorem encode_loop_setup {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
   refine ⟨after, _, ((((((p1.append p2).append p3).append p4).append p5).append p6).append p7).append p8,
     rfl, mf, ⟨atEnd, writeNext_reg s7 16 _ (by decide), ?_, ?_, ?_, ?_, ?_,
       noWrite.symm ▸ table, noWrite.symm ▸ payload, mf.symm ▸ measured,
-      initial, mf.symm ▸ mapped, lf⟩⟩
+      initial, mf.symm ▸ mapped, lf, ?_, ?_⟩⟩
   · simp [after,s7,s6,s5,s4,writeNext,Arm64.Reg.x13]
   · simp [after,s7,s6,s5,s4,s3,writeNext,Arm64.Reg.x12]
   · simp [after,s7,s6,writeNext,Arm64.Reg.x14]
   · simp [after,s7,writeNext,Arm64.Reg.x15]
   · simp [after,s7,s6,s5,s4,s3,s2,s1,writeNext,Arm64.Reg.x11,wireSpan]
+  · intro a inside
+    rw [mf]
+    exact inside.elim (readItems a) (fun h => h.elim (readData a) (readScratch a))
+  · intro a h
+    rw [mf]
+    exact writeOut a h
 
 end Rlp.ARM64

@@ -66,17 +66,21 @@ theorem encode_list_record {P : Addr → Prop} {base ret : Addr} {s : Arm64.Stat
       next.readReg64 .x11 = q.readReg64 .x11 := by
     change (((q.setPState flags).setPC target).writeReg64 .x4 bits).readReg64 .x11 = _
     simp [Arm64.Reg.x4, Arm64.Reg.x11]
-    rfl
   have cursor : ready.readReg64 .x11 = s.readReg64 .x11 := stated s _ _ _
   have piece : wirePiece records bytes i = (lengthPrefix .list payload).toOption.getD ByteArray.empty := by
     simp [wirePiece, list, payload]
   have size : (wirePiece records bytes i).size = prefixSize payload := by
     rw [piece]
     by_cases short : payload < 56
-    · simp [encode_short_list_prefix_spec short, prefixSize, short, ByteArray.size]
+    · rw [encode_short_list_prefix_spec short, prefixSize, if_pos short]
+      rfl
     · have wide := Nat.le_of_not_gt short
       have fitPayload : payload < 2^64 := by unfold wordLimit at fit; omega
-      simp [encode_long_prefix_spec .list wide fitPayload, prefix_long wide, bigEndian, ByteArray.size]
+      rw [encode_long_prefix_spec .list wide fitPayload, prefix_long wide]
+      change (⟨#[UInt8.ofNat (PayloadKind.list.offset+55+EthLib.Base.ByteOrder.byteLength payload)]⟩ ++
+        bigEndian payload : ByteArray).size = _
+      rw [ByteArray.size_append]
+      simp [bigEndian, ByteArray.size]
   obtain ⟨after, rest, emit, n, done, live, mappedAfter, delta, up, keep, permits, readPerms⟩ :=
     encode_list_emit (s := ready) (ret := ret) fit input readPC mapped running code
       (fun k h => by rw [cursor]; exact writable k (by rwa [size]))

@@ -82,7 +82,7 @@ theorem encode_output_header_store {P : Addr → Prop} {base ret out : Addr} {s 
         Nat.mod_eq_of_lt (show 16 + other.val < 2^64 by have := other.isLt; omega)] at h
       have := lane.isLt
       omega
-  exact ⟨after, _, first.append store, rfl, by simp [after, ready, Arm64.State.setMem, pc, BitVec.add_assoc],
+  refine ⟨after, _, first.append store, rfl, by simp [after, ready, Arm64.State.setMem, pc, BitVec.add_assoc],
     live, rfl, mapped, headerOff, by simpa [after, mem, writePair, machineMemory, BitVec.add_assoc] using headerLen, ?_⟩
   have frame (q : Arm64.State) (m : Arm64.Memory) : nonvolatile (q.setMem m).advancePC = nonvolatile q := by
     cases q

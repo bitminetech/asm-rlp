@@ -54,6 +54,10 @@ theorem encode_saved_words (m : Arm64.Memory) (base x29 x30 x19 x20 x21 x22 : Ad
     (saved_word_other fifth base 32 40 x22 (by decide) (by decide) (.inl (by decide))).trans
       (saved_word_read low base 32 x21)
   have w22 : last.read64 (base + 40#64) = x22 := saved_word_read fifth base 40 x22
+  have same : encodeFrameMemory m base x29 x30 x19 x20 x21 x22 = last := by
+    simp [encodeFrameMemory, writePair, encodeSizeFrameWords, last, fifth, low, BitVec.add_assoc] <;> rfl
+  dsimp only
+  rw [same]
   exact ⟨w29,w30,w19,w20,w21,w22⟩
 
 end Rlp.ARM64

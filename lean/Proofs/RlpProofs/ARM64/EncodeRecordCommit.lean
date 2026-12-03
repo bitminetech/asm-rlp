@@ -35,7 +35,9 @@ theorem encode_record_commit {P : Addr → Prop} {base ret : Addr} {items data s
     (itemsApart : output.Disjoint items) (dataApart : output.Disjoint data)
     (scratchApart : output.Disjoint scratch)
     (room : 24 + (wireSpan (wirePiece records bytes) 0 (i+1)).size ≤ output.bytes)
-    (recordBytes : EncodeCommitted base s t (wirePiece records bytes i)) :
+    (recordBytes : EncodeCommitted base s t (wirePiece records bytes i))
+    (writePerms : ∀ a n, t.mem.canWrite a n = s.mem.canWrite a n)
+    (readPerms : ∀ a n, s.mem.canRead a n = true → t.mem.canRead a n = true) :
     let final := (t.writeReg64 .x16 (t.readReg64 .x16 + 1#64)).setPC (base + 0x3f8#64)
     ProtectedPrefix P base ret t [measureEvent t.pc t.sp, measureEvent (t.pc + 4#64) t.sp] final ∧
       EncodeRecordCursor base items data scratch output itemsOffset dataOffset records bytes before final (i+1) := by
@@ -101,7 +103,7 @@ theorem encode_record_commit {P : Addr → Prop} {base ret : Addr} {items data s
     · simp [Arm64.Reg.x16, neq, zero]
   refine ⟨path, ⟨rfl, advancedIndex, ?_, ?_, ?_, ?_, advanceCursor,
     head.sourceTable.transport (kept itemsApart), head.sourcePayload.transport (kept dataApart),
-    readScratch, ?_, recordBytes.image, recordBytes.active⟩⟩
+    readScratch, ?_, recordBytes.image, recordBytes.active, ?_, ?_⟩⟩
   · exact (unchangedRegister 13 (by decide)).trans (recordBytes.count.trans head.count)
   · exact (unchangedRegister 12 (by decide)).trans (recordBytes.table.trans head.table)
   · exact (unchangedRegister 14 (by decide)).trans (recordBytes.data.trans head.payload)
@@ -113,5 +115,11 @@ theorem encode_record_commit {P : Addr → Prop} {base ret : Addr} {items data s
     intro k h
     rw [loc]
     exact no k h
+  · intro a inside
+    exact readPerms a 1 (head.readable a inside)
+  · intro a inside
+    change t.mem.canWrite a 1 = true
+    rw [writePerms]
+    exact head.writable a inside
 
 end Rlp.ARM64

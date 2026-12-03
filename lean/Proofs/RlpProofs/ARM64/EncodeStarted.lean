@@ -33,6 +33,8 @@ private theorem encode_frame_outside (m : Arm64.Memory) (sp x29 x30 x19 x20 x21 
     read8_write64_outside_ne _ _ _ _ (absent 32 (by decide)),
     read8_write64_outside_ne _ _ _ _ (absent 24 (by decide)),
     read8_write64_outside_ne _ _ _ _ (absent 16 (by decide)),
+    show (m.write64 sp x29).write64 (sp + (8 : Addr)) x30 =
+        (m.write64 sp x29).write64 (sp+8#64) x30 from rfl,
     read8_write64_outside_ne _ _ _ _ (absent 8 (by decide)),
     read8_write64_outside_ne _ _ _ _ (by
       intro lane
