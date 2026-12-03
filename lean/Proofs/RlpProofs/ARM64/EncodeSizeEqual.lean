@@ -25,7 +25,7 @@ theorem encode_size_execution_field :
   intro c p a s external entry keep
   obtain ⟨items, data, scratch, output, itemsOffset, dataOffset, records, bytes, rfl⟩ := size_call entry.1
   obtain ⟨final, trace, run, count, _, _, _, result, abi, stable, _, _, _, safe, calls,
-    readonly, _, _, disclosed⟩ := encode_size_scheduled_result entry keep
+    readonly, _, _, _, _, disclosed⟩ := encode_size_scheduled_result entry keep
   exact ⟨final, trace, run, abi, result, count, safe, calls, stable, disclosed,
     fun r h => readonly r (List.mem_cons_of_mem _ h), readonly p.code List.mem_cons_self⟩
 
@@ -37,7 +37,7 @@ theorem encode_size_frame_field :
   intro c p a s entry final trace run addr stack outside
   obtain ⟨items, data, scratch, output, itemsOffset, dataOffset, records, bytes, rfl⟩ := size_call entry.1
   obtain ⟨serial, observed, ran, _, _, _, _, _, _, _, frame, _⟩ :=
-    encode_size_scheduled_result entry (fun _ _ _ => rfl)
+    encode_size_scheduled_result (external := fun _ m => m) entry (fun _ _ _ _ => rfl)
   have equal : final = serial := congrArg Prod.fst (Option.some.inj (run.symm.trans ran))
   rw [equal]
   exact frame rfl addr stack (outside scratch (by simp [Call.mutableRegions]))
@@ -58,16 +58,21 @@ theorem encode_size_public_trace_field :
     encode_size_scheduled_result left keepLeft
   obtain ⟨finalY, traceY, ranY, _, _, _, _, _, _, _, _, eventsY, codeY, _⟩ :=
     encode_size_scheduled_result right keepRight
-  obtain ⟨pairX, pairY⟩ := (Option.some.inj (runX.symm.trans ranX), Option.some.inj (runY.symm.trans ranY))
+  have pairX : (x, tx) = (finalX, traceX) := Option.some.inj (runX.symm.trans ranX)
+  have pairY : (y, ty) = (finalY, traceY) := Option.some.inj (runY.symm.trans ranY)
+  have traceEqX : tx = traceX := congrArg Prod.snd pairX
+  have traceEqY : ty = traceY := congrArg Prod.snd pairY
+  have stateEqX : x = finalX := congrArg Prod.fst pairX
+  have stateEqY : y = finalY := congrArg Prod.fst pairY
   have leftNative : NativeEntry (.encodeSize items data scratch output iOff dOff records leftBytes) p a s :=
     left.2.2.2.2
   have rightNative : NativeEntry (.encodeSize items data scratch output iOff dOff records rightBytes) p a u :=
     right.2.2.2.2
   constructor
-  · rw [congrArg Prod.snd pairX, congrArg Prod.snd pairY, eventsX, eventsY,
+  · rw [traceEqX, traceEqY, eventsX, eventsY,
       leftNative.stackTop, rightNative.stackTop]
     exact encode_size_events_public _ _ _ _ _ _ _ _ _ shape
-  · rw [congrArg Prod.fst pairX, congrArg Prod.fst pairY]
+  · rw [stateEqX, stateEqY]
     change (finalX.readReg64 .x0).toNat = (finalY.readReg64 .x0).toNat
     rw [codeX, codeY, public_encode_size shape]
 
@@ -80,9 +85,8 @@ private theorem size_word_public {output : Region} (capacity : output.bytes = 8)
   have width : lane < 8 := by
     change output.base.toNat ≤ addr.toNat ∧ addr.toNat < output.base.toNat + output.bytes at inside
     rw [capacity] at inside
-    have bound := addr.isLt
-    dsimp [lane]
-    rw [BitVec.toNat_sub]
+    change (addr - output.base).toNat < 8
+    rw [BitVec.toNat_sub_of_le (BitVec.le_def.mpr inside.1)]
     omega
   have exactAddress : output.base + BitVec.ofNat 64 lane = addr := by
     rw [show BitVec.ofNat 64 lane = addr - output.base by
@@ -115,8 +119,9 @@ theorem encode_size_public_output_field :
   intro region member addr inside _ before
   rw [sameX, sameY]
   simp only [Call.mutableRegions, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with rfl | rfl
-  · have cutoff : measureCallCutoff records leftBytes scratch.bytes =
+  rcases member with scratchMember | outputMember
+  · subst region
+    have cutoff : measureCallCutoff records leftBytes scratch.bytes =
         measureCallCutoff records rightBytes scratch.bytes := by
       simp only [measureCallCutoff, cutoff_public shape records.size]
     have sameSlots : addr ∈ midX.flatMap (·.writes) ↔ addr ∈ midY.flatMap (·.writes) := by
@@ -137,7 +142,8 @@ theorem encode_size_public_output_field :
       simp [subtreeLength, public_lengths shape]
     · exact (scratchX.unchanged addr inside wrote).trans
         (before.trans (scratchY.unchanged addr inside (fun h => wrote (sameSlots.mpr h))).symm)
-  · have sameSize := public_encode_size shape scratch.bytes
+  · subst region
+    have sameSize := public_encode_size shape scratch.bytes
     cases computed : rlp_encode_size records leftBytes scratch.bytes with
     | error kind =>
       exact (outX kind computed addr inside).trans

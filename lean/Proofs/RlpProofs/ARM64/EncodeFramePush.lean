@@ -42,8 +42,10 @@ theorem encode_push_frame {P : Addr → Prop} {base ret : Addr} {s : Arm64.State
       have covered := owns (8 + lane) (by omega)
       rw [BitVec.ofNat_add, ← BitVec.add_assoc] at covered
       exact covered
+  have fetch : ∀ lane, lane < 4 → P (s.pc + BitVec.ofNat 64 lane) :=
+    fetch_protected (off := 0x390) code (by rw [imageBytes_eq]; decide) pc
   have retirement := ProtectedRetirement.of_step (by decide) decoded pc mapped live
-    (by exact live) step rfl (fetch_protected code (by rw [imageBytes_eq]; decide) pc) access
+    (by exact live) step rfl fetch access
   have keep0 := codeLoaded_writeSized (prog := program base) mapped .X64 _ _ write0
   have keep8 := codeLoaded_writeSized (prog := program base) keep0 .X64 (encodeStack s + 8#64)
     (s.readReg64 .x30) (by simpa only [canWrite_writeSized] using write8)

@@ -6,7 +6,10 @@ open Crypto.Baseline (Region)
 
 private theorem CopyLoan.pc {P : Addr → Prop} {src dst : Region} {i j n : Nat} {s : Arm64.State}
     (loan : CopyLoan P src dst i j n s) (new : Addr) :
-    CopyLoan P src dst i j n (s.setPC new) := by cases s; exact loan
+    CopyLoan P src dst i j n (s.setPC new) := by
+  exact ⟨loan.validSource, loan.validDestination, loan.separate, loan.sourceRoom, loan.destRoom,
+    loan.countFits, loan.sourceArg, loan.destArg, loan.counter, loan.readable, loan.writable, loan.sourceLoan,
+    loan.destLoan⟩
 
 private theorem CopyLoan.apart {P : Addr → Prop} {src dst : Region} {i j n : Nat} {s : Arm64.State}
     (loan : CopyLoan P src dst i j n s) {x y : Nat} (hx : x < n) (hy : y < n) :
@@ -38,7 +41,7 @@ theorem encode_copy_byte_loop {P : Addr → Prop} {base ret : Addr} {s : Arm64.S
     have yes : s.readReg64 .x4 = 0#64 := loan.counter
     have path := encode_copy_tail_check (ret := ret) pc loaded running code
     rw [if_pos yes] at path
-    exact ⟨final, _, path, by decide, rfl, running, loaded, by simpa using loan.pc (base + 0x4fc#64),
+    exact ⟨final, _, path, by simp, rfl, running, loaded, by simpa using loan.pc (base + 0x4fc#64),
       CopyRange.empty _ _ _, by cases s; rfl, rfl, rfl⟩
   | succ n ih =>
     let first := s.setPC (base + 0x490#64)
@@ -61,10 +64,8 @@ theorem encode_copy_byte_loop {P : Addr → Prop} {base ret : Addr} {s : Arm64.S
     have shifted : CopyRange after.mem final.mem (s.readReg64 .x3 + 1#64) (s.readReg64 .x11 + 1#64) n := by
       have source : after.readReg64 .x3 = s.readReg64 .x3 + 1#64 := by
         rw [again.sourceArg, loan.sourceArg, BitVec.ofNat_add, BitVec.add_assoc]
-        rfl
       have destination : after.readReg64 .x11 = s.readReg64 .x11 + 1#64 := by
         rw [again.destArg, loan.destArg, BitVec.ofNat_add, BitVec.add_assoc]
-        rfl
       rw [source, destination] at result
       exact result
     have physical : CopyRange s.mem final.mem (s.readReg64 .x3) (s.readReg64 .x11) (1+n) :=
@@ -81,8 +82,9 @@ theorem encode_copy_byte_loop {P : Addr → Prop} {base ret : Addr} {s : Arm64.S
 private theorem CopyLoan.compare {P : Addr → Prop} {src dst : Region} {i j n : Nat} {s : Arm64.State}
     (loan : CopyLoan P src dst i j n s) (new : Addr) :
     CopyLoan P src dst i j n ((comparedState s 4 (.imm 8)).setPC new) := by
-  cases s
-  exact loan
+  exact ⟨loan.validSource, loan.validDestination, loan.separate, loan.sourceRoom, loan.destRoom,
+    loan.countFits, loan.sourceArg, loan.destArg, loan.counter, loan.readable, loan.writable, loan.sourceLoan,
+    loan.destLoan⟩
 
 set_option maxRecDepth 4096 in
 /-- The word phase copies full words and passes the last fewer than eight
@@ -116,17 +118,15 @@ theorem encode_copy_loop {P : Addr → Prop} {base ret : Addr} {s : Arm64.State}
       obtain ⟨after, body, first, steps, pcAfter, live, mapped, remaining, copied, regs, sp, vectors⟩ :=
         EncodeCopyWidth.word.copy_iteration (s := next) (loan.compare _)
           (by change 8 ≤ n; omega) (by rfl) loaded running code
-      have continue : CopyLoan P src dst (i+8) (j+8) (n-8) after := by
+      have again : CopyLoan P src dst (i+8) (j+8) (n-8) after := by
         simpa [EncodeCopyWidth.size, Arm64.MemWidth.bytes] using remaining
       obtain ⟨final, later, more, count, done, finalLive, finalCode, cursor, result, saved, stack, simd⟩ :=
-        ih (n-8) (by omega) continue pcAfter mapped live
+        ih (n-8) (by omega) again pcAfter mapped live
       have shifted : CopyRange after.mem final.mem (s.readReg64 .x3 + 8#64) (s.readReg64 .x11 + 8#64) (n-8) := by
         have source : after.readReg64 .x3 = s.readReg64 .x3 + 8#64 := by
-          rw [continue.sourceArg, loan.sourceArg, BitVec.ofNat_add, BitVec.add_assoc]
-          rfl
+          rw [again.sourceArg, loan.sourceArg, BitVec.ofNat_add, BitVec.add_assoc]
         have destination : after.readReg64 .x11 = s.readReg64 .x11 + 8#64 := by
-          rw [continue.destArg, loan.destArg, BitVec.ofNat_add, BitVec.add_assoc]
-          rfl
+          rw [again.destArg, loan.destArg, BitVec.ofNat_add, BitVec.add_assoc]
         rw [source, destination] at result
         exact result
       have physical : CopyRange s.mem final.mem (s.readReg64 .x3) (s.readReg64 .x11) (8+(n-8)) :=

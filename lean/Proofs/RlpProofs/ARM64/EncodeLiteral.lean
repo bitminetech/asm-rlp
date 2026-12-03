@@ -37,6 +37,8 @@ theorem encode_literal_load {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
   have event : observation inspectByte s = measureEvent s.pc s.sp [addr] := by
     have reads : (observation inspectByte s).reads = [addr] := by
       simp [inspectByte, observation, dataAccesses, Arm64.evalAddrMode, Arm64.MemWidth.bytes, addr]
+      change [s.readReg64 .x3 + 0#64] = _
+      rw [BitVec.add_zero]
     change measureEvent s.pc s.sp (observation inspectByte s).reads = _
     rw [reads]
   change ProtectedPrefix P base ret s [measureEvent s.pc s.sp [addr]] after
