@@ -3,6 +3,9 @@ import RlpProofs.ARM64.EncodePublicCursor
 import RlpProofs.ARM64.MeasurePublicTrace
 
 namespace Rlp.ARM64
+
+set_option maxRecDepth 16384
+set_option maxHeartbeats 1200000
 open Rlp.Layout Rlp.Reference
 open Crypto.Baseline (Region)
 

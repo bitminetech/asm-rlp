@@ -88,7 +88,7 @@ theorem encode_save_frame {P : Addr → Prop} {base ret : Addr} {allocated : Arm
     argMap (by exact live) code (by exact aligned) args32 args40 (access 32 (by decide))
   refine ⟨_, (install.append argPath).append outPath, by simp [installCount], finalMap, live, ?_, rfl, ?_⟩
   · change ((args.setMem (EncodeFrameSave.scratchOutput.memory args)).advancePC).pc = _
-    simp [Arm64.State.setMem, atExtra, BitVec.add_assoc] 
+    simp [Arm64.State.setMem, atExtra, BitVec.add_assoc]
   · rw [installEvents]
     have fpSP : fp.sp = allocated.sp := rfl
     have argsSP : args.sp = allocated.sp := rfl
