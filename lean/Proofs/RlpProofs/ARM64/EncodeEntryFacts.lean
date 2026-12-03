@@ -45,7 +45,9 @@ theorem encode_entry_facts (s : Arm64.State) (base : Addr) :
     t.readReg64 .x19 = s.readReg64 .x0 ∧
     t.readReg64 .x20 = s.readReg64 .x1 ∧
     t.readReg64 .x21 = s.readReg64 .x2 ∧
-    t.readReg64 .x22 = s.readReg64 .x3 := by
+    t.readReg64 .x22 = s.readReg64 .x3 ∧
+    (∀ i : BitVec 5, i ≠ 19#5 → i ≠ 20#5 → i ≠ 21#5 → i ≠ 22#5 → i ≠ 29#5 → i ≠ 30#5 →
+      t.readReg64 (.gpr i) = s.readReg64 (.gpr i)) := by
   let pushed := encodeFramePushed s
   let fp := (pushed.writeReg64 .x29 pushed.sp).advancePC
   let args := (fp.setMem (EncodeFrameSave.args.memory fp)).advancePC
@@ -84,7 +86,7 @@ theorem encode_entry_facts (s : Arm64.State) (base : Addr) :
   have frame_keep (i : BitVec 5) (different : i ≠ 29#5) :
       framed.readReg64 (.gpr i) = s.readReg64 (.gpr i) :=
     (noWrite framedRegs i).trans (arg_keep i different)
-  obtain ⟨a0,a1,a2,a3,a19,a20,a21,a22,sp,mem,vreg⟩ := encode_saved_arguments base framed
+  obtain ⟨a0,a1,a2,a3,a19,a20,a21,a22,sp,mem,vreg,keptMoves⟩ := encode_saved_arguments base framed
   have preserve (i : BitVec 5) (different : i ≠ 30#5) :
       t.readReg64 (.gpr i) = saved.readReg64 (.gpr i) := by
     unfold t encodeEntryState encodeLinkedState
@@ -105,7 +107,9 @@ theorem encode_entry_facts (s : Arm64.State) (base : Addr) :
     (preserve 19 (by decide)).trans (a19.trans (frame_keep 0 (by decide))),
     (preserve 20 (by decide)).trans (a20.trans (frame_keep 1 (by decide))),
     (preserve 21 (by decide)).trans (a21.trans (frame_keep 2 (by decide))),
-    (preserve 22 (by decide)).trans (a22.trans (frame_keep 3 (by decide)))⟩
+    (preserve 22 (by decide)).trans (a22.trans (frame_keep 3 (by decide))),
+    fun i n19 n20 n21 n22 n29 n30 =>
+      (preserve i n30).trans ((keptMoves i n19 n20 n21 n22).trans (frame_keep i n29))⟩
   change t.mem = _
   rw [retainedMem, framedMem, EncodeFrameSave.memory, argsMem, EncodeFrameSave.memory,
     fpMem, argsSp, fpSp]

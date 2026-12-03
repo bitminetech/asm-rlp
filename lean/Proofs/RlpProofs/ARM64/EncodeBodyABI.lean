@@ -93,7 +93,7 @@ theorem encode_body_of_measurement
     simp only [Arm64.Memory.read8, cells a (fun hs => away a ⟨hs,ha⟩)]
   have itemLayout := nested.layout.1.transport (inputMemory nested.apartItems)
   have dataLayout := nested.layout.2.1.transport (inputMemory nested.apartData)
-  obtain ⟨_, _, _, _, _, _, _, a19, a20, a21, a22⟩ := encode_entry_facts state p.code.base
+  obtain ⟨_, _, _, _, _, _, _, a19, a20, a21, a22, _⟩ := encode_entry_facts state p.code.base
   have itemPtr : s.readReg64 .x19 = items.base :=
     (congrFun regs (1 : Fin 13)).trans (a19.trans (native.arguments ⟨0,by decide⟩))
   have dataPtr : s.readReg64 .x20 = data.base :=

@@ -19,7 +19,7 @@ theorem encode_frame_writable (m : Arm64.Memory) (sp x29 x30 x19 x20 x21 x22 a :
     (encodeFrameMemory m sp x29 x30 x19 x20 x21 x22).canWrite a n = m.canWrite a n := by
   simp only [encodeFrameMemory, writePair, canWrite_write64]
 
-private theorem encode_frame_outside (m : Arm64.Memory) (sp x29 x30 x19 x20 x21 x22 a : Addr)
+theorem encode_frame_outside (m : Arm64.Memory) (sp x29 x30 x19 x20 x21 x22 a : Addr)
     (outside : ∀ i, i < 48 → a ≠ sp + BitVec.ofNat 64 i) :
     (encodeFrameMemory m sp x29 x30 x19 x20 x21 x22).read8 a = m.read8 a := by
   have absent (off : Nat) (fits : off + 8 ≤ 48) (lane : Fin 8) :
@@ -40,7 +40,7 @@ private theorem encode_frame_outside (m : Arm64.Memory) (sp x29 x30 x19 x20 x21 
       intro lane
       simpa only [show BitVec.ofNat 64 0 = 0#64 from rfl, BitVec.add_zero] using absent 0 (by decide) lane)]
 
-private theorem encode_frame_aligned (s : Arm64.State) (aligned : s.spAligned = true) :
+theorem encode_frame_aligned (s : Arm64.State) (aligned : s.spAligned = true) :
     (encodeFramePushed s).spAligned = true := by
   unfold Arm64.State.spAligned at aligned ⊢
   rw [(encodeFramePushed_facts s).1]
@@ -107,7 +107,7 @@ theorem encode_linked_call_of_entry
   obtain ⟨trace, path, count, loaded, active, pc, link⟩ :=
     encode_entry_prefix (ret := p.returnAddress) native.pc native.loaded native.status code native.stackAligned
       (encode_frame_aligned state native.stackAligned) readiness own
-  obtain ⟨frameMem, lowered, _, arg0, arg1, arg2, arg3, a19, a20, a21, a22⟩ := encode_entry_facts state p.code.base
+  obtain ⟨frameMem, lowered, _, arg0, arg1, arg2, arg3, a19, a20, a21, a22, _⟩ := encode_entry_facts state p.code.base
   have agree (r : Region) (apart : p.stack.Disjoint r) :
       RegionAgrees r (machineMemory state) (machineMemory after) := by
     intro addr inside

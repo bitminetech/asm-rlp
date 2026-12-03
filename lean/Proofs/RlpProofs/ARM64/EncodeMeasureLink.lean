@@ -76,10 +76,14 @@ theorem encode_saved_arguments (base : Addr) (s : Arm64.State) :
     next.readReg64 .x20 = s.readReg64 .x1 ∧
     next.readReg64 .x21 = s.readReg64 .x2 ∧
     next.readReg64 .x22 = s.readReg64 .x3 ∧
-    next.sp = s.sp ∧ next.mem = s.mem ∧ next.vregs = s.vregs := by
-  simp (config := {decide := true}) [executeFragment, encodeSaveArguments, copyArg,
+    next.sp = s.sp ∧ next.mem = s.mem ∧ next.vregs = s.vregs ∧
+    (∀ i : BitVec 5, i ≠ 19#5 → i ≠ 20#5 → i ≠ 21#5 → i ≠ 22#5 →
+      next.readReg64 (.gpr i) = s.readReg64 (.gpr i)) := by
+  refine ⟨?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_⟩
+  all_goals try (intro i n19 n20 n21 n22; by_cases zero : i = 31#5)
+  all_goals simp (config := {decide := true}) [executeFragment, encodeSaveArguments, copyArg,
     Arm64.Program.evalInst, Arm64.execInstWithSvc, Arm64.evalLogical, Arm64.shiftVal,
     Arm64.shift64, Arm64.State.readReg, Arm64.State.writeReg, Arm64.Reg.x0, Arm64.Reg.x1,
-    Arm64.Reg.x2, Arm64.Reg.x3, Arm64.Reg.x19, Arm64.Reg.x20, Arm64.Reg.x21, Arm64.Reg.x22] <;> rfl
+    Arm64.Reg.x2, Arm64.Reg.x3, Arm64.Reg.x19, Arm64.Reg.x20, Arm64.Reg.x21, Arm64.Reg.x22, *] <;> rfl
 
 end Rlp.ARM64

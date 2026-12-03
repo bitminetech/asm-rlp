@@ -107,10 +107,12 @@ theorem encode_bytes_select {P : Addr → Prop} {base ret : Addr} {s : Arm64.Sta
         ((comparedState sampled 5 (.imm 128)).setPC
           (if byte < 0x80 then base+0x42c#64 else base+0x434#64)) := by
       by_cases low : byte < 0x80
-      · have notHigh : ¬(128 : UInt8) ≤ byte := UInt8.not_le.mpr low
+      · have lowNat : byte.toNat < 128 := low
+        have notHigh : ¬128 ≤ byte.toNat := by omega
         simpa [EncodeDispatch.test, EncodeDispatch.reg, EncodeDispatch.threshold, EncodeDispatch.displacement,
           UnsignedTest.test, Arm64.Reg.x5, sampledNat, samplePC, BitVec.add_assoc, low, notHigh] using test
-      · have high : (128 : UInt8) ≤ byte := UInt8.le_of_not_lt low
+      · have notLow : ¬byte.toNat < 128 := low
+        have high : 128 ≤ byte.toNat := by omega
         simpa [EncodeDispatch.test, EncodeDispatch.reg, EncodeDispatch.threshold, EncodeDispatch.displacement,
           UnsignedTest.test, Arm64.Reg.x5, sampledNat, samplePC, BitVec.add_assoc, low, high] using test
     by_cases low : byte < 0x80
